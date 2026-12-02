@@ -31,10 +31,11 @@ def get_template_key(
     target_uv_map: str = "UVMap",
     enable_vertex_ao: Optional[bool] = None,
     enable_biome_tint: bool = True,
+    use_uv_bounds_tiling: bool = False,
 ) -> str:
     """Compute a deterministic key representing the material's node graph topology."""
     return (
-        f"{category}|anim={int(is_animated)}|attr={int(use_attribute_node)}|"
+        f"{category}|anim={int(is_animated)}|attr={int(use_attribute_node)}|uvb={int(use_uv_bounds_tiling)}|"
         f"ovr={int(has_overlay)}|n={int(has_normal)}|orm={int(has_orm)}|aux={int(has_aux)}|"
         f"eng={render_engine or 'AUTO'}|nosss={int(bool(disable_subsurface))}|"
         f"vao={int(bool(enable_vertex_ao if enable_vertex_ao is not None else True))}|"
@@ -368,6 +369,7 @@ def try_clone_material(
     disable_subsurface: Optional[bool] = None,
     enable_vertex_ao: Optional[bool] = None,
     enable_biome_tint: bool = True,
+    use_uv_bounds_tiling: bool = False,
 ) -> tuple[Optional[Any], str]:
     """
     Check if a matching archetype exists, and if so, clone and return it.
@@ -390,6 +392,7 @@ def try_clone_material(
         target_uv_map=target_uv_map,
         enable_vertex_ao=enable_vertex_ao,
         enable_biome_tint=enable_biome_tint,
+        use_uv_bounds_tiling=use_uv_bounds_tiling,
     )
 
     archetype = find_archetype_material(

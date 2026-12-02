@@ -46,6 +46,7 @@ def draw_material_tab(prefs: Any, layout: Any, context: Any) -> None:
     repl_row.prop(prefs, "enable_ctm", text=tr("Connected Textures (CTM)"))
     repl_row.prop(prefs, "enable_animated_textures", text=tr("Animated Textures"))
     col_repl.prop(prefs, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
+    col_repl.prop(prefs, "enable_greedy_meshing", text=tr("Greedy Meshing"))
     col_repl.prop(prefs, "material_enable_vertex_ao", text=tr("Vertex Ambient Occlusion (AO)"))
 
     # Group 2: Render Engine Adaptation & Presets

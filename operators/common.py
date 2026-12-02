@@ -75,6 +75,12 @@ class CommonMeshingOptionsMixin:
         default=True,
     )
 
+    enable_greedy_meshing: BoolProperty(  # type: ignore
+        name="Greedy Meshing",
+        description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
+        default=False,
+    )
+
     force: BoolProperty(  # type: ignore
         name="Force Unknown Blocks",
         description="Proceed with meshing even if unknown blocks without models/textures are detected",
@@ -131,6 +137,8 @@ def draw_meshing_options(
     box_mesh.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
     if hasattr(target, "smooth_biome_blend"):
         box_mesh.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
+    if hasattr(target, "enable_greedy_meshing"):
+        box_mesh.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
     if hasattr(target, "force"):
         box_mesh.prop(target, "force", text=tr("Force Unknown Blocks"))
     if show_host_fallback and hasattr(target, "allow_host_fallback"):

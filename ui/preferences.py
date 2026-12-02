@@ -220,6 +220,12 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         default=True,
     )
 
+    enable_greedy_meshing: BoolProperty(
+        name="Greedy Meshing",
+        description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
+        default=False,
+    )
+
     unknown_block_strategy: EnumProperty(
         name="Unknown Blocks",
         description="Choose how missing or unrecognized blocks are handled during import and meshing",

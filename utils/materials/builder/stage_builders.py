@@ -6,7 +6,10 @@ from __future__ import annotations
 
 from typing import Any, Optional, Tuple
 
-from ...node_groups.atlas_uv_tiling import ensure_atlas_uv_tiling
+from ...node_groups.atlas_uv_tiling import (
+    ensure_atlas_uv_bounds_tiling,
+    ensure_atlas_uv_tiling,
+)
 from ...node_groups.biome import ensure_biome_tint
 from ...node_groups.animated import (
     ensure_animation_scheduler,
@@ -31,6 +34,7 @@ def build_atlas_uv_pipeline(
     tile_width: float,
     tile_height: float,
     is_animated: bool,
+    use_uv_bounds_tiling: bool = False,
 ) -> Tuple[Any, Any, Any, Optional[Any], Any]:
     """
     Build UV map, attribute tiling decoding, and optional animation scheduler/UV mapping.
@@ -116,6 +120,27 @@ def build_atlas_uv_pipeline(
             links.new(rot_comb.outputs["Vector"], tiling_node.inputs["Rotation"])
 
             target_uv_output = tiling_node.outputs["Atlas UV"]
+    elif use_uv_bounds_tiling:
+        bounds_group = ensure_atlas_uv_bounds_tiling()
+        if bounds_group:
+            attr_bounds = nodes.new("ShaderNodeAttribute")
+            attr_bounds.name = "MTK UV Bounds"
+            attr_bounds.location = (-2200, -50)
+            attr_bounds.attribute_name = ATTR_UV_TRANSFORM
+            attr_bounds.attribute_type = "GEOMETRY"
+            attr_bounds.parent = frame_uv
+
+            bounds_node = nodes.new("ShaderNodeGroup")
+            bounds_node.name = "Atlas UV Bounds Tiling"
+            bounds_node.node_tree = bounds_group
+            bounds_node.location = (-1700, 50)
+            bounds_node.parent = frame_uv
+
+            links.new(uv_node.outputs["UV"], bounds_node.inputs["Vector"])
+            links.new(attr_bounds.outputs["Color"], bounds_node.inputs["UV Bounds"])
+            links.new(attr_bounds.outputs["Alpha"], bounds_node.inputs["V Size"])
+
+            target_uv_output = bounds_node.outputs["Atlas UV"]
 
     anim_curr_uv = target_uv_output
     anim_next_uv = target_uv_output

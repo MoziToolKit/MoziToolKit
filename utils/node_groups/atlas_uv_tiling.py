@@ -18,6 +18,79 @@ from .core import add_sockets, ensure_group, finalize_group, link, node
 
 
 ATLAS_UV_TILING_VERSION = 3
+ATLAS_UV_BOUNDS_TILING_VERSION = 1
+
+
+def ensure_atlas_uv_bounds_tiling() -> bpy.types.NodeTree:
+    """Create or return the lightweight MC_Atlas_UV_Bounds_Tiling node group for greedy-meshed faces.
+
+    Expects ``UV Bounds`` = ``(u_min, v_min, u_size)`` and ``V Size`` = ``v_size`` from
+    ``mtk_uv_transform``. Faces with ``u_size <= 1e-6`` (unmerged 1x1 / complex faces whose
+    ``mtk_uv_transform`` is ``[1, 1, 0, 0]``) bypass directly to the incoming ``Vector``.
+    """
+    tree = ensure_group("MC_Atlas_UV_Bounds_Tiling", ATLAS_UV_BOUNDS_TILING_VERSION)
+    if tree.nodes and tree.get("mozi_template_complete"):
+        return tree
+
+    add_sockets(tree, (
+        ("Vector", "INPUT", "NodeSocketVector", None),
+        ("UV Bounds", "INPUT", "NodeSocketColor", (1.0, 1.0, 0.0, 0.0)),
+        ("V Size", "INPUT", "NodeSocketFloat", 0.0, 0.0, 1.0),
+        ("Atlas UV", "OUTPUT", "NodeSocketVector", None),
+    ))
+
+    nodes, links = tree.nodes, tree.links
+    group_in = node(nodes, "NodeGroupInput", "Group Input", location=(-900, 0))
+    group_out = node(nodes, "NodeGroupOutput", "Group Output", location=(700, 0))
+
+    sep_uv = node(nodes, "ShaderNodeSeparateXYZ", "Separate UV", location=(-680, 160))
+    link(links, group_in, "Vector", sep_uv, "Vector")
+
+    sep_bounds = node(nodes, "ShaderNodeSeparateColor", "Separate UV Bounds", location=(-680, -80))
+    link(links, group_in, "UV Bounds", sep_bounds, "Color")
+
+    wrap_u = node(nodes, "ShaderNodeMath", "Fract U", location=(-460, 220), properties={"operation": "FRACT"})
+    wrap_v = node(nodes, "ShaderNodeMath", "Fract V", location=(-460, 60), properties={"operation": "FRACT"})
+    link(links, sep_uv, "X", wrap_u, "Value[0]")
+    link(links, sep_uv, "Y", wrap_v, "Value[0]")
+
+    scaled_u = node(nodes, "ShaderNodeMath", "Scale U", location=(-240, 220), properties={"operation": "MULTIPLY"})
+    link(links, wrap_u, "Value", scaled_u, "Value[0]")
+    link(links, sep_bounds, "Blue", scaled_u, "Value[1]")
+
+    scaled_v = node(nodes, "ShaderNodeMath", "Scale V", location=(-240, 60), properties={"operation": "MULTIPLY"})
+    link(links, wrap_v, "Value", scaled_v, "Value[0]")
+    link(links, group_in, "V Size", scaled_v, "Value[1]")
+
+    tiled_u = node(nodes, "ShaderNodeMath", "Offset U", location=(-20, 220), properties={"operation": "ADD"})
+    link(links, sep_bounds, "Red", tiled_u, "Value[0]")
+    link(links, scaled_u, "Value", tiled_u, "Value[1]")
+
+    tiled_v = node(nodes, "ShaderNodeMath", "Offset V", location=(-20, 60), properties={"operation": "ADD"})
+    link(links, sep_bounds, "Green", tiled_v, "Value[0]")
+    link(links, scaled_v, "Value", tiled_v, "Value[1]")
+
+    comb_tiled = node(nodes, "ShaderNodeCombineXYZ", "Combine Tiled UV", location=(200, 140))
+    link(links, tiled_u, "Value", comb_tiled, "X")
+    link(links, tiled_v, "Value", comb_tiled, "Y")
+
+    is_tiled = node(
+        nodes,
+        "ShaderNodeMath",
+        "Is Bounds Tiled",
+        location=(200, -100),
+        properties={"operation": "GREATER_THAN"},
+        inputs={"Value[1]": 1e-6},
+    )
+    link(links, sep_bounds, "Blue", is_tiled, "Value[0]")
+
+    bypass_mix = node(nodes, "ShaderNodeMix", "Bypass Untiled", location=(460, 40), properties={"data_type": "VECTOR"})
+    link(links, is_tiled, "Value", bypass_mix, "Factor")
+    link(links, group_in, "Vector", bypass_mix, "A[1]")
+    link(links, comb_tiled, "Vector", bypass_mix, "B[1]")
+
+    link(links, bypass_mix, "Result[1]", group_out, "Atlas UV")
+    return finalize_group(tree)
 
 
 def ensure_atlas_uv_tiling() -> bpy.types.NodeTree:

@@ -74,6 +74,7 @@ def load_and_mesh_minecraft_save(
     force: bool = False,
     unknown_block_strategy: Optional[str] = None,
     smooth_biome_blend: Optional[bool] = None,
+    enable_greedy_meshing: Optional[bool] = None,
 ) -> Tuple[Any, Dict[str, Any], Any, float]:
     """
     Directly streams and meshes a bounded 3D selection from an Anvil save.
@@ -118,6 +119,13 @@ def load_and_mesh_minecraft_save(
     else:
         smooth_blend = bool(smooth_blend)
 
+    greedy_mesh = enable_greedy_meshing
+    if greedy_mesh is None:
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if (resolve_prefs and prefs) else False
+        greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else False
+    else:
+        greedy_mesh = bool(greedy_mesh)
+
     if unknown_block_strategy is None and resolve_prefs and prefs is not None:
         unknown_block_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
 
@@ -135,6 +143,7 @@ def load_and_mesh_minecraft_save(
         colormaps=colormaps,
         enable_animated_textures=anim_tex_enabled,
         smooth_biome_blend=smooth_blend,
+        enable_greedy_meshing=greedy_mesh,
         unknown_block_strategy=unknown_block_strategy,
     )
 

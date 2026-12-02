@@ -57,6 +57,7 @@ def build_mesher_config(
     custom_aliases: Optional[Any] = None,
     enable_animated_textures: bool = True,
     smooth_biome_blend: bool = True,
+    enable_greedy_meshing: bool = False,
     unknown_block_strategy: Optional[str] = None,
     allow_network: Optional[bool] = None,
 ) -> Any:
@@ -83,6 +84,9 @@ def build_mesher_config(
         ),
         "smooth_biome_blend": sanitize_bool_property(
             "smooth_biome_blend", smooth_biome_blend, True, log=logger
+        ),
+        "enable_greedy_meshing": sanitize_bool_property(
+            "enable_greedy_meshing", enable_greedy_meshing, False, log=logger
         ),
         "allow_network": net_allowed,
     }
@@ -125,6 +129,7 @@ def mesh_voxel_storage(
     unknown_block_strategy: Optional[str] = None,
     z_up: bool = True,
     smooth_biome_blend: Optional[bool] = None,
+    enable_greedy_meshing: Optional[bool] = None,
 ) -> Tuple[Any, float]:
     """
     Meshes a VoxelStorage volume with full model resolution, atlas UV remapping,
@@ -181,6 +186,13 @@ def mesh_voxel_storage(
     else:
         smooth_blend = sanitize_bool_property("smooth_biome_blend", smooth_blend, True, log=logger)
 
+    greedy_mesh = enable_greedy_meshing
+    if greedy_mesh is None:
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if (resolve_prefs and prefs) else False
+        greedy_mesh = sanitize_bool_property("enable_greedy_meshing", raw_greedy, False, log=logger)
+    else:
+        greedy_mesh = sanitize_bool_property("enable_greedy_meshing", greedy_mesh, False, log=logger)
+
     if unknown_block_strategy is None and resolve_prefs and prefs is not None:
         unknown_block_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
     if unknown_block_strategy is not None:
@@ -203,6 +215,7 @@ def mesh_voxel_storage(
             colormaps=colormaps,
             enable_animated_textures=anim_tex_enabled,
             smooth_biome_blend=smooth_blend,
+            enable_greedy_meshing=greedy_mesh,
             unknown_block_strategy=unknown_block_strategy,
         )
     else:
@@ -212,6 +225,7 @@ def mesh_voxel_storage(
             config.set_ctm_solver(ctm_solver)
         config.enable_animated_textures = anim_tex_enabled
         config.set_smooth_biome_blend(smooth_blend)
+        config.enable_greedy_meshing = greedy_mesh
         if colormaps is not None:
             config.set_colormaps(colormaps)
         if unknown_block_strategy is not None:

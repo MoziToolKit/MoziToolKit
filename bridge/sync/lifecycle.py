@@ -84,6 +84,9 @@ class SyncLifecycleMixin:
         else:
             smooth_blend = bool(smooth_biome_blend)
 
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if prefs is not None else False
+        greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else False
+
         if num_threads is None and prefs is not None:
             raw_threads = getattr(prefs, "thread_count", 0)
             num_threads = (
@@ -108,6 +111,7 @@ class SyncLifecycleMixin:
             "num_threads": num_threads,
             "enable_animated_textures": anim_enabled,
             "smooth_biome_blend": smooth_blend,
+            "enable_greedy_meshing": greedy_mesh,
             "unknown_block_strategy": unknown_block_strategy,
         }
         self._cached_manifest_fingerprint = get_cache_fingerprint(prefs)
@@ -132,6 +136,7 @@ class SyncLifecycleMixin:
             custom_aliases=custom_aliases,
             enable_animated_textures=anim_enabled,
             smooth_biome_blend=smooth_blend,
+            enable_greedy_meshing=greedy_mesh,
             unknown_block_strategy=unknown_block_strategy,
         )
         return config, clean_token, mtk
@@ -432,6 +437,10 @@ class SyncLifecycleMixin:
             if smooth_blend is None:
                 raw_smooth = getattr(prefs, "smooth_biome_blend", True) if prefs is not None else True
                 smooth_blend = raw_smooth if isinstance(raw_smooth, bool) else True
+            greedy_mesh = self._config_params.get("enable_greedy_meshing")
+            if greedy_mesh is None:
+                raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if prefs is not None else False
+                greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else False
             unknown_strategy = self._config_params.get("unknown_block_strategy")
             if unknown_strategy is None and prefs is not None:
                 unknown_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
@@ -452,6 +461,7 @@ class SyncLifecycleMixin:
                     custom_aliases=self._custom_aliases,
                     enable_animated_textures=anim_enabled,
                     smooth_biome_blend=smooth_blend,
+                    enable_greedy_meshing=greedy_mesh,
                     unknown_block_strategy=unknown_strategy,
                 )
             except Exception:

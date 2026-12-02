@@ -24,6 +24,27 @@ from ..constants import chunk_supports_tint
 logger = logging.getLogger("MoziToolKit.Materials.WorldBinding")
 
 
+def _mesh_has_uv_bounds_tiling(mesh: Any) -> bool:
+    """Return True if any face carries an explicit sprite UV bounds rect (greedy-merged face)."""
+    attrs = getattr(mesh, "attributes", None)
+    if attrs is None:
+        return False
+    attr = attrs.get("mtk_uv_transform")
+    if attr is None:
+        return False
+    data = getattr(attr, "data", None)
+    if data is None or len(data) == 0:
+        return False
+    try:
+        import numpy as np
+
+        buf = np.empty(len(data) * 4, dtype=np.float32)
+        data.foreach_get("color", buf)
+        return bool(np.any(buf[2::4] > 1e-6))
+    except Exception:
+        return False
+
+
 def _material_slot_chunk_ids(mesh: Any) -> list[int]:
     """Chunk id stored on each material slot, or -1 when unavailable."""
     result = []
@@ -303,6 +324,8 @@ def ensure_world_materials(
                 chunk_to_compact_slot: dict[int, int] = {}
                 compact_materials: list[Any] = []
 
+                mesh_needs_uv_bounds = _mesh_has_uv_bounds_tiling(mesh)
+
                 for slot_idx, chunk_id in enumerate(sorted_chunks):
                     cm = chunk_meta_map[chunk_id]
                     if cm.get("is_dynamic_entities") or DYNAMIC_CHUNK_START <= chunk_id <= DYNAMIC_CHUNK_END:
@@ -332,6 +355,12 @@ def ensure_world_materials(
                         existing_mat is not None
                         and existing_mat.get("mtk_pbr_layout") != PBR_LAYOUT_VERSION
                     )
+                    existing_has_uv_bounds = bool(
+                        existing_mat is not None
+                        and getattr(existing_mat, "node_tree", None)
+                        and existing_mat.node_tree.nodes.get("Atlas UV Bounds Tiling") is not None
+                    )
+                    want_uv_bounds = mesh_needs_uv_bounds or existing_has_uv_bounds
                     if (
                         existing_mat is not None
                         and not is_stale_fp
@@ -339,17 +368,17 @@ def ensure_world_materials(
                         and getattr(existing_mat, "node_tree", None)
                         and len(existing_mat.node_tree.nodes) > 0
                         and existing_mat.node_tree.nodes.get("Atlas UV Tiling") is None
+                        and existing_has_uv_bounds == want_uv_bounds
                         and existing_mat.get("mtk_atlas_chunk_id") == chunk_id
                     ):
                         compact_materials.append(existing_mat)
                         chunk_to_compact_slot[chunk_id] = slot_idx
                         continue
 
-                    # World meshes are greedy-meshed per block face, so every face maps 1:1 to
-                    # its atlas sprite and the UVMap can drive the texture directly. The
-                    # `mtk_uv_transform` / `mtk_uv_rotation` attribute path below is reserved for
-                    # imported external meshes, where UVs must be tiled in the shader
-                    # (see utils/materials/pipeline.py, use_attribute_node=True).
+                    # World meshes normally map 1:1 to their atlas sprite (UVMap directly).
+                    # When greedy meshing is enabled, merged quads write `(u_min, v_min, u_size, v_size)`
+                    # into `mtk_uv_transform` and activate the lightweight `Atlas UV Bounds Tiling`
+                    # shader node (which bypasses unmerged faces where `u_size == 0`).
                     enable_biome_tint = chunk_supports_tint(cm, cat)
                     texture_sources = resolve_chunk_texture_sources(
                         cm,
@@ -365,6 +394,7 @@ def ensure_world_materials(
                         stack_fingerprint=manifest_fp,
                         enable_biome_tint=enable_biome_tint,
                         use_attribute_node=False,
+                        use_uv_bounds_tiling=want_uv_bounds,
                         atlas_width=chunk_width,
                         atlas_height=chunk_height,
                         tile_width=16.0,

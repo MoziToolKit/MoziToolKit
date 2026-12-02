@@ -25,7 +25,20 @@ logger = logging.getLogger("MoziToolKit.Materials.WorldBinding")
 
 
 def _mesh_has_uv_bounds_tiling(mesh: Any) -> bool:
-    """Return True if any face carries an explicit sprite UV bounds rect (greedy-merged face)."""
+    """Return True if any face is a greedy-merged tiled quad carrying sprite UV bounds.
+
+    Greedy-merged quads (`W x H` with `W >= 2` or `H >= 2`) emit local tiled coordinates
+    extending to `>= 2.0` in `UVMap` alongside a normalized `(u_min, v_min, u_size, v_size)`
+    rect in `mtk_uv_transform`. Unmerged world faces and baked item models (`BakedModel::to_mesh`)
+    keep all `UVMap` coordinates within `[0, 1]`, so checking both avoids any false positive.
+    """
+    uv_layers = getattr(mesh, "uv_layers", None)
+    if not uv_layers or len(uv_layers) == 0:
+        return False
+    uv_layer = uv_layers.active or uv_layers[0]
+    uv_data = getattr(uv_layer, "data", None)
+    if uv_data is None or len(uv_data) == 0:
+        return False
     attrs = getattr(mesh, "attributes", None)
     if attrs is None:
         return False
@@ -38,9 +51,28 @@ def _mesh_has_uv_bounds_tiling(mesh: Any) -> bool:
     try:
         import numpy as np
 
+        uv_buf = np.empty(len(uv_data) * 2, dtype=np.float32)
+        uv_data.foreach_get("uv", uv_buf)
+        if not bool(np.any(uv_buf > 1.5)):
+            return False
+
         buf = np.empty(len(data) * 4, dtype=np.float32)
         data.foreach_get("color", buf)
-        return bool(np.any(buf[2::4] > 1e-6))
+        u_min = buf[0::4]
+        v_min = buf[1::4]
+        u_size = buf[2::4]
+        v_size = buf[3::4]
+        valid = (
+            (u_min >= -1e-4)
+            & (v_min >= -1e-4)
+            & (u_size > 1e-6)
+            & (u_size < 1.0 - 1e-4)
+            & (v_size > 1e-6)
+            & (v_size < 1.0 - 1e-4)
+            & ((u_min + u_size) <= 1.0 + 1e-4)
+            & ((v_min + v_size) <= 1.0 + 1e-4)
+        )
+        return bool(np.any(valid))
     except Exception:
         return False
 

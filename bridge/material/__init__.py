@@ -24,16 +24,10 @@ from .biome import (
     sample_colormap_colors,
 )
 from .resolve import (
-    build_material_palette,
-    builtin_biome_suffixes,
-    clean_material_name,
     get_chunk_texture_specs,
     load_baked_atlas_from_json,
     normalize_banner_pattern,
-    remap_mesh_multi_uvs_paletted,
-    reroute_mesh_animation,
     resolve_chunk_texture_sources,
-    resolve_mesh_material_routes,
 )
 
 
@@ -44,7 +38,7 @@ def is_material_bridge_available() -> bool:
 
 def __getattr__(name: str) -> Any:
     mtk = get_libmtk()
-    if name in ("BiomeResolver", "MaterialResolver", "GridAtlasSpec", "BakedAtlas"):
+    if name in ("BiomeResolver", "BakedAtlas"):
         if mtk is None:
             require_libmtk("material & biome bridge")
         val = getattr(mtk, name, None)
@@ -67,19 +61,11 @@ __all__ = [
     "compute_biome_tint_attributes_paletted",
     "compute_mesh_biome_attributes_from_storage",
     "reapply_uniform_biome_tint",
-    "MaterialResolver",
-    "clean_material_name",
     "normalize_banner_pattern",
-    "builtin_biome_suffixes",
-    "GridAtlasSpec",
     "BakedAtlas",
     "load_baked_atlas_from_json",
-    "build_material_palette",
     "get_chunk_texture_specs",
     "resolve_chunk_texture_sources",
-    "remap_mesh_multi_uvs_paletted",
-    "resolve_mesh_material_routes",
-    "reroute_mesh_animation",
     "TINT_TYPE_NONE",
     "TINT_TYPE_GRASS",
     "TINT_TYPE_FOLIAGE",

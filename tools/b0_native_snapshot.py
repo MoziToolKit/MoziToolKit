@@ -56,7 +56,6 @@ REQUIRED = (
     "VoxelPointCloud",
     "VoxelStorage",
     "MeshData",
-    "build_material_palette",
     "compute_biome_tint_attributes_paletted",
 )
 

@@ -97,7 +97,6 @@ class TestMaterialLayout(unittest.TestCase):
                 has_normal=True,
                 has_orm=True,
                 has_aux=False,
-                use_attribute_node=False,
             )
 
             # Assert horizontal left-to-right flow: UV < Textures < Shading < Output
@@ -124,7 +123,6 @@ class TestMaterialLayout(unittest.TestCase):
                 has_normal=True,
                 has_orm=True,
                 has_aux=False,
-                use_attribute_node=False,
                 has_biome_tint=True,
             )
             self.assertGreater(bsdf_node.location.x, bsdf_no_tint_x)

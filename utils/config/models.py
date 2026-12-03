@@ -150,7 +150,6 @@ class MenuItem:
 CANONICAL_DEFAULT_PRESETS: Dict[str, List[Dict[str, Any]]] = {
     "mesh": [
         {"operator": "mozi.adaptive_pixel_split", "label": "Adaptive Pixel Split", "enabled": True},
-        {"operator": "mozi.replace_material", "label": "Replace Material", "enabled": True},
         {"operator": "mozi.rebuild_mesh", "label": "Rebuild Voxel Mesh", "enabled": True},
         {"operator": "mozi.toggle_voxel_cloud", "label": "Toggle Voxel Point Cloud Visibility", "enabled": True},
         {"operator": "mozi.auto_extrude_repair", "label": "Auto Extrude Repair", "enabled": True},
@@ -163,7 +162,6 @@ CANONICAL_DEFAULT_PRESETS: Dict[str, List[Dict[str, Any]]] = {
     ],
     "object": [
         {"operator": "mozi.rebuild_mesh", "label": "Rebuild Voxel Mesh", "enabled": True},
-        {"operator": "mozi.replace_material", "label": "Replace Material", "enabled": True},
         {"operator": "mozi.toggle_voxel_cloud", "label": "Toggle Voxel Point Cloud Visibility", "enabled": True},
         {"operator": "mozi.clear_custom_normals", "label": "Clear Custom Normals", "enabled": True},
         {"operator": "mozi.set_texture_interpolation_closest", "label": "Set Image Interpolation to Closest", "enabled": True},

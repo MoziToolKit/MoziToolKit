@@ -275,63 +275,6 @@ class TestAssetBakeGuard(unittest.TestCase):
         messages_fast = [r.message for r in reports]
         self.assertFalse(any("[1/2 Precompile]" in msg for msg in messages_fast))
 
-    def test_material_pipeline_ensure_stack_precompiled(self):
-        """Verifies ensure_stack_precompiled in material pipeline triggers precompilation when STALE."""
-        from MoziToolKit.utils.materials.pipeline import ensure_stack_precompiled
-
-        prefs_a = self._make_prefs([self.pack_a])
-        self.assertEqual(check_asset_cache_status(prefs_a), "MISSING")
-
-        # Call ensure_stack_precompiled
-        base_dir = ensure_stack_precompiled(prefs_a)
-        self.assertEqual(Path(base_dir).resolve(), Path(self.cache_dir).resolve())
-        self.assertEqual(check_asset_cache_status(prefs_a), "READY")
-
-        # Now switch to Pack B: ensure_stack_precompiled auto-rebakes for Pack B
-        prefs_b = self._make_prefs([self.pack_b])
-        self.assertEqual(check_asset_cache_status(prefs_b), "STALE")
-        ensure_stack_precompiled(prefs_b)
-        self.assertEqual(check_asset_cache_status(prefs_b), "READY")
-
-    def test_replace_material_operator_auto_bakes_when_missing(self):
-        """Verifies mozi.replace_material operator auto-bakes when asset cache is MISSING."""
-        from MoziToolKit.operators.op_materials import MOZI_OT_replace_material
-
-        prefs_a = self._make_prefs([self.pack_a])
-        self.assertEqual(check_asset_cache_status(prefs_a), "MISSING")
-
-        test_mesh = bpy.data.meshes.new("TestReplaceMesh")
-        test_obj = bpy.data.objects.new("TestReplaceObj", test_mesh)
-
-        context = types.SimpleNamespace(
-            active_object=test_obj,
-            preferences=types.SimpleNamespace(addons={"MoziToolKit": types.SimpleNamespace(preferences=prefs_a)}),
-        )
-
-        class DummyReplaceOp:
-            def __init__(self):
-                self.reported = []
-                self.reuse_atlas_uvs = True
-                self.mode = "ATLAS"
-                self.biome_preset = "PLAINS"
-                self.origin = "AUTO"
-
-            def report(self, type_set, msg):
-                self.reported.append((type_set, msg))
-
-            def execute(self, ctx):
-                return MOZI_OT_replace_material.execute(self, ctx)
-
-        op = DummyReplaceOp()
-
-        with patch("MoziToolKit.operators.op_materials.get_prefs", return_value=prefs_a), \
-             patch("MoziToolKit.operators.op_materials.replace_materials", return_value={"success": True, "face_count": 10, "materials_count": 1}):
-            res = op.execute(context)
-            self.assertEqual(res, {"FINISHED"})
-
-        # Verifies that asset cache was automatically precompiled and is now READY
-        self.assertEqual(check_asset_cache_status(prefs_a), "READY")
-
     def test_status_no_vanilla_when_only_resource_pack_or_mod(self):
         """Verifies that configuring ONLY a resource pack or mod JAR returns NO_VANILLA and blocks execution."""
         custom_pack_dir = os.path.join(self.temp_dir, "custom_rp")
@@ -489,7 +432,6 @@ class TestAssetBakeGuard(unittest.TestCase):
 
     def test_operators_poll_blocked_when_no_vanilla(self):
         """Verifies operator poll returns False / execute returns CANCELLED without a vanilla base pack."""
-        from MoziToolKit.operators.op_materials import MOZI_OT_replace_material
         from MoziToolKit.operators.op_precompile import MOZI_OT_precompile_cache
 
         empty_prefs = types.SimpleNamespace(resource_packs=[], cache_dir=self.cache_dir, thread_count=0)
@@ -502,10 +444,6 @@ class TestAssetBakeGuard(unittest.TestCase):
             active_object=test_obj,
             preferences=types.SimpleNamespace(addons={"MoziToolKit": types.SimpleNamespace(preferences=empty_prefs)}),
         )
-
-        with patch("MoziToolKit.operators.op_materials.get_prefs", return_value=empty_prefs), \
-             patch("MoziToolKit.operators.op_materials.is_external_mesh", return_value=True):
-            self.assertFalse(MOZI_OT_replace_material.poll(context))
 
         with patch("MoziToolKit.operators.op_precompile.get_prefs", return_value=empty_prefs):
             self.assertFalse(MOZI_OT_precompile_cache.poll(context))

@@ -38,7 +38,6 @@ from MoziToolKit.bridge.mesh.attribute_schema import (
 
 # Retired attribute used to verify legacy purge behavior (see mtk-core schema).
 RETIRED_COLORMAP_UV = "mtk_colormap_uv"
-from MoziToolKit.utils.materials.pipeline import resolve_and_apply_biome_tint
 
 
 def _create_real_mesh_and_obj(poly_count=1, name="TestMesh"):
@@ -181,8 +180,10 @@ class Test3DBiomeTinting(unittest.TestCase):
         unique_colors = {tuple(round(c, 4) for c in col) for col in colors}
         self.assertGreaterEqual(len(unique_colors), 2)
 
-    def test_world_biome_preset_in_pipeline_and_updater(self):
-        """Verify resolve_and_apply_biome_tint and update_object_biome with biome='WORLD'."""
+    def test_world_biome_preset_in_updater(self):
+        """Verify update_object_biome switches cleanly between WORLD and uniform presets."""
+        from MoziToolKit.bridge.mesh import inject_face_source_texture_palette
+
         storage = self.lib.VoxelStorage()
         storage.set_bounds(0, 0, 0, 16, 16, 16)
         storage.set_block(2, 2, 2, "minecraft:grass_block", "minecraft:desert")
@@ -192,19 +193,17 @@ class Test3DBiomeTinting(unittest.TestCase):
         register_object_storage(obj.name, storage)
         obj["mtk:provenance_schema_version"] = 1
 
-        # Populate coordinate attributes on mesh
+        # Populate coordinate attributes and source texture palette on mesh
         for name, vals in (("mtk_block_x", [2, 12]), ("mtk_block_y", [2, 14]), ("mtk_block_z", [2, 12])):
             attr = mesh.attributes.new(name=name, type="INT", domain="FACE")
             attr.data.foreach_set("value", vals)
+        inject_face_source_texture_palette(mesh, ["minecraft:block/grass_block_top"], [0, 0])
 
-        keys = ["minecraft:block/grass_block_top", "minecraft:block/grass_block_top"]
-        resolve_and_apply_biome_tint(
-            mesh_or_obj=obj,
-            mesh=mesh,
-            face_source_keys=keys,
-            biome="WORLD",
-            base_cache=Path("/tmp"),
-        )
+        mat = bpy.data.materials.new("mtk:grass_block_top")
+        mat["mtk_source_texture_key"] = "minecraft:block/grass_block_top"
+        obj.data.materials.append(mat)
+
+        update_object_biome(obj, "WORLD")
 
         self.assertEqual(obj.get("mtk:biome_preset"), "WORLD")
         self.assertIn(ATTR_BIOME_TINT_DATA, mesh.attributes)
@@ -218,10 +217,6 @@ class Test3DBiomeTinting(unittest.TestCase):
         col0 = list(mesh.attributes[ATTR_BIOME_TINT_COLOR].data[idx0].color)
         col1 = list(mesh.attributes[ATTR_BIOME_TINT_COLOR].data[idx1].color)
         self.assertNotEqual(col0, col1)
-
-        mat = bpy.data.materials.new("mtk:grass_block_top")
-        mat["mtk_source_texture_key"] = "minecraft:block/grass_block_top"
-        obj.data.materials.append(mat)
 
         update_object_biome(obj, "PLAINS")
         plains_col0 = list(mesh.attributes[ATTR_BIOME_TINT_COLOR].data[idx0].color)

@@ -29,7 +29,6 @@ def precompile_stack(
     stack: Optional[Any] = None,
     cache_dir: Optional[str] = None,
     resolve_prefs: bool = True,
-    resolver_overrides_json: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes end-to-end asset precompilation via libmtk:
@@ -79,7 +78,6 @@ def precompile_stack(
         compile_models=True,
         num_threads=num_threads,
         callback=wrapped_cb,
-        resolver_overrides_json=resolver_overrides_json,
     )
     package_path = getattr(res, "package_path", "")
     if hasattr(res, "profile") and res.profile is not None:

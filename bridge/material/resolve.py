@@ -1,25 +1,16 @@
 """
-MoziToolKit Material Bridge - Resolution & Chunk Routing Submodule.
-Encapsulates routines for material name normalization, UV remapping, and atlas chunk textures.
+MoziToolKit Material Bridge - Atlas Chunk Texture & Banner Helpers.
 """
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
-
-import numpy as np
+from typing import Any, Dict, List, Optional, Union
 
 from ..engine import require_libmtk
 
 logger = logging.getLogger(__name__)
-
-
-def clean_material_name(name: str) -> str:
-    """Normalize and clean a material or texture name into an identifier stem."""
-    mtk = require_libmtk("clean_material_identifier")
-    return mtk.clean_material_identifier(name)
 
 
 def normalize_banner_pattern(code_or_name: str) -> str:
@@ -28,106 +19,10 @@ def normalize_banner_pattern(code_or_name: str) -> str:
     return mtk.normalize_banner_pattern(code_or_name)
 
 
-def builtin_biome_suffixes() -> tuple[str, ...]:
-    """
-    Returns the DCC-exporter biome suffixes from the Rust native core (SSOT).
-    """
-    mtk = require_libmtk("builtin_biome_suffixes")
-    return tuple(mtk.builtin_biome_suffixes())
-
-
-def remap_mesh_multi_uvs_paletted(
-    loop_uvs: Sequence[float],
-    face_material_palette: Sequence[str],
-    face_material_indices: Sequence[int],
-    face_loop_ranges: Sequence[Tuple[int, int]],
-    atlas: Any,
-    alias_map: Optional[Dict[str, List[str]]] = None,
-    grid_spec: Optional[Any] = None,
-    existing_key_palette: Optional[Sequence[str]] = None,
-    existing_key_indices: Optional[Sequence[int]] = None,
-    enable_animated_textures: bool = False,
-) -> Any:
-    """Palette-native multi-UV remap returning zero-copy id/metric buffers."""
-    mtk = require_libmtk("remap_mesh_multi_uvs_paletted")
-    return mtk.MaterialResolver.remap_mesh_multi_uvs_paletted(
-        loop_uvs if isinstance(loop_uvs, (list, np.ndarray)) else list(loop_uvs),
-        list(face_material_palette),
-        face_material_indices,
-        face_loop_ranges if isinstance(face_loop_ranges, list) else list(face_loop_ranges),
-        atlas,
-        alias_map,
-        grid_spec,
-        list(existing_key_palette) if existing_key_palette is not None else None,
-        existing_key_indices,
-        bool(enable_animated_textures),
-    )
-
-
-def resolve_mesh_material_routes(
-    face_texture_keys: Sequence[str],
-    atlas: Any,
-    alias_map: Optional[Dict[str, List[str]]] = None,
-    enable_animated_textures: bool = False,
-) -> Any:
-    """Resolve atlas chunk/texture routing and animation metadata for face keys in Rust."""
-    mtk = require_libmtk("resolve_mesh_material_routes")
-    return mtk.MaterialResolver.resolve_mesh_routes(
-        list(face_texture_keys),
-        atlas,
-        alias_map,
-        bool(enable_animated_textures),
-    )
-
-
-def reroute_mesh_animation(
-    loop_uvs: Sequence[float],
-    face_loop_ranges: Sequence[Tuple[int, int]],
-    face_texture_keys: Sequence[str],
-    face_old_chunk_ids: Sequence[int],
-    atlas: Any,
-    alias_map: Optional[Dict[str, List[str]]] = None,
-    enable_animated_textures: bool = False,
-) -> Any:
-    """Re-project existing atlas UVs from the previous chunk routing to a new animation policy."""
-    mtk = require_libmtk("reroute_mesh_animation")
-    return mtk.MaterialResolver.reroute_mesh_animation(
-        loop_uvs if isinstance(loop_uvs, (list, np.ndarray)) else list(loop_uvs),
-        face_loop_ranges if isinstance(face_loop_ranges, list) else list(face_loop_ranges),
-        list(face_texture_keys),
-        [int(x) for x in face_old_chunk_ids],
-        atlas,
-        alias_map,
-        bool(enable_animated_textures),
-    )
-
-
 def load_baked_atlas_from_json(json_str: str) -> Any:
     """Load a BakedAtlas instance from atlas_mapping.json string content."""
     mtk = require_libmtk("load_baked_atlas_from_json")
     return mtk.BakedAtlas.from_mapping_json(json_str)
-
-
-def build_material_palette(
-    slot_names: Sequence[str],
-    slot_is_mtk: Sequence[bool],
-    slot_source_ids: Sequence[str],
-    poly_mats: Any,
-    existing_key_palette: Optional[Sequence[str]] = None,
-    existing_key_indices: Optional[Any] = None,
-) -> Tuple[List[str], np.ndarray]:
-    """Build a deduplicated material palette and per-face index buffer via libmtk."""
-    mtk = require_libmtk("build_material_palette")
-    palette, indices_mv = mtk.build_material_palette(
-        list(slot_names),
-        list(slot_is_mtk),
-        list(slot_source_ids),
-        poly_mats,
-        list(existing_key_palette) if existing_key_palette is not None else None,
-        existing_key_indices,
-    )
-    indices = np.frombuffer(indices_mv, dtype=np.uint32)
-    return palette, indices
 
 
 def get_chunk_texture_specs(chunk_meta: Dict[str, Any]) -> List[Dict[str, str]]:

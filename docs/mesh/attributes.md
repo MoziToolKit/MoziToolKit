@@ -33,10 +33,9 @@ bridge/mesh/attributes.py / utils/materials/*
 | 属性 | 域 | 类型 | 角色 | 消费者 |
 | :--- | :--- | :--- | :--- | :--- |
 | `mtk_source_textures` | MESH | STRING | metadata | 来源调色板（与 idx 配对，唯一权威） |
-| `mtk_source_texture_idx` | FACE | INT | metadata | 调色板索引；Biome 重算、材质替换 |
+| `mtk_source_texture_idx` | FACE | INT | metadata | 调色板索引；Biome 重算 |
 | `mtk_atlas_chunk_id` | FACE | INT | metadata | 图集 Chunk 材质路由 |
-| `mtk_uv_transform` | FACE | FLOAT4 | material | UV 缩放/偏移着色器 |
-| `mtk_uv_rotation` | FACE | FLOAT | material | UV 旋转着色器 |
+| `mtk_uv_transform` | FACE | FLOAT4 | material | 内部贪婪网格 UV Bounds (`[u_min, v_min, u_size, v_size]`) |
 | `mtk_anim_timing` | FACE | FLOAT3 | material | 动画时序着色器 |
 | `mtk_anim_frame_size` | FACE | FLOAT3 | material | 动画帧尺寸着色器 |
 | `mtk_biome_tint_color` | CORNER | FLOAT4 | material | 已解算的 Linear RGBA 染色（支持平滑生物群系过渡） |
@@ -51,7 +50,7 @@ bridge/mesh/attributes.py / utils/materials/*
 - 发光与朝向：`mtk_emission`（发光已由预解码 ORM Alpha 承载）、`mtk_face_dir`（与面法线重复）
 - Biome 旧字段：`mtk_colormap_uv`、`mtk_tint_weight`、`mtk_base_tint_weight`、`mtk_overlay_tint_weight`、`mtk_tint_color`、`mtk_tint_type`、`mtk_hardcoded_color`、`mtk_use_hardcoded`、`mtk_biome_temperature`、`mtk_biome_humidity`、`mtk_biome_coords`
 - 标量动画拆分：`mtk_anim_total_frames`、`mtk_anim_frametime`、`mtk_anim_interpolate`、`mtk_anim_frame_width`、`mtk_anim_frame_height`
-- 旧 UV Tiling：`mtk_uv_tiling_scale`、`mtk_uv_tiling_location`、`mtk_uv_tiling_transform`
+- 旧 UV Tiling / 外部旋转：`mtk_uv_rotation`、`mtk_uv_tiling_scale`、`mtk_uv_tiling_location`、`mtk_uv_tiling_transform`
 - 旧属性表/点云字符串/无前缀遗留名：`mtk_material_props`、`mtk_block_state`、`mtk_biome`、`atlas_chunk_id`、`atlas_texture_id`、`material_id`
 
 清理入口：`utils/materials/cleaner.py::clean_obsolete_mesh_attributes`，其名单直接来自生成镜像。
@@ -62,8 +61,7 @@ bridge/mesh/attributes.py / utils/materials/*
 
 | 属性 | 节点 | 条件 | 用途 |
 | :--- | :--- | :--- | :--- |
-| `mtk_uv_transform` | `MTK UV Transform` | 始终 | UV 缩放/偏移 |
-| `mtk_uv_rotation` | `MTK UV Rotation` | 始终 | 旋转 UV |
+| `mtk_uv_transform` | `MTK UV Bounds` | `use_uv_bounds_tiling`（贪婪网格） | 贪婪合并面的图集 UV 边界平铺 |
 | `mtk_anim_timing` | `Face Anim Timing` | `is_animated` | 动画帧时序 |
 | `mtk_anim_frame_size` | `Face Anim Frame Size` | `is_animated` | 动画帧尺寸 |
 | `mtk_biome_tint_data` | `Attr Biome Tint Data` | 有 Biome Tint 组 | 基色/叠加/染色权重 |
@@ -71,19 +69,18 @@ bridge/mesh/attributes.py / utils/materials/*
 
 结论：
 
-- **实际消费**：仅 6 个 `material` 角色属性；`metadata` 属性不进入着色器。
-- **近乎退役/可条件化**：`mtk_uv_rotation` 只对旋转 UV 生效；`mtk_anim_timing/frame_size` 只在动画材质上生效；`mtk_biome_tint_data` 的 Alpha 通道（`tint_type`）节点不读取，仅 Python 重着色使用，保留为元数据。
-- **世界坐标**：`mtk_block_x/y/z` 只服务 `WORLD` 预设的 3D Biome 重采样，外部导入网格不需要。
+- **实际消费**：仅 5 个 `material` 角色属性；`metadata` 属性不进入着色器。
+- **按需挂载**：`mtk_uv_transform` 仅在贪婪网格启用 `MC_Atlas_UV_Bounds_Tiling` 时读取；`mtk_anim_timing/frame_size` 只在动画材质上生效；`mtk_biome_tint_data` 的 Alpha 通道（`tint_type`）节点不读取，仅 Python 重着色使用，保留为元数据。
+- **世界坐标**：`mtk_block_x/y/z` 服务 `WORLD` 预设的 3D Biome 重采样。
 
 ## 5. 按网格来源的最小属性集
 
 | 来源 | 必需属性 | 说明 |
 | :--- | :--- | :--- |
-| 外部导入（`EXTERNAL`） | 6 个材质属性 + `mtk_source_textures`/`mtk_source_texture_idx` + `mtk_atlas_chunk_id` | `Replace Material` 依赖 provenance 与 chunk 路由；无 `mtk_block_*` |
-| 存档 / Live Sync / 体素重建（内部） | 6 个材质属性 + `mtk_source_texture_idx`（+ `mtk_source_textures`）+ `mtk_block_x/y/z` | 材质与几何由点云/体素源重建；不写 STRING 副本，`mtk_atlas_chunk_id` 保持稳定以避免反复重建 Blender 属性缓冲（材质槽上的 `mtk_atlas_chunk_id` 作为映射回退） |
+| 存档 / Live Sync / 体素重建（内部） | 5 个材质属性 + `mtk_source_texture_idx`（+ `mtk_source_textures`）+ `mtk_block_x/y/z` | 材质与几何由点云/体素源重建；不写 STRING 副本，`mtk_atlas_chunk_id` 保持稳定以避免反复重建 Blender 属性缓冲（材质槽上的 `mtk_atlas_chunk_id` 作为映射回退） |
 | 点云对象 | 无 MTK 面属性 | 点云承载体素/生物群系信息，网格由重建流程生成 |
 
-内部网格的材质重替换应优先走 `Rebuild Voxel Mesh`；`Replace Material` 的 provenance 只用于外部导入网格与同布局重绑。
+所有内部网格的材质与几何更新统一走 `Rebuild Voxel Mesh`；外部 OBJ 材质替换管线已移除。
 
 ## 6. 已知写入边界
 

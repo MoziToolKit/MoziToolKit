@@ -10,9 +10,6 @@ import unittest
 
 from MoziToolKit.bridge.material import (
     BiomeResolver,
-    GridAtlasSpec,
-    MaterialResolver,
-    clean_material_name,
     compute_biome_tint_attributes_paletted,
     get_all_biomes,
     get_biome_meta,
@@ -41,40 +38,6 @@ class TestMaterialBridge(unittest.TestCase):
         first = biomes[0]
         self.assertIn("id", first)
         self.assertIn("name", first)
-
-    def test_clean_material_name(self):
-        """Verify material identifier stem cleaning."""
-        cleaned = clean_material_name("minecraft:block/stone_diffuse.png")
-        self.assertIn("stone", cleaned)
-        self.assertFalse(cleaned.endswith(".png"))
-
-    def test_grid_atlas_spec_instantiation(self):
-        """Verify GridAtlasSpec can be constructed via bridge."""
-        spec = GridAtlasSpec(
-            swatch_size=18.0,
-            tile_size=16.0,
-            border=1.0,
-            image_width=1024,
-            image_height=1024,
-        )
-        self.assertIsNotNone(spec)
-
-    def test_build_material_palette(self):
-        """Verify building material palette and face indices via bridge.material."""
-        import numpy as np
-        from MoziToolKit.bridge.material import build_material_palette
-        slot_names = ["stone", "dirt"]
-        slot_is_mtk = [False, False]
-        slot_source_ids = ["", ""]
-        poly_mats = np.array([0, 1, 0, 1], dtype=np.int32)
-        palette, indices = build_material_palette(
-            slot_names,
-            slot_is_mtk,
-            slot_source_ids,
-            poly_mats,
-        )
-        self.assertEqual(palette, ["stone", "dirt"])
-        self.assertEqual(list(indices), [0, 1, 0, 1])
 
     def test_get_chunk_texture_specs_authoritative(self):
         """Verify get_chunk_texture_specs uses the authoritative textures list when present."""

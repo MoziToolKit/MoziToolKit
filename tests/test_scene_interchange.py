@@ -278,7 +278,7 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
         )
 
         self.assertEqual(meta["voxel_count"], 2)
-        self.assertEqual(meta["format_version"], 10)  # SCENE_PACKAGE_FORMAT_VERSION = 10
+        self.assertEqual(meta["format_version"], 11)  # SCENE_PACKAGE_FORMAT_VERSION = 11
         self.assertEqual(meta["bounds"], [0, 0, 0, 2, 1, 1])
         self.assertEqual(meta["unique_states_count"], 2)
         self.assertTrue(os.path.exists(scene_path))

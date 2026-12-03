@@ -1,16 +1,12 @@
 """
-Tests for Material Pipeline and Shader Builders.
-Can be executed under standard Python (with mocks) or headless Blender.
+Tests for Atlas Material Builders and in-memory image streaming.
+Executed inside the real headless Blender host environment.
 """
 
-import array
-import json
-import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 PROJECT_DIR = Path(__file__).parent.parent.resolve()
 PARENT_DIR = PROJECT_DIR.parent
@@ -20,36 +16,18 @@ for p in [str(libmtk_release_path), str(PROJECT_DIR), str(PARENT_DIR)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-
 import bpy
 
-from tests._assets import activated_cache_package
 from MoziToolKit.utils.materials.builder.atlas_builder import build_atlas_chunk_material
-from MoziToolKit.utils.materials.pipeline import (
-    replace_materials,
-    restore_materials_from_provenance,
-)
-from MoziToolKit.utils.materials.biome.updater import update_object_biome
-from MoziToolKit.bridge.mesh.attribute_schema import (
-    ATTR_BIOME_TINT_DATA,
-    ATTR_BIOME_TINT_COLOR,
-)
 
-# Retired attribute used to verify legacy purge behavior (see mtk-core schema).
-RETIRED_COLORMAP_UV = "mtk_colormap_uv"
 
 def _write_dummy_png(path: Path):
     """Helper to write a valid PNG file."""
     img = bpy.data.images.new(path.name, width=16, height=16)
     img.filepath_raw = str(path)
-    img.file_format = 'PNG'
+    img.file_format = "PNG"
     img.save()
     bpy.data.images.remove(img)
-
-
-def _read_loop_uvs(layer):
-    """Read a UV layer as rounded per-loop tuples."""
-    return [tuple(round(float(v), 6) for v in loop.uv) for loop in layer.data]
 
 
 class TestMaterialPipeline(unittest.TestCase):
@@ -57,6 +35,7 @@ class TestMaterialPipeline(unittest.TestCase):
     def setUpClass(cls):
         import MoziToolKit.ui as ui
         import MoziToolKit.ui.panel_biome
+
         ui.panel_biome.register()
 
     def test_atlas_chunk_material_construction_in_blender(self):
@@ -72,7 +51,6 @@ class TestMaterialPipeline(unittest.TestCase):
                     category="blocks",
                     category_chunk_index=1,
                     stack_fingerprint="test_fp_456",
-                    use_attribute_node=True,
                 )
 
                 self.assertIsNotNone(mat)
@@ -86,17 +64,48 @@ class TestMaterialPipeline(unittest.TestCase):
 
                 node_names = [n.name for n in mat.node_tree.nodes]
                 self.assertIn("Atlas Albedo Texture", node_names)
-                self.assertIn("MTK UV Transform", node_names)
-                self.assertIn("MTK UV Rotation", node_names)
-                self.assertIn("Atlas UV Tiling", node_names)
+                self.assertIn("UV Map", node_names)
                 self.assertIn("Principled BSDF", node_names)
+                self.assertNotIn("MTK UV Rotation", node_names)
+                self.assertNotIn("Atlas UV Tiling", node_names)
+                self.assertNotIn("Atlas UV Bounds Tiling", node_names)
                 self.assertNotIn("LabPBR Decoder", node_names)
                 self.assertNotIn("Attr Material Props", node_names)
         finally:
             if "MTK:Atlas:blocks:001" in bpy.data.materials:
                 bpy.data.materials.remove(bpy.data.materials["MTK:Atlas:blocks:001"])
-            if "blocks_chunk_001.png" in bpy.data.images:
-                bpy.data.images.remove(bpy.data.images["blocks_chunk_001.png"])
+            for img in list(bpy.data.images):
+                if "blocks_chunk_001" in img.name or "blocks_001" in img.name:
+                    bpy.data.images.remove(img)
+
+    def test_atlas_chunk_material_with_uv_bounds_tiling_in_blender(self):
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_path = Path(tmpdir)
+                albedo_file = tmp_path / "blocks_chunk_002.png"
+                _write_dummy_png(albedo_file)
+
+                mat = build_atlas_chunk_material(
+                    chunk_id=1,
+                    albedo_path=albedo_file,
+                    category="blocks",
+                    category_chunk_index=2,
+                    stack_fingerprint="test_fp_uvb",
+                    use_uv_bounds_tiling=True,
+                )
+
+                self.assertIsNotNone(mat)
+                node_names = [n.name for n in mat.node_tree.nodes]
+                self.assertIn("MTK UV Bounds", node_names)
+                self.assertIn("Atlas UV Bounds Tiling", node_names)
+                self.assertNotIn("MTK UV Rotation", node_names)
+                self.assertNotIn("Atlas UV Tiling", node_names)
+        finally:
+            if "MTK:Atlas:blocks:002" in bpy.data.materials:
+                bpy.data.materials.remove(bpy.data.materials["MTK:Atlas:blocks:002"])
+            for img in list(bpy.data.images):
+                if "blocks_chunk_002" in img.name or "blocks_002" in img.name:
+                    bpy.data.images.remove(img)
 
     def test_atlas_chunk_material_with_overlay_in_blender(self):
         try:
@@ -114,7 +123,6 @@ class TestMaterialPipeline(unittest.TestCase):
                     category="blocks",
                     category_chunk_index=1,
                     stack_fingerprint="test_fp_overlay",
-                    use_attribute_node=True,
                 )
 
                 self.assertIsNotNone(mat)
@@ -131,7 +139,6 @@ class TestMaterialPipeline(unittest.TestCase):
                 self.assertIn("Principled BSDF", node_names)
                 self.assertNotIn("LabPBR Decoder", node_names)
 
-                # Verify Attr Biome Tint Color is directly wired to MC Biome Tint -> Tint Color
                 tint_node = mat.node_tree.nodes["MC Biome Tint"]
                 self.assertTrue(tint_node.inputs["Tint Color"].is_linked)
                 from_node = tint_node.inputs["Tint Color"].links[0].from_node
@@ -139,308 +146,9 @@ class TestMaterialPipeline(unittest.TestCase):
         finally:
             if "MTK:Atlas:blocks:001" in bpy.data.materials:
                 bpy.data.materials.remove(bpy.data.materials["MTK:Atlas:blocks:001"])
-            for img_n in ("blocks_chunk_001.png", "blocks_chunk_001_overlay.png", "grass.png"):
-                if img_n in bpy.data.images:
-                    bpy.data.images.remove(bpy.data.images[img_n])
-
-    def test_end_to_end_material_replacement_and_provenance(self):
-        # Create a test cube in Blender
-        bpy.ops.mesh.primitive_cube_add(size=2.0)
-        obj = bpy.context.active_object
-        self.assertIsNotNone(obj)
-        mesh = obj.data
-
-        # Give it a material slot named "grass_block_top"
-        src_mat = bpy.data.materials.new(name="minecraft:block/grass_block_top")
-        mesh.materials.append(src_mat)
-        self.addCleanup(lambda: bpy.data.objects.remove(obj, do_unlink=True) if obj.name in bpy.data.objects else None)
-        self.addCleanup(lambda: bpy.data.materials.remove(src_mat) if src_mat.name in bpy.data.materials else None)
-        self.addCleanup(
-            lambda: bpy.data.materials.remove(bpy.data.materials["MTK:Atlas:Ext:blocks:001"])
-            if "MTK:Atlas:Ext:blocks:001" in bpy.data.materials
-            else None
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cache_dir = Path(tmpdir) / "cache"
-            atlas_dir = cache_dir / "atlas"
-            colormaps_dir = cache_dir / "colormaps"
-            atlas_dir.mkdir(parents=True, exist_ok=True)
-            colormaps_dir.mkdir(parents=True, exist_ok=True)
-
-            _write_dummy_png(atlas_dir / "blocks_chunk_001.png")
-            _write_dummy_png(colormaps_dir / "grass.png")
-            _write_dummy_png(colormaps_dir / "foliage.png")
-
-            # Create .mtkcache package
-            from MoziToolKit.bridge.engine import get_libmtk
-            mtk = get_libmtk()
-            testing = getattr(getattr(mtk, "unstable", None), "testing", None) if mtk else None
-            if testing is not None and hasattr(testing, "create_test_cache_package"):
-                testing.create_test_cache_package(str(cache_dir / "abc123stackfp.mtkcache"), "abc123stackfp", 0)
-
-            # Write atlas_mapping.json
-            atlas_mapping = {
-                "chunks": [
-                    {
-                        "chunk_id": 0,
-                        "category": "blocks",
-                        "is_animated": False,
-                        "category_chunk_index": 1,
-                        "width": 1024,
-                        "height": 1024,
-                        "has_normal": False,
-                        "has_specular": False,
-                    }
-                ],
-                "sprites": {
-                    "minecraft:block/grass_block_top": {
-                        "chunk_id": 0,
-                        "category": "blocks",
-                        "is_animated": False,
-                        "texture_id": 1,
-                        "uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "frame_0_uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "local_uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "pixel_rect": [0, 0, 16, 16],
-                        "frame_size": [16, 16],
-                        "frame_count": 1,
-                        "has_normal": False,
-                        "has_specular": False,
-                    }
-                }
-            }
-            (atlas_dir / "atlas_mapping.json").write_text(json.dumps(atlas_mapping), encoding="utf-8")
-
-            # Mock get_cache_dir and MOZI_CACHE_DIR to return our temporary test cache
-            with patch.dict(os.environ, {"MOZI_CACHE_DIR": str(cache_dir)}), patch("MoziToolKit.utils.materials.pipeline.get_cache_dir", return_value=cache_dir), activated_cache_package(cache_dir / "abc123stackfp.mtkcache"):
-                # 1. Replace Materials (Atlas Mode)
-                res = replace_materials(obj, mode="ATLAS", origin="AUTO", biome="BADLANDS")
-                self.assertTrue(res["success"])
-                self.assertEqual(res["face_count"], len(mesh.polygons))
-                self.assertIn("mtk_source_texture_idx", mesh.attributes)
-                self.assertIn("mtk_source_textures", mesh)
-                self.assertIn("mtk_atlas_chunk_id", mesh.attributes)
-                self.assertIn("mtk_uv_transform", mesh.attributes)
-                self.assertIn(ATTR_BIOME_TINT_DATA, mesh.attributes)
-                self.assertIn(ATTR_BIOME_TINT_COLOR, mesh.attributes)
-                self.assertNotIn(RETIRED_COLORMAP_UV, mesh.attributes)
-                self.assertNotIn("mtk_material_props", mesh.attributes)
-                self.assertEqual(mesh.materials[0].name, "MTK:Atlas:Ext:blocks:001")
-                self.assertEqual(mesh.materials[0]["mtk_stack_fingerprint"], "abc123stackfp")
-
-                # Verify Badlands Biome attributes
-                tint_data_attr = mesh.attributes[ATTR_BIOME_TINT_DATA]
-                self.assertEqual(len(tint_data_attr.data), len(mesh.polygons))
-
-                # 2. Test Instant Biome Switching (<1ms)
-                updated = update_object_biome(obj, "DESERT")
-                self.assertTrue(updated)
-                self.assertEqual(obj["mtk:biome_preset"], "DESERT")
-
-                # 3. Clear materials and restore from provenance
-                mesh.materials.clear()
-                self.assertEqual(len(mesh.materials), 0)
-
-                restore_res = restore_materials_from_provenance(obj, mode="ATLAS")
-                self.assertTrue(restore_res["success"])
-                self.assertEqual(len(mesh.materials), 1)
-                self.assertEqual(mesh.materials[0].name, "MTK:Atlas:Ext:blocks:001")
-                self.assertEqual(mesh.materials[0]["mtk_stack_fingerprint"], "abc123stackfp")
-                self.assertIn(ATTR_BIOME_TINT_DATA, mesh.attributes)
-                # Restore must keep the compact palette provenance contract.
-                self.assertIn("mtk_source_texture_idx", mesh.attributes)
-                self.assertIn("mtk_source_textures", mesh)
-
-
-
-    def test_multi_uv_atlas_layer_roundtrip(self):
-        """Local UVs stay untouched; atlas UVs live in MTK_Atlas and are reused when the layout is unchanged."""
-        bpy.ops.mesh.primitive_cube_add(size=2.0)
-        obj = bpy.context.active_object
-        mesh = obj.data
-        uv_layer = mesh.uv_layers.get("UVMap") or mesh.uv_layers.active or mesh.uv_layers.new(name="UVMap")
-        uv_layer.name = "UVMap"
-        for loop in uv_layer.data:
-            loop.uv = (0.25, 0.75)
-        local_before = _read_loop_uvs(uv_layer)
-
-        src_mat = bpy.data.materials.new(name="mtk:minecraft:block/stone:0badf00d")
-        mesh.materials.append(src_mat)
-        self.addCleanup(lambda: bpy.data.objects.remove(obj, do_unlink=True) if obj.name in bpy.data.objects else None)
-        self.addCleanup(lambda: bpy.data.materials.remove(src_mat) if src_mat.name in bpy.data.materials else None)
-        for atlmat_name in ("MTK:Atlas:Ext:blocks:001", "MTK:Atlas:Ext:anim:blocks:001"):
-            self.addCleanup(
-                lambda n=atlmat_name: bpy.data.materials.remove(bpy.data.materials[n])
-                if n in bpy.data.materials
-                else None
-            )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cache_dir = Path(tmpdir) / "cache"
-            atlas_dir = cache_dir / "atlas"
-            colormaps_dir = cache_dir / "colormaps"
-            atlas_dir.mkdir(parents=True, exist_ok=True)
-            colormaps_dir.mkdir(parents=True, exist_ok=True)
-            _write_dummy_png(atlas_dir / "blocks_chunk_001.png")
-            _write_dummy_png(colormaps_dir / "grass.png")
-
-            from MoziToolKit.bridge.engine import get_libmtk
-            mtk = get_libmtk()
-            testing = getattr(getattr(mtk, "unstable", None), "testing", None) if mtk else None
-            if testing is not None and hasattr(testing, "create_test_cache_package"):
-                testing.create_test_cache_package(str(cache_dir / "multiuvfp.mtkcache"), "multiuvfp", 0)
-
-            atlas_mapping = {
-                "chunks": [{
-                    "chunk_id": 0, "category": "blocks", "is_animated": False,
-                    "category_chunk_index": 1, "width": 64, "height": 64,
-                    "has_normal": False, "has_specular": False,
-                }],
-                "sprites": {
-                    "minecraft:block/stone": {
-                        "chunk_id": 0, "category": "blocks", "is_animated": False,
-                        "texture_id": 1,
-                        "uv_bounds": [0.0, 0.0, 0.25, 0.25],
-                        "frame_0_uv_bounds": [0.0, 0.0, 0.25, 0.25],
-                        "local_uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "pixel_rect": [0, 0, 16, 16],
-                        "frame_size": [16, 16],
-                        "frame_count": 1,
-                        "has_normal": False, "has_specular": False,
-                    }
-                },
-            }
-            (atlas_dir / "atlas_mapping.json").write_text(json.dumps(atlas_mapping), encoding="utf-8")
-
-            with patch.dict(os.environ, {"MOZI_CACHE_DIR": str(cache_dir)}), \
-                 patch("MoziToolKit.utils.materials.pipeline.get_cache_dir", return_value=cache_dir), \
-                 activated_cache_package(cache_dir / "multiuvfp.mtkcache"):
-                res = replace_materials(obj, mode="ATLAS", origin="AUTO", biome="PLAINS")
-                self.assertTrue(res["success"])
-                self.assertFalse(res["reused_atlas_uvs"])
-
-                mesh = obj.data
-                self.assertEqual([layer.name for layer in mesh.uv_layers], ["UVMap", "MTK_Atlas"])
-                self.assertEqual(mesh.uv_layers.active.name, "MTK_Atlas")
-                self.assertEqual(mesh["mtk:local_uv_layer"], "UVMap")
-                self.assertEqual(mesh["mtk:atlas_uv_layer"], "MTK_Atlas")
-                self.assertTrue(mesh.get("mtk:atlas_layout_hash"))
-                self.assertEqual(_read_loop_uvs(mesh.uv_layers["UVMap"]), local_before)
-
-                atlas_uvs = [tuple(loop.uv) for loop in mesh.uv_layers["MTK_Atlas"].data]
-                self.assertTrue(all(0.0 <= u <= 0.25 and 0.0 <= v <= 0.25 for u, v in atlas_uvs))
-                self.assertNotEqual(atlas_uvs[0], (0.25, 0.75))
-
-                atlas_mat = mesh.materials[0]
-                uv_nodes = [node for node in atlas_mat.node_tree.nodes if node.type == "UVMAP"]
-                self.assertEqual(len(uv_nodes), 1)
-                self.assertEqual(uv_nodes[0].uv_map, "MTK_Atlas")
-                self.assertEqual(atlas_mat["mtk_uv_map_name"], "MTK_Atlas")
-
-                # Same atlas layout: reuse the atlas map and only rebind materials.
-                res_reuse = replace_materials(obj, mode="ATLAS", origin="AUTO", biome="PLAINS")
-                self.assertTrue(res_reuse.get("reused_atlas_uvs"))
-                self.assertEqual(_read_loop_uvs(obj.data.uv_layers["UVMap"]), local_before)
-
-                # Forced remap: re-project from local UVs, local layer still untouched.
-                res_force = replace_materials(
-                    obj, mode="ATLAS", origin="AUTO", biome="PLAINS", force_remap=True
-                )
-                self.assertFalse(res_force.get("reused_atlas_uvs"))
-                self.assertEqual(_read_loop_uvs(obj.data.uv_layers["UVMap"]), local_before)
-
-                # Layout change: never reuse the old atlas UVs.
-                with patch(
-                    "MoziToolKit.utils.materials.pipeline.compute_atlas_layout_hash",
-                    return_value="v1:layout-changed",
-                ):
-                    res_changed = replace_materials(obj, mode="ATLAS", origin="AUTO", biome="PLAINS")
-                self.assertFalse(res_changed.get("reused_atlas_uvs"))
-                self.assertEqual(_read_loop_uvs(obj.data.uv_layers["UVMap"]), local_before)
-                self.assertEqual(obj.data["mtk:atlas_layout_hash"], "v1:layout-changed")
-
-    def test_secondary_replacement_with_hashed_mtk_materials(self):
-        # Create a test cube in Blender with hashed MTK material (mimicking previously processed map)
-        bpy.ops.mesh.primitive_cube_add(size=2.0)
-        obj = bpy.context.active_object
-        self.assertIsNotNone(obj)
-        mesh = obj.data
-
-        hashed_mat = bpy.data.materials.new(name="mtk:minecraft:grass_block_top:8d09ec43b668")
-        mesh.materials.append(hashed_mat)
-        self.addCleanup(lambda: bpy.data.objects.remove(obj, do_unlink=True) if obj.name in bpy.data.objects else None)
-        self.addCleanup(lambda: bpy.data.materials.remove(hashed_mat) if hashed_mat.name in bpy.data.materials else None)
-        self.addCleanup(
-            lambda: bpy.data.materials.remove(bpy.data.materials["MTK:Atlas:Ext:blocks:001"])
-            if "MTK:Atlas:Ext:blocks:001" in bpy.data.materials
-            else None
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cache_dir = Path(tmpdir) / "cache"
-            atlas_dir = cache_dir / "atlas"
-            colormaps_dir = cache_dir / "colormaps"
-            atlas_dir.mkdir(parents=True, exist_ok=True)
-            colormaps_dir.mkdir(parents=True, exist_ok=True)
-
-            _write_dummy_png(atlas_dir / "blocks_chunk_001.png")
-            _write_dummy_png(colormaps_dir / "grass.png")
-
-            from MoziToolKit.bridge.engine import get_libmtk
-            mtk = get_libmtk()
-            testing = getattr(getattr(mtk, "unstable", None), "testing", None) if mtk else None
-            if testing is not None and hasattr(testing, "create_test_cache_package"):
-                testing.create_test_cache_package(str(cache_dir / "xyz987stackfp.mtkcache"), "xyz987stackfp", 0)
-
-            atlas_mapping = {
-                "chunks": [
-                    {
-                        "chunk_id": 0,
-                        "category": "blocks",
-                        "is_animated": False,
-                        "category_chunk_index": 1,
-                        "width": 1024,
-                        "height": 1024,
-                        "has_normal": False,
-                        "has_specular": False,
-                    }
-                ],
-                "sprites": {
-                    "minecraft:block/grass_block_top": {
-                        "chunk_id": 0,
-                        "category": "blocks",
-                        "is_animated": False,
-                        "texture_id": 1,
-                        "uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "frame_0_uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "local_uv_bounds": [0.0, 0.0, 1.0, 1.0],
-                        "pixel_rect": [0, 0, 16, 16],
-                        "frame_size": [16, 16],
-                        "frame_count": 1,
-                        "has_normal": False,
-                        "has_specular": False,
-                    }
-                }
-            }
-            (atlas_dir / "atlas_mapping.json").write_text(json.dumps(atlas_mapping), encoding="utf-8")
-
-            with patch.dict(os.environ, {"MOZI_CACHE_DIR": str(cache_dir)}), patch("MoziToolKit.utils.materials.pipeline.get_cache_dir", return_value=cache_dir), activated_cache_package(cache_dir / "abc123stackfp.mtkcache"):
-                # 1. Replace Materials in ATLAS mode from hashed MTK material name
-                res_atlas = replace_materials(obj, mode="ATLAS", origin="AUTO", biome="PLAINS")
-                self.assertTrue(res_atlas["success"])
-                self.assertEqual(res_atlas["unmapped_faces"], 0)
-                self.assertIn(ATTR_BIOME_TINT_DATA, mesh.attributes)
-
-                # 2. Update to Custom Biome with custom green tint
-                obj.mtk_biome_use_custom_grass = True
-                obj.mtk_biome_grass_color = (0.0, 1.0, 0.0, 1.0)
-                up_res = update_object_biome(obj, "CUSTOM")
-                self.assertTrue(up_res)
-
-                # Check attribute on face
-                tint_cols = [list(d.color) for d in mesh.attributes[ATTR_BIOME_TINT_COLOR].data]
-                self.assertEqual(tint_cols[0], [0.0, 1.0, 0.0, 1.0])
+            for img in list(bpy.data.images):
+                if "blocks_chunk_001" in img.name or "blocks_001" in img.name or img.name == "grass.png":
+                    bpy.data.images.remove(img)
 
     def test_memory_image_pixel_orientation_matches_blender_convention(self):
         """
@@ -450,7 +158,7 @@ class TestMaterialPipeline(unittest.TestCase):
         """
         import struct
         import zlib
-        from MoziToolKit.utils.materials.builder.image_utils import get_or_create_image_from_rgba, get_or_create_image
+        from MoziToolKit.utils.materials.builder.image_utils import get_or_create_image_from_rgba
 
         def make_png(width, height, raw_rgba):
             line_bytes = width * 4
@@ -469,9 +177,6 @@ class TestMaterialPipeline(unittest.TestCase):
             iend = chunk(b"IEND", b"")
             return header + ihdr + idat + iend
 
-        # 2x2 image:
-        # Row 0 (Top): Red [255, 0, 0, 255]
-        # Row 1 (Bottom): Blue [0, 0, 255, 255]
         top_row = bytes([255, 0, 0, 255, 255, 0, 0, 255])
         bot_row = bytes([0, 0, 255, 255, 0, 0, 255, 255])
         raw_rgba = top_row + bot_row
@@ -487,21 +192,17 @@ class TestMaterialPipeline(unittest.TestCase):
             self.assertIsNotNone(mem_img)
             mem_pixels = list(mem_img.pixels)
 
-            # 1. Blender row 0 (bottom row, V=0.0) must be Blue (bottom of image)
             self.assertAlmostEqual(mem_pixels[0], 0.0, places=2)
             self.assertAlmostEqual(mem_pixels[1], 0.0, places=2)
             self.assertAlmostEqual(mem_pixels[2], 1.0, places=2)
 
-            # 2. Blender row 1 (top row, V=1.0) must be Red (top of image)
             self.assertAlmostEqual(mem_pixels[8], 1.0, places=2)
             self.assertAlmostEqual(mem_pixels[9], 0.0, places=2)
             self.assertAlmostEqual(mem_pixels[10], 0.0, places=2)
 
-            # 3. Must match Blender's native image load 100%
             for fp, mp in zip(file_pixels, mem_pixels):
                 self.assertAlmostEqual(fp, mp, places=4)
 
-            # Cleanup
             bpy.data.images.remove(file_img)
             bpy.data.images.remove(mem_img)
 
@@ -542,11 +243,10 @@ class TestMaterialPipeline(unittest.TestCase):
             file_img = bpy.data.images.load(str(tmp_png))
             file_pixels = list(file_img.pixels)
 
-            # In Rust, to_f32_buffer(flip_v=True) puts bottom row (Blue) first, then top row (Red)
             f32_data = struct.pack(
                 "<16f",
-                0.0, 0.0, 1.0, 1.0,  0.0, 0.0, 1.0, 1.0, # Bottom row
-                1.0, 0.0, 0.0, 1.0,  1.0, 0.0, 0.0, 1.0, # Top row
+                0.0, 0.0, 1.0, 1.0,  0.0, 0.0, 1.0, 1.0,
+                1.0, 0.0, 0.0, 1.0,  1.0, 0.0, 0.0, 1.0,
             )
             f32_img = get_or_create_image_from_f32("MTK_Test_Orientation_F32", 2, 2, f32_data, force_reload=True)
             self.assertIsNotNone(f32_img)
@@ -558,64 +258,10 @@ class TestMaterialPipeline(unittest.TestCase):
             bpy.data.images.remove(file_img)
             bpy.data.images.remove(f32_img)
 
-    def test_pipeline_exports_and_constants(self):
-        """The pipeline no longer exposes the removed mtk_material_props contract."""
-        import MoziToolKit.utils.materials.pipeline as pipe
-        self.assertFalse(hasattr(pipe, "ATTR_MATERIAL_PROPS"))
-        self.assertTrue(hasattr(pipe, "get_or_load_biome_resolver"))
-        self.assertFalse(hasattr(pipe, "compute_biome_tint_attributes"))
-        self.assertTrue(hasattr(pipe, "compute_biome_tint_attributes_paletted"))
-        self.assertTrue(hasattr(pipe, "apply_biome_tint_attributes"))
-
-    def test_extract_face_material_palette_context(self):
-        """Verify extract_face_material_palette_context builds palette via bridge."""
-        from MoziToolKit.utils.materials.pipeline import extract_face_material_palette_context
-
-        mesh = bpy.data.meshes.new("test_face_mat_ctx")
-        verts = [
-            (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
-            (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0),
-        ]
-        faces = [(0, 1, 2, 3), (4, 5, 6, 7)]
-        mesh.from_pydata(verts, [], faces)
-        mesh.update()
-
-        mat0 = bpy.data.materials.new("minecraft:stone")
-        mat1 = bpy.data.materials.new("minecraft:dirt")
-        mesh.materials.append(mat0)
-        mesh.materials.append(mat1)
-        mesh.polygons[0].material_index = 0
-        mesh.polygons[1].material_index = 1
-        mesh.uv_layers.new(name="UVMap")
-
-        try:
-            palette, indices, face_loop_ranges, loop_uvs, uv_layer, existing_key_palette, existing_key_indices = (
-                extract_face_material_palette_context(mesh)
-            )
-            self.assertEqual(palette, ["minecraft:stone", "minecraft:dirt"])
-            self.assertEqual(list(indices), [0, 1])
-            self.assertEqual(face_loop_ranges, [(0, 4), (4, 4)])
-        finally:
-            bpy.data.meshes.remove(mesh)
-            bpy.data.materials.remove(mat0)
-            bpy.data.materials.remove(mat1)
-
-    def test_jmc2obj_strips_exporter_biome_suffixes(self):
-        """The jmc2obj candidate generator strips exporter biome suffixes in Python."""
-        from MoziToolKit.bridge import builtin_biome_suffixes
-        from MoziToolKit.utils.materials.matching.presets import jmc2obj
-
-        suffixes = tuple(builtin_biome_suffixes())
-        self.assertEqual(jmc2obj.biome_suffixes(), suffixes)
-        for suffix in suffixes:
-            self.assertEqual(jmc2obj.clean_jmc2obj_identifier(f"stone{suffix}"), "stone", suffix)
-
 
 if __name__ == "__main__":
     if "--" in sys.argv:
-        argv = [sys.argv[0]] + sys.argv[sys.argv.index("--") + 1:]
+        argv = [sys.argv[0]] + sys.argv[sys.argv.index("--") + 1 :]
     else:
         argv = [sys.argv[0]]
     unittest.main(argv=argv)
-
-

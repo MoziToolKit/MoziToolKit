@@ -272,8 +272,7 @@ class TestWorldBridgePipeline:
 
         with patch("MoziToolKit.utils.world.injector.inject_mesh_data"), \
              patch("MoziToolKit.utils.world.injector.ensure_voxel_child_cloud"), \
-             patch("MoziToolKit.utils.world.injector.ensure_world_materials") as mock_ensure_atlas, \
-             patch("MoziToolKit.utils.materials.pipeline.restore_materials_from_provenance") as mock_standalone:
+             patch("MoziToolKit.utils.world.injector.ensure_world_materials") as mock_ensure_atlas:
 
             obj, stats = apply_voxel_mesh_to_blender(
                 mesh_data=mesh_data,
@@ -283,7 +282,6 @@ class TestWorldBridgePipeline:
             )
 
             assert mock_ensure_atlas.called, "ensure_world_materials must be called for ATLAS mode even if atlas is None"
-            assert not mock_standalone.called, "restore_materials_from_provenance must NOT be called during world mesh injection"
 
     def test_debug_world_gate_rejection_without_assets(self, monkeypatch):
         from MoziToolKit.bridge.debug import (

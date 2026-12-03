@@ -49,10 +49,6 @@ from .extrude import (
 from .material import (
     BakedAtlas,
     BiomeResolver,
-    GridAtlasSpec,
-    MaterialResolver,
-    builtin_biome_suffixes,
-    clean_material_name,
     compute_biome_tint_attributes_paletted,
     compute_mesh_biome_attributes_from_storage,
     get_all_biomes,
@@ -60,10 +56,7 @@ from .material import (
     sample_colormap_colors,
     is_material_bridge_available,
     load_baked_atlas_from_json,
-    build_material_palette,
     normalize_banner_pattern,
-    remap_mesh_multi_uvs_paletted,
-    resolve_mesh_material_routes,
 )
 from .mesh import (
     BLENDER_TO_MTK_DOMAIN,
@@ -194,16 +187,9 @@ __all__ = [
     "get_all_biomes",
     "compute_biome_tint_attributes_paletted",
     "compute_mesh_biome_attributes_from_storage",
-    "remap_mesh_multi_uvs_paletted",
-    "resolve_mesh_material_routes",
-    "MaterialResolver",
-    "builtin_biome_suffixes",
-    "clean_material_name",
     "normalize_banner_pattern",
-    "GridAtlasSpec",
     "BakedAtlas",
     "load_baked_atlas_from_json",
-    "build_material_palette",
     # Debug
     "is_debug_world_available",
     "load_debug_world_storage",

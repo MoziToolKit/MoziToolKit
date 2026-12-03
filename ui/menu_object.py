@@ -18,7 +18,6 @@ class MOZI_MT_object_menu(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.operator("mozi.rebuild_mesh", icon="MOD_REMESH")
-        layout.operator("mozi.replace_material")
         draw_mesh_origin_hint(layout, context, compact=True)
         layout.operator("mozi.toggle_voxel_cloud")
         layout.separator()

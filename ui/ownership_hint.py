@@ -82,9 +82,6 @@ def draw_mesh_origin_hint(layout: Any, context: Any, compact: bool = False) -> N
     column.label(
         text=tr("Edit the Voxel Cloud, then Rebuild. Direct mesh edits will be overwritten."),
     )
-    column.label(
-        text=tr("Replace Material is only available for external imported meshes."),
-    )
 
 
 __all__ = ["draw_mesh_origin_hint"]

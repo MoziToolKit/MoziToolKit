@@ -6,10 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Optional, Tuple
 
-from ...node_groups.atlas_uv_tiling import (
-    ensure_atlas_uv_bounds_tiling,
-    ensure_atlas_uv_tiling,
-)
+from ...node_groups.atlas_uv_tiling import ensure_atlas_uv_bounds_tiling
 from ...node_groups.biome import ensure_biome_tint
 from ...node_groups.animated import (
     ensure_animation_scheduler,
@@ -17,7 +14,6 @@ from ...node_groups.animated import (
 )
 from ....bridge.mesh.attribute_schema import (
     ATTR_UV_TRANSFORM,
-    ATTR_UV_ROTATION,
     ATTR_BIOME_TINT_DATA,
     ATTR_BIOME_TINT_COLOR,
 )
@@ -28,7 +24,6 @@ def build_atlas_uv_pipeline(
     links: Any,
     frame_uv: Any,
     target_uv_map: str,
-    use_attribute_node: bool,
     atlas_width: float,
     atlas_height: float,
     tile_width: float,
@@ -37,7 +32,7 @@ def build_atlas_uv_pipeline(
     use_uv_bounds_tiling: bool = False,
 ) -> Tuple[Any, Any, Any, Optional[Any], Any]:
     """
-    Build UV map, attribute tiling decoding, and optional animation scheduler/UV mapping.
+    Build UV map, optional internal greedy-mesh UV bounds tiling, and animation scheduler/UV mapping.
     Returns `(target_uv_output, anim_curr_uv, anim_next_uv, blend_factor_sock, active_sample_uv)`.
     """
     uv_node = nodes.new("ShaderNodeUVMap")
@@ -48,79 +43,7 @@ def build_atlas_uv_pipeline(
 
     target_uv_output = uv_node.outputs["UV"]
 
-    if use_attribute_node:
-        tiling_group = ensure_atlas_uv_tiling()
-        if tiling_group:
-            attr_transform = nodes.new("ShaderNodeAttribute")
-            attr_transform.name = "MTK UV Transform"
-            attr_transform.location = (-2200, -50)
-            attr_transform.attribute_name = ATTR_UV_TRANSFORM
-            attr_transform.attribute_type = "GEOMETRY"
-            attr_transform.parent = frame_uv
-
-            attr_rotation = nodes.new("ShaderNodeAttribute")
-            attr_rotation.name = "MTK UV Rotation"
-            attr_rotation.location = (-2200, -280)
-            attr_rotation.attribute_name = ATTR_UV_ROTATION
-            attr_rotation.attribute_type = "GEOMETRY"
-            attr_rotation.parent = frame_uv
-
-            sep_tf = nodes.new("ShaderNodeSeparateColor")
-            sep_tf.name = "Separate UV Transform"
-            sep_tf.location = (-1950, -50)
-            sep_tf.parent = frame_uv
-            links.new(attr_transform.outputs["Color"], sep_tf.inputs["Color"])
-
-            red_sock = sep_tf.outputs.get("Red") or sep_tf.outputs[0]
-            green_sock = sep_tf.outputs.get("Green") or sep_tf.outputs[1]
-            blue_sock = sep_tf.outputs.get("Blue") or sep_tf.outputs[2]
-
-            scale_comb = nodes.new("ShaderNodeCombineXYZ")
-            scale_comb.name = "Combine Scale"
-            scale_comb.location = (-1720, 100)
-            scale_comb.inputs["Z"].default_value = 1.0
-            scale_comb.parent = frame_uv
-            links.new(red_sock, scale_comb.inputs["X"])
-            links.new(green_sock, scale_comb.inputs["Y"])
-
-            loc_comb = nodes.new("ShaderNodeCombineXYZ")
-            loc_comb.name = "Combine Location"
-            loc_comb.location = (-1720, -70)
-            loc_comb.inputs["Z"].default_value = 0.0
-            loc_comb.parent = frame_uv
-            links.new(blue_sock, loc_comb.inputs["X"])
-            links.new(attr_transform.outputs["Alpha"], loc_comb.inputs["Y"])
-
-            rot_comb = nodes.new("ShaderNodeCombineXYZ")
-            rot_comb.name = "Combine Rotation"
-            rot_comb.location = (-1720, -240)
-            rot_comb.inputs["X"].default_value = 0.0
-            rot_comb.inputs["Y"].default_value = 0.0
-            rot_comb.parent = frame_uv
-            rot_factor = (
-                attr_rotation.outputs.get("Factor")
-                or attr_rotation.outputs.get("Fac")
-                or attr_rotation.outputs[2]
-            )
-            links.new(rot_factor, rot_comb.inputs["Z"])
-
-            tiling_node = nodes.new("ShaderNodeGroup")
-            tiling_node.name = "Atlas UV Tiling"
-            tiling_node.node_tree = tiling_group
-            tiling_node.location = (-1450, 0)
-            tiling_node.inputs["Atlas Width"].default_value = float(atlas_width)
-            tiling_node.inputs["Atlas Height"].default_value = float(atlas_height)
-            tiling_node.inputs["Tile Width"].default_value = float(tile_width)
-            tiling_node.inputs["Tile Height"].default_value = float(tile_height)
-            tiling_node.parent = frame_uv
-
-            links.new(uv_node.outputs["UV"], tiling_node.inputs["Vector"])
-            links.new(scale_comb.outputs["Vector"], tiling_node.inputs["Scale"])
-            links.new(loc_comb.outputs["Vector"], tiling_node.inputs["Location"])
-            links.new(rot_comb.outputs["Vector"], tiling_node.inputs["Rotation"])
-
-            target_uv_output = tiling_node.outputs["Atlas UV"]
-    elif use_uv_bounds_tiling:
+    if use_uv_bounds_tiling:
         bounds_group = ensure_atlas_uv_bounds_tiling()
         if bounds_group:
             attr_bounds = nodes.new("ShaderNodeAttribute")

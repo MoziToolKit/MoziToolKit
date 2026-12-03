@@ -22,7 +22,7 @@ class TestEngineBridge:
         assert "version" in info
         assert info["version"] != "Unknown"
         assert len(info["version"]) > 0
-        assert info["api_version"] == 5
+        assert info["api_version"] == 6
         assert info["dna_available"] is True
         assert info["dna_version"] != "Unknown"
         assert len(info["dna_version"]) > 0
@@ -35,8 +35,7 @@ class TestEngineBridge:
         # Dynamic classes in material bridge
         assert hasattr(material, "BiomeResolver")
         assert material.BiomeResolver is not None
-        assert hasattr(material, "MaterialResolver")
-        assert hasattr(material, "GridAtlasSpec")
+        assert hasattr(material, "BakedAtlas")
         assert material.is_material_bridge_available() is True
 
         # Dynamic classes in mesh bridge

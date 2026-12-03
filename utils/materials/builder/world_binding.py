@@ -220,7 +220,6 @@ def ensure_world_materials(
             if (
                 getattr(mat, "node_tree", None) is None
                 or len(mat.node_tree.nodes) == 0
-                or mat.node_tree.nodes.get("Atlas UV Tiling") is not None
             ):
                 all_valid = False
                 break
@@ -395,7 +394,6 @@ def ensure_world_materials(
                         and not is_stale_layout
                         and getattr(existing_mat, "node_tree", None)
                         and len(existing_mat.node_tree.nodes) > 0
-                        and existing_mat.node_tree.nodes.get("Atlas UV Tiling") is None
                         and existing_has_uv_bounds == want_uv_bounds
                         and existing_mat.get("mtk_atlas_chunk_id") == chunk_id
                     ):
@@ -421,7 +419,6 @@ def ensure_world_materials(
                         is_animated=is_anim,
                         stack_fingerprint=manifest_fp,
                         enable_biome_tint=enable_biome_tint,
-                        use_attribute_node=False,
                         use_uv_bounds_tiling=want_uv_bounds,
                         atlas_width=chunk_width,
                         atlas_height=chunk_height,

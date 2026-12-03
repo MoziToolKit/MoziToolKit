@@ -105,7 +105,6 @@ class NodeLayoutEngine:
         cls,
         node_tree: Any,
         *,
-        use_attribute_node: bool = False,
         is_animated: bool = False,
         has_overlay: bool = False,
         has_normal: bool = False,
@@ -216,29 +215,13 @@ class NodeLayoutEngine:
         if uv_node:
             uv_node.location = (-2200.0, 150.0)
 
-        # UV transform attribute nodes
-        attr_tf = nodes.get("MTK UV Transform")
-        attr_rot = nodes.get("MTK UV Rotation")
-        sep_tf = nodes.get("Separate UV Transform")
-        scale_comb = nodes.get("Combine Scale")
-        loc_comb = nodes.get("Combine Location")
-        rot_comb = nodes.get("Combine Rotation")
-        tiling_node = nodes.get("Atlas UV Tiling")
-
-        if attr_tf:
-            attr_tf.location = (-2200.0, -50.0)
-        if attr_rot:
-            attr_rot.location = (-2200.0, -280.0)
-        if sep_tf:
-            sep_tf.location = (-1950.0, -50.0)
-        if scale_comb:
-            scale_comb.location = (-1720.0, 100.0)
-        if loc_comb:
-            loc_comb.location = (-1720.0, -70.0)
-        if rot_comb:
-            rot_comb.location = (-1720.0, -240.0)
-        if tiling_node:
-            tiling_node.location = (-1450.0, 0.0)
+        # Internal greedy-mesh UV bounds tiling nodes
+        attr_bounds = nodes.get("MTK UV Bounds")
+        bounds_node = nodes.get("Atlas UV Bounds Tiling")
+        if attr_bounds:
+            attr_bounds.location = (-2200.0, -50.0)
+        if bounds_node:
+            bounds_node.location = (-1700.0, 50.0)
 
         # Animation timing & scheduler nodes
         attr_anim = nodes.get("Face Anim Timing")
@@ -385,7 +368,6 @@ def auto_layout_material(
     has_normal: bool = False,
     has_orm: bool = False,
     has_aux: bool = False,
-    use_attribute_node: bool = False,
     has_biome_tint: Optional[bool] = None,
 ) -> None:
     """Convenience entry point to format an active Blender Material node tree."""
@@ -398,6 +380,5 @@ def auto_layout_material(
         has_normal=has_normal,
         has_orm=has_orm,
         has_aux=has_aux,
-        use_attribute_node=use_attribute_node,
         has_biome_tint=has_biome_tint,
     )

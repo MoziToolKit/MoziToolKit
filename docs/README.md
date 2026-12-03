@@ -21,14 +21,13 @@
   - 图集防溢色数学模型（Padding & Safe Clamp）、逐帧动态动画（MCMETA）驱动及验收矩阵。
   - **面属性来源追踪与材质自愈 (`mozi.restore_materials_from_provenance`)**：基于 `mtk_source_textures` + `mtk_source_texture_idx` 与 `mtk_atlas_chunk_id` 的一键材质原地无损复原。
   - **生物群系高精度染色与 UI 控制面板 (`ui/panel_biome.py`)**：65+ 种原生群系预设库、双线性三角坐标采样、Linear RGBA 转换及 `mtk_biome` 物体覆盖。
-  - **着色器节点组模板库 (`utils/node_groups/`)**：`atlas_uv_tiling`, `animated`, `biome`，由预编译通道直接驱动。
+  - **着色器节点组模板库 (`utils/node_groups/`)**：`atlas_uv_tiling`（内部贪婪网格 `MC_Atlas_UV_Bounds_Tiling`）, `animated`, `biome`，由预编译通道直接驱动。
   - **[PBR 通道规范 (MtkSurface / MtkPackedV1)](materials/pbr_channel_spec.md)**：预编译期把 LabPBR `_n`/`_s` 解码为标准通道（`_n` 法线+高度、`_orm`、`_aux`），Blender 只消费标准 Principled。
   - **[PBR legacy-vs-baked 视觉回归记录](materials/pbr_visual_regression.md)**：真实 vanilla+SPBR 栈上旧解码器与 baked 材质的 MAE/PSNR 对比与复跑方法。
 - **[资源包 / JAR 内容识别与自动分类 (Pack Type Detection)](packs/pack_type_detection.md)**：
   - 只读 ZIP 中央目录的内容判定：原版客户端/服务端、模组（Fabric/Quilt/Forge/NeoForge）、资源包、数据包、整合包。
   - 根路径精确匹配 + 加权打分（含 Forge universal、原版 JAR 内嵌数据包等对抗样本）。
   - `AUTO` / `MANUAL` 可纠正策略、防抖 + 工作线程调度、缓存契约，以及「何时才该下沉 Rust」的判定依据。
-- **[外部导入兼容配置 (Import Compatibility Profile)](materials/import_compat.md)**：Python 维护的 JSON 兼容规则（导出器后缀、材质回退、tint/硬编码颜色），预编译期合并进缓存，修改后自动触发重烘焙。
 - **[MC 方块模型烘焙引擎 (MC Baker)](materials/mc_baker.md)**：
   - Blockstate 变体与 Multipart 复合条件解析。
   - Block Model JSON 继承树展开、`#texture` 变量解析、Cullface 标记、UV 旋转与 Atlas Bridge 桥接。

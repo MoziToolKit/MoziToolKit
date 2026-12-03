@@ -25,7 +25,7 @@ from MoziToolKit.utils.system.menu_registry import (
 class TestMenuRegistration(unittest.TestCase):
     def test_canonical_operators_and_presets(self):
         all_ops = get_all_operators()
-        self.assertIn("mozi.replace_material", all_ops)
+        self.assertNotIn("mozi.replace_material", all_ops)
         self.assertIn("mozi.toggle_voxel_cloud", all_ops)
         self.assertNotIn("mozi.precompile_cache", all_ops)
         # cull_mesh_faces is misleading in right-click context menu and strictly excluded
@@ -51,7 +51,7 @@ class TestMenuRegistration(unittest.TestCase):
         # Default preset for mesh
         mesh_op_ids = [item["operator"] for item in presets["mesh"]]
         self.assertIn("mozi.adaptive_pixel_split", mesh_op_ids)
-        self.assertIn("mozi.replace_material", mesh_op_ids)
+        self.assertNotIn("mozi.replace_material", mesh_op_ids)
         self.assertIn("mozi.rebuild_mesh", mesh_op_ids)
         self.assertIn("mozi.toggle_voxel_cloud", mesh_op_ids)
         self.assertIn("mozi.auto_extrude_repair", mesh_op_ids)
@@ -68,7 +68,6 @@ class TestMenuRegistration(unittest.TestCase):
         obj_op_ids = [item["operator"] for item in presets["object"]]
         self.assertEqual(obj_op_ids, [
             "mozi.rebuild_mesh",
-            "mozi.replace_material",
             "mozi.toggle_voxel_cloud",
             "mozi.clear_custom_normals",
             "mozi.set_texture_interpolation_closest",
@@ -114,33 +113,6 @@ class TestMenuRegistration(unittest.TestCase):
         finally:
             bpy.data.objects.remove(obj)
             bpy.data.meshes.remove(mesh)
-
-    def test_replace_material_provenance_predetection(self):
-        from MoziToolKit.operators.op_materials import _has_provenance_attributes
-
-        # None or non-mesh
-        self.assertFalse(_has_provenance_attributes(None))
-        empty = bpy.data.objects.new("EmptyTest", None)
-        self.assertFalse(_has_provenance_attributes(empty))
-
-        # Mesh without attributes
-        mesh_empty = bpy.data.meshes.new("MeshEmptyTest")
-        obj_mesh = bpy.data.objects.new("ObjMeshTest", mesh_empty)
-        self.assertFalse(_has_provenance_attributes(obj_mesh))
-
-        # Mesh with attributes
-        mesh_prov = bpy.data.meshes.new("MeshProvTest")
-        mesh_prov.attributes.new(name="mtk_source_texture_key", type="STRING", domain="POINT")
-        obj_prov = bpy.data.objects.new("ObjProvTest", mesh_prov)
-        self.assertTrue(_has_provenance_attributes(obj_prov))
-
-        # Clean up
-        bpy.data.objects.remove(obj_prov)
-        bpy.data.meshes.remove(mesh_prov)
-        bpy.data.objects.remove(obj_mesh)
-        bpy.data.meshes.remove(mesh_empty)
-        bpy.data.objects.remove(empty)
-
 
     def test_unknown_operator_ids_are_filtered(self):
         from MoziToolKit.utils.config.models import ConfigData

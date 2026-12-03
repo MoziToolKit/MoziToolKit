@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 import bpy
 
-from MoziToolKit.operators.op_materials import MOZI_OT_replace_material
 from MoziToolKit.operators.mesh import MOZI_OT_rebuild_mesh, resolve_mesh_rebuild_targets
 from MoziToolKit.utils.mesh.ownership import (
     ORIGIN_EXTERNAL,
@@ -154,26 +153,6 @@ class TestMeshOwnership(unittest.TestCase):
         mesh = self._make_obj("Lonely_Mesh", "MESH")
         self.assertIsNone(find_voxel_cloud(mesh))
         self.assertFalse(has_voxel_source(mesh))
-
-    # ------------------------------------------------------------------
-    # Replace Material poll
-    # ------------------------------------------------------------------
-
-    def test_replace_material_poll_external_only(self):
-        external = self._make_obj("Cube", "MESH")
-        with patch("MoziToolKit.operators.op_materials.can_execute_asset_pipeline", return_value=(True, "")):
-            self.assertTrue(MOZI_OT_replace_material.poll(types.SimpleNamespace(active_object=external)))
-
-        save_mesh = self._make_obj("Save_World_overworld_Mesh", "MESH")
-        stamp_geometry_origin(save_mesh, ORIGIN_SAVE)
-        with patch("MoziToolKit.operators.op_materials.can_execute_asset_pipeline", return_value=(True, "")):
-            self.assertFalse(MOZI_OT_replace_material.poll(types.SimpleNamespace(active_object=save_mesh)))
-
-        cloud = self._make_obj("Save_World_overworld_VoxelCloud", "MESH")
-        with patch("MoziToolKit.operators.op_materials.can_execute_asset_pipeline", return_value=(True, "")):
-            self.assertFalse(MOZI_OT_replace_material.poll(types.SimpleNamespace(active_object=cloud)))
-
-        self.assertFalse(MOZI_OT_replace_material.poll(types.SimpleNamespace(active_object=None)))
 
     # ------------------------------------------------------------------
     # Rebuild Mesh poll

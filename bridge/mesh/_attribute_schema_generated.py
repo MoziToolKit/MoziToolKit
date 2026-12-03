@@ -7,7 +7,7 @@ Regenerate after changing the native attribute contract:
 
 from __future__ import annotations
 
-SCHEMA_HASH = "80e831e3a4fb64c8"
+SCHEMA_HASH = "faa154bd7df28ac1"
 
 # (name, domain, data_type, role)
 ATTRIBUTE_SPECS: tuple[tuple[str, str, str, str], ...] = (
@@ -15,7 +15,6 @@ ATTRIBUTE_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("mtk_source_textures", "mesh", "string", "metadata"),
     ("mtk_atlas_chunk_id", "face", "int32", "metadata"),
     ("mtk_uv_transform", "face", "float4", "material"),
-    ("mtk_uv_rotation", "face", "float", "material"),
     ("mtk_anim_timing", "face", "float3", "material"),
     ("mtk_anim_frame_size", "face", "float3", "material"),
     ("mtk_ao", "corner", "float", "material"),
@@ -61,6 +60,7 @@ RETIRED_ATTRIBUTE_NAMES: frozenset[str] = frozenset({
     "mtk_anim_interpolate",
     "mtk_anim_frame_width",
     "mtk_anim_frame_height",
+    "mtk_uv_rotation",
     "mtk_uv_tiling_scale",
     "mtk_uv_tiling_location",
     "mtk_uv_tiling_transform",
@@ -77,7 +77,6 @@ ATTR_SOURCE_TEXTURE_IDX = "mtk_source_texture_idx"
 ATTR_SOURCE_TEXTURES = "mtk_source_textures"
 ATTR_ATLAS_CHUNK_ID = "mtk_atlas_chunk_id"
 ATTR_UV_TRANSFORM = "mtk_uv_transform"
-ATTR_UV_ROTATION = "mtk_uv_rotation"
 ATTR_ANIM_TIMING = "mtk_anim_timing"
 ATTR_ANIM_FRAME_SIZE = "mtk_anim_frame_size"
 ATTR_AO = "mtk_ao"

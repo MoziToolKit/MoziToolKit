@@ -15,7 +15,6 @@ def test_required_native_symbols_exist():
         "VoxelPointCloud",
         "MeshData",
         "compute_biome_tint_attributes_paletted",
-        "build_material_palette",
     ]
     for name in required:
         assert hasattr(mtk, name), f"libmtk_py is missing required symbol {name}"
@@ -39,6 +38,11 @@ def test_removed_native_symbols_do_not_return():
         "retired_mesh_attributes",
         "is_valid_cache_package",
         "get_cache_manifest",
+        "MaterialResolver",
+        "GridAtlasSpec",
+        "build_material_palette",
+        "clean_material_identifier",
+        "builtin_biome_suffixes",
     ]
     for name in removed:
         assert not hasattr(mtk, name), f"removed symbol {name} leaked back into libmtk_py"
@@ -95,8 +99,6 @@ def test_removed_native_symbols_do_not_return():
     assert not hasattr(mtk.AssetCache, "extract_atlas_texture")
     assert not hasattr(mtk.AssetCache, "is_valid")
 
-    assert not hasattr(mtk.MaterialResolver, "clean_name")
-
     for name in (
         "read_point_cloud",
         "read_models",
@@ -131,12 +133,6 @@ def test_removed_native_symbols_do_not_return():
         "calculate_pixel_grid_cut_factors",
         "slice_face_by_pixel_grid",
         "is_uv_collapsed",
-        "is_orthogonal_angle",
-        "detect_uv_rotation",
-        "straighten_uv",
-        "normalize_uv_for_atlas_tiling",
-        "uv_requires_atlas_tiling",
-        "restore_atlas_tiling_uv",
         "repair_quad_fluid_uv",
         "batch_repair_fluid_uv",
         "repair_extruded_side_uv",

@@ -34,63 +34,9 @@ from MoziToolKit.bridge.mesh import (
     resolve_source_texture_keys,
     inject_face_source_texture_palette,
 )
-from MoziToolKit.utils.materials.matching.presets.registry import (
-    build_matching_context,
-    build_material_alias_map,
-    clean_mtk_material_name,
-    detect_material_origin,
-    generate_candidates_for_name,
-)
-from MoziToolKit.utils.materials.matching.presets.mineways import build_mineways_grid_spec
-from MoziToolKit.utils.materials.matching.presets.mineways_table import MINEWAYS_TILES_TABLE
 
 
-class TestMaterialPresets(unittest.TestCase):
-    def test_mineways_table_integrity(self):
-        self.assertGreater(len(MINEWAYS_TILES_TABLE), 1200)
-        self.assertEqual(MINEWAYS_TILES_TABLE[0][2], "grass_block_top")
-        self.assertEqual(MINEWAYS_TILES_TABLE[1][2], "stone")
-
-    def test_mineways_spec_generation(self):
-        spec = build_mineways_grid_spec()
-        if isinstance(spec, dict):
-            self.assertIn("swatch_size", spec)
-            self.assertIn("tile_size", spec)
-            self.assertIn("swatch_to_candidates", spec)
-            self.assertEqual(spec["swatch_size"], 18.0)
-            self.assertEqual(spec["tile_size"], 16.0)
-            self.assertGreater(len(spec["swatch_to_candidates"]), 1200)
-        else:
-            self.assertEqual(spec.swatch_size, 18.0)
-            self.assertEqual(spec.tile_size, 16.0)
-
-    def test_preset_registry(self):
-        self.assertEqual(detect_material_origin("mineways_stone"), "mineways")
-        self.assertEqual(detect_material_origin("minecraft_block_stone"), "jmc2obj")
-        self.assertEqual(detect_material_origin("ice_cube_dirt"), "ice_cube")
-        self.assertEqual(detect_material_origin("mtk:minecraft:grass_block_top:8d09ec43b668"), "mtk")
-
-        # Test clean_mtk_material_name
-        self.assertEqual(clean_mtk_material_name("mtk:minecraft:bell_side:8d09ec43b668"), "minecraft:bell_side")
-        self.assertEqual(clean_mtk_material_name("MTK:minecraft:grass_block_top:8d09ec43b668"), "minecraft:grass_block_top")
-
-        # Test generate_candidates_for_name for MTK materials
-        candidates = generate_candidates_for_name("mtk:minecraft:bell_side:8d09ec43b668")
-        self.assertIn("minecraft:bell_side", candidates)
-        self.assertIn("bell_side", candidates)
-        self.assertIn("block/bell_side", candidates)
-        self.assertIn("minecraft:block/bell_side", candidates)
-
-        alias_map, grid_spec = build_matching_context(["mineways_stone"], origin="mineways")
-        self.assertIn("mineways_stone", alias_map)
-        self.assertIsNotNone(grid_spec)
-        if isinstance(grid_spec, dict):
-            self.assertEqual(grid_spec["swatch_size"], 18.0)
-        else:
-            self.assertEqual(grid_spec.swatch_size, 18.0)
-
-
-
+class TestMeshBridge(unittest.TestCase):
     def test_real_mesh_update(self):
         mesh = bpy.data.meshes.new("TestMeshUpdate")
         mesh.from_pydata(

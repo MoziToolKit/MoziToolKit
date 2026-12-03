@@ -63,7 +63,6 @@ def test_template_key_vertex_ao():
     key_on = get_template_key(
         category="SOLID",
         is_animated=False,
-        use_attribute_node=False,
         has_overlay=False,
         has_normal=False,
         has_orm=False,
@@ -73,7 +72,6 @@ def test_template_key_vertex_ao():
     key_off = get_template_key(
         category="SOLID",
         is_animated=False,
-        use_attribute_node=False,
         has_overlay=False,
         has_normal=False,
         has_orm=False,

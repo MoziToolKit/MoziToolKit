@@ -21,7 +21,6 @@ PBR_LAYOUT_VERSION = "mtk_packed_v1"
 def get_template_key(
     category: str,
     is_animated: bool,
-    use_attribute_node: bool,
     has_overlay: bool,
     has_normal: bool,
     has_orm: bool,
@@ -35,7 +34,7 @@ def get_template_key(
 ) -> str:
     """Compute a deterministic key representing the material's node graph topology."""
     return (
-        f"{category}|anim={int(is_animated)}|attr={int(use_attribute_node)}|uvb={int(use_uv_bounds_tiling)}|"
+        f"{category}|anim={int(is_animated)}|uvb={int(use_uv_bounds_tiling)}|"
         f"ovr={int(has_overlay)}|n={int(has_normal)}|orm={int(has_orm)}|aux={int(has_aux)}|"
         f"eng={render_engine or 'AUTO'}|nosss={int(bool(disable_subsurface))}|"
         f"vao={int(bool(enable_vertex_ao if enable_vertex_ao is not None else True))}|"
@@ -303,17 +302,6 @@ def clone_atlas_chunk_material(
         if uv_node is not None and hasattr(uv_node, "uv_map"):
             uv_node.uv_map = target_uv_map
 
-        # Rebind tiling group inputs if dimensions differ
-        tiling_node = nodes.get("Atlas UV Tiling")
-        if tiling_node is not None:
-            try:
-                tiling_node.inputs["Atlas Width"].default_value = float(atlas_width)
-                tiling_node.inputs["Atlas Height"].default_value = float(atlas_height)
-                tiling_node.inputs["Tile Width"].default_value = float(tile_width)
-                tiling_node.inputs["Tile Height"].default_value = float(tile_height)
-            except Exception:
-                pass
-
         anim_uv_node = nodes.get("Animated UV Mapping")
         if anim_uv_node is not None:
             try:
@@ -353,7 +341,6 @@ def try_clone_material(
     category: str,
     category_chunk_index: int,
     is_animated: bool,
-    use_attribute_node: bool,
     target_uv_map: str,
     stack_fingerprint: Optional[str],
     has_overlay: bool,
@@ -382,7 +369,6 @@ def try_clone_material(
     template_key = get_template_key(
         category=category,
         is_animated=is_animated,
-        use_attribute_node=use_attribute_node,
         has_overlay=has_overlay,
         has_normal=has_normal_flag,
         has_orm=has_orm_flag,

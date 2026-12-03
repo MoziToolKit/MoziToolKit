@@ -9,7 +9,7 @@ from .animated import (
     ensure_animation_scheduler,
 )
 from .atlas_uv_decoder import build_atlas_uv_decoder_node_group
-from .atlas_uv_tiling import ensure_atlas_uv_tiling
+from .atlas_uv_tiling import ensure_atlas_uv_bounds_tiling
 from .biome import ensure_biome_tint
 
 
@@ -23,7 +23,7 @@ def ensure_all_templates():
         "MC_Animated_Specular_Blend": ensure_animated_specular_blend(),
         "MC_Animated_PBR_Blend": ensure_animated_pbr_blend(),
         "MC_Atlas_UV_Decoder": build_atlas_uv_decoder_node_group(),
-        "MC_Atlas_UV_Tiling": ensure_atlas_uv_tiling(),
+        "MC_Atlas_UV_Bounds_Tiling": ensure_atlas_uv_bounds_tiling(),
         "MC_Biome_Tint": ensure_biome_tint(),
     }
 
@@ -37,7 +37,7 @@ __all__ = (
     "ensure_animated_pbr_blend",
     "ensure_animated_uv_mapping",
     "ensure_animation_scheduler",
-    "ensure_atlas_uv_tiling",
+    "ensure_atlas_uv_bounds_tiling",
     "ensure_biome_tint",
 )
 

@@ -59,7 +59,6 @@ def build_atlas_chunk_material(
     is_animated: bool = False,
     stack_fingerprint: Optional[str] = None,
     material_name: Optional[str] = None,
-    use_attribute_node: bool = True,
     atlas_width: float = 4096.0,
     atlas_height: float = 4096.0,
     tile_width: float = 16.0,
@@ -107,23 +106,17 @@ def build_atlas_chunk_material(
         and mat.get("mtk_has_biome_tint") is not None
         and mat.get("mtk_has_biome_tint") != enable_biome_tint
     )
-    is_stale_attr_node = bool(
-        mat is not None
-        and getattr(mat, "node_tree", None) is not None
-        and (mat.node_tree.nodes.get("Atlas UV Tiling") is not None) != bool(use_attribute_node)
-    )
     is_stale_uv_bounds_node = bool(
         mat is not None
         and getattr(mat, "node_tree", None) is not None
         and (mat.node_tree.nodes.get("Atlas UV Bounds Tiling") is not None)
-        != bool(not use_attribute_node and use_uv_bounds_tiling)
+        != bool(use_uv_bounds_tiling)
     )
     if (
         not force_rebuild
         and not is_stale_fingerprint
         and not is_stale_layout
         and not is_stale_biome_tint
-        and not is_stale_attr_node
         and not is_stale_uv_bounds_node
         and mat is not None
         and getattr(mat, "node_tree", None)
@@ -135,7 +128,7 @@ def build_atlas_chunk_material(
         ):
             return mat
 
-    image_reload_needed = force_rebuild or is_stale_fingerprint or is_stale_layout
+    image_reload_needed = (mat is None) or force_rebuild or is_stale_fingerprint or is_stale_layout
 
     images = preload_atlas_images(
         category=category,
@@ -167,7 +160,6 @@ def build_atlas_chunk_material(
         category=category,
         category_chunk_index=category_chunk_index,
         is_animated=is_animated,
-        use_attribute_node=use_attribute_node,
         target_uv_map=target_uv_map,
         stack_fingerprint=stack_fingerprint,
         has_overlay=has_overlay,
@@ -246,7 +238,6 @@ def build_atlas_chunk_material(
         links=links,
         frame_uv=frame_uv,
         target_uv_map=target_uv_map,
-        use_attribute_node=use_attribute_node,
         atlas_width=atlas_width,
         atlas_height=atlas_height,
         tile_width=tile_width,
@@ -331,7 +322,6 @@ def build_atlas_chunk_material(
         has_normal=has_normal,
         has_orm=has_orm,
         has_aux=has_aux,
-        use_attribute_node=use_attribute_node,
         has_biome_tint=enable_biome_tint,
     )
 

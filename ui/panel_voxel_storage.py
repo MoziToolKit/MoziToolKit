@@ -169,7 +169,6 @@ class MOZI_PT_view3d_voxel_tools(bpy.types.Panel):
 
         col_mat_ops = box_mat.column(align=True)
         r_mat1 = col_mat_ops.row(align=True)
-        r_mat1.operator("mozi.replace_material", text=tr("Replace Material"), icon="MATERIAL")
         r_mat1.operator("mozi.repair_fluid_uv", text=tr("Repair Fluid UV"), icon="UV_DATA")
 
         r_mat2 = col_mat_ops.row(align=True)

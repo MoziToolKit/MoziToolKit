@@ -42,10 +42,12 @@ from .properties import (
     set_active_sync_container,
 )
 
+from .progress_state import (
+    close_progress_reporter,
+    get_progress_reporter,
+)
 from .sync_pump import (
-    _close_progress_reporter,
     _get_active_props,
-    _get_progress_reporter,
     _sync_timer_tick,
     is_sync_timer_running,
     start_sync_timer,
@@ -499,11 +501,11 @@ class MOZI_OT_sync_refresh(bpy.types.Operator):
             props.stream_progress_current = 0
             props.stream_progress_total = 100
 
-        reporter = _get_progress_reporter(title="Live Sync: Request")
+        reporter = get_progress_reporter(title="Live Sync: Request")
         reporter.update(0, 100, message="Requesting snapshot from server...")
 
         if not session.request_resync():
-            _close_progress_reporter()
+            close_progress_reporter()
             if props:
                 props.is_streaming = False
                 props.validation_info = "Failed to send snapshot request"

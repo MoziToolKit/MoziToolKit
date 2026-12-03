@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from MoziToolKit.operators.sync import sync_pump
+from MoziToolKit.operators.sync import progress_state
 from MoziToolKit.utils.progress import BlenderProgressReporter
 
 
@@ -33,14 +33,14 @@ class _FakeTimers:
 
 class TestSyncProgressReporterLifecycle(unittest.TestCase):
     def setUp(self):
-        sync_pump._progress_reporter = None
-        sync_pump._pending_close_reporter = None
-        sync_pump._delayed_close_callback = None
+        progress_state._progress_reporter = None
+        progress_state._pending_close_reporter = None
+        progress_state._delayed_close_callback = None
 
     def tearDown(self):
-        sync_pump._progress_reporter = None
-        sync_pump._pending_close_reporter = None
-        sync_pump._delayed_close_callback = None
+        progress_state._progress_reporter = None
+        progress_state._pending_close_reporter = None
+        progress_state._delayed_close_callback = None
 
     def test_consecutive_delayed_closes_never_leak_status_text(self):
         """
@@ -51,40 +51,40 @@ class TestSyncProgressReporterLifecycle(unittest.TestCase):
         fake_bpy = SimpleNamespace(app=SimpleNamespace(timers=timers), context=None)
         rep = MagicMock()
 
-        with patch.object(sync_pump, "bpy", fake_bpy):
-            sync_pump._progress_reporter = rep
+        with patch.object(progress_state, "bpy", fake_bpy):
+            progress_state._progress_reporter = rep
 
             # First WORLD_MESH_READY schedules a 1.5s delayed close
-            sync_pump._close_progress_reporter(delay_sec=1.5)
-            self.assertIsNone(sync_pump._progress_reporter)
-            self.assertIs(sync_pump._pending_close_reporter, rep)
+            progress_state.close_progress_reporter(delay_sec=1.5)
+            self.assertIsNone(progress_state._progress_reporter)
+            self.assertIs(progress_state._pending_close_reporter, rep)
             self.assertEqual(len(timers._callbacks), 1)
             rep.close.assert_not_called()
 
             # Second WORLD_MESH_READY arrives before 1.5s elapses and calls delayed close again
-            sync_pump._close_progress_reporter(delay_sec=1.5)
-            self.assertIs(sync_pump._pending_close_reporter, rep)
+            progress_state.close_progress_reporter(delay_sec=1.5)
+            self.assertIs(progress_state._pending_close_reporter, rep)
             self.assertEqual(len(timers._callbacks), 1)
             rep.close.assert_not_called()
 
             # When the timer finally fires, rep.close() MUST be invoked
             timers.fire_all()
             rep.close.assert_called_once()
-            self.assertIsNone(sync_pump._pending_close_reporter)
-            self.assertIsNone(sync_pump._delayed_close_callback)
+            self.assertIsNone(progress_state._pending_close_reporter)
+            self.assertIsNone(progress_state._delayed_close_callback)
 
     def test_immediate_close_closes_pending_delayed_reporter(self):
         timers = _FakeTimers()
         fake_bpy = SimpleNamespace(app=SimpleNamespace(timers=timers), context=None)
         rep = MagicMock()
 
-        with patch.object(sync_pump, "bpy", fake_bpy):
-            sync_pump._progress_reporter = rep
-            sync_pump._close_progress_reporter(delay_sec=1.5)
-            sync_pump._close_progress_reporter(delay_sec=0.0)
+        with patch.object(progress_state, "bpy", fake_bpy):
+            progress_state._progress_reporter = rep
+            progress_state.close_progress_reporter(delay_sec=1.5)
+            progress_state.close_progress_reporter(delay_sec=0.0)
             rep.close.assert_called_once()
             self.assertEqual(len(timers._callbacks), 0)
-            self.assertIsNone(sync_pump._pending_close_reporter)
+            self.assertIsNone(progress_state._pending_close_reporter)
 
     def test_reporter_close_clears_captured_workspace_even_when_context_workspace_is_none(self):
         workspace = MagicMock()

@@ -22,6 +22,12 @@ from ...utils.world.sync_container import (
     resolve_world_root_object,
     update_world_mesh,
 )
+from .progress_state import (
+    close_progress_reporter,
+    finish_progress_message,
+    get_progress_reporter,
+    has_active_progress_reporter,
+)
 from .properties import (
     get_active_sync_container,
     set_active_sync_container,
@@ -30,9 +36,6 @@ from .properties import (
 logger = logging.getLogger("MoziToolKit.Sync.Pump")
 
 _timer_registered = False
-_progress_reporter = None
-_pending_close_reporter = None
-_delayed_close_callback = None
 _pending_cloud_sync_time = None
 
 
@@ -82,83 +85,38 @@ def start_sync_timer() -> None:
 
 def stop_sync_timer() -> None:
     """Safely unregisters and cancels the main-thread sync polling timer and pending progress reporters."""
-    global _timer_registered, _delayed_close_callback, _pending_cloud_sync_time
+    global _timer_registered, _pending_cloud_sync_time
     if bpy is not None and hasattr(bpy.app, "timers"):
         if bpy.app.timers.is_registered(_sync_timer_tick):
             try:
                 bpy.app.timers.unregister(_sync_timer_tick)
             except Exception as e:
                 logger.debug("Failed to unregister sync timer: %s", e)
-        if _delayed_close_callback is not None and bpy.app.timers.is_registered(_delayed_close_callback):
-            try:
-                bpy.app.timers.unregister(_delayed_close_callback)
-            except Exception:
-                pass
-            _delayed_close_callback = None
     _set_pending_cloud_sync_time(None)
     _timer_registered = False
-    _close_progress_reporter()
+    close_progress_reporter()
 
 
-def _get_progress_reporter(title: str = "Mozi Live Sync"):
-    global _progress_reporter, _pending_close_reporter, _delayed_close_callback
-    if _delayed_close_callback is not None:
-        if bpy is not None and hasattr(bpy.app, "timers") and bpy.app.timers.is_registered(_delayed_close_callback):
-            try:
-                bpy.app.timers.unregister(_delayed_close_callback)
-            except Exception:
-                pass
-        _delayed_close_callback = None
-    if _progress_reporter is None and _pending_close_reporter is not None:
-        _progress_reporter = _pending_close_reporter
-        _pending_close_reporter = None
-    if _progress_reporter is None:
-        from ...utils.progress import BlenderProgressReporter
-        _progress_reporter = BlenderProgressReporter(bpy.context, title=title)
-        _progress_reporter.start()
-    else:
-        _progress_reporter.title = title
-    return _progress_reporter
+def _register_sync_biome_storage(active_container: Any, storage: Any, context_label: str) -> None:
+    """Registers live-sync VoxelStorage under container/mesh keys for biome panel updates."""
+    try:
+        from ...utils.materials.biome.updater import (
+            mark_world_biome,
+            register_object_storage,
+        )
 
-
-def _close_progress_reporter(delay_sec: float = 0.0):
-    global _progress_reporter, _pending_close_reporter, _delayed_close_callback
-    if _delayed_close_callback is not None:
-        if bpy is not None and hasattr(bpy.app, "timers") and bpy.app.timers.is_registered(_delayed_close_callback):
-            try:
-                bpy.app.timers.unregister(_delayed_close_callback)
-            except Exception:
-                pass
-        _delayed_close_callback = None
-
-    if _progress_reporter is not None:
-        rep = _progress_reporter
-        _progress_reporter = None
-        if _pending_close_reporter is not None and _pending_close_reporter is not rep:
-            _pending_close_reporter.close()
-            _pending_close_reporter = None
-    elif _pending_close_reporter is not None:
-        rep = _pending_close_reporter
-    else:
-        return
-
-    if delay_sec > 0 and bpy is not None and hasattr(bpy.app, "timers"):
-        _pending_close_reporter = rep
-
-        def _delayed_close():
-            global _pending_close_reporter, _delayed_close_callback
-            _delayed_close_callback = None
-            target = _pending_close_reporter
-            _pending_close_reporter = None
-            if target is not None:
-                target.close()
-            return None
-
-        _delayed_close_callback = _delayed_close
-        bpy.app.timers.register(_delayed_close, first_interval=delay_sec)
-    else:
-        _pending_close_reporter = None
-        rep.close()
+        if mark_world_biome is None:
+            return
+        container_name = getattr(active_container, "name", "")
+        if isinstance(container_name, str) and container_name:
+            register_object_storage(container_name, storage)
+            register_object_storage(f"{container_name}_Mesh", storage)
+        container_id = active_container.get("mtk:container_id") if hasattr(active_container, "get") else None
+        if isinstance(container_id, str) and container_id:
+            register_object_storage(container_id, storage)
+        mark_world_biome(active_container, storage)
+    except Exception as e:
+        logger.debug("Failed registering/marking biome storage on %s: %s", context_label, e)
 
 
 def _resolve_sync_bounds(storage: Any = None, props: Any = None, active_container: Any = None) -> Optional[List[int]]:
@@ -253,7 +211,7 @@ def _sync_timer_tick() -> Optional[float]:
             if hasattr(target_props, "validation_info"):
                 target_props.validation_info = tr("Network Access Disabled")
 
-        _close_progress_reporter()
+        close_progress_reporter()
         stop_fn = _get_pump_delegate("stop_sync_timer", stop_sync_timer)
         stop_fn()
         return None
@@ -309,7 +267,7 @@ def _sync_timer_tick() -> Optional[float]:
                 terminal_status = status
                 _sync_prop("is_streaming", False)
                 _sync_prop("validation_info", status)
-                _close_progress_reporter()
+                close_progress_reporter()
             # Intermediate statuses (CONNECTING/RECONNECTING/transport errors) are
             # surfaced by connection_status but must not be treated as "disconnected".
 
@@ -337,7 +295,7 @@ def _sync_timer_tick() -> Optional[float]:
                 _sync_prop("sync_verified", True)
                 _sync_prop("validation_info", "0ms Instant Reconnect Verified: 100% in sync with scene")
                 _sync_prop("is_streaming", False)
-                _close_progress_reporter()
+                close_progress_reporter()
 
         elif ev_type == "DELTA_APPLIED":
             cnt = ev.get("change_count", 0)
@@ -375,7 +333,7 @@ def _sync_timer_tick() -> Optional[float]:
                     else ("Live Sync: Request" if stage == "sync_request"
                     else "Live Sync"))
                 )
-                _get_progress_reporter(title=stage_title).update(normalized_curr, 100, message=msg)
+                get_progress_reporter(title=stage_title).update(normalized_curr, 100, message=msg)
 
         elif ev_type == "STREAM_FINISHED":
             needs_voxel_sync = True
@@ -396,19 +354,7 @@ def _sync_timer_tick() -> Optional[float]:
                 try:
                     storage = session.get_storage()
                     if storage is not None:
-                        from ...utils.materials.biome.updater import (
-                            mark_world_biome,
-                            register_object_storage,
-                        )
-                        if mark_world_biome is not None:
-                            container_name = getattr(active_container, "name", "")
-                            if isinstance(container_name, str) and container_name:
-                                register_object_storage(container_name, storage)
-                                register_object_storage(f"{container_name}_Mesh", storage)
-                            container_id = active_container.get("mtk:container_id") if hasattr(active_container, "get") else None
-                            if isinstance(container_id, str) and container_id:
-                                register_object_storage(container_id, storage)
-                            mark_world_biome(active_container, storage)
+                        _register_sync_biome_storage(active_container, storage, "verified")
                 except Exception as e:
                     logger.debug("Failed registering storage on verified: %s", e)
             else:
@@ -425,7 +371,7 @@ def _sync_timer_tick() -> Optional[float]:
                 message = f"{message} (fill 'Auth Token' with the value of /yefira config token, then reconnect)"
             _sync_prop("validation_info", f"Error: {message}")
             _sync_prop("is_streaming", False)
-            _close_progress_reporter()
+            close_progress_reporter()
 
     # Authoritative connection state comes from the native session, never from a
     # string comparison against an intermediate status message.
@@ -475,14 +421,13 @@ def _sync_timer_tick() -> Optional[float]:
                 _sync_prop("last_update_info", f"World Mesh updated: {v_count:,} vertices, {f_count:,} faces")
                 _sync_prop("is_streaming", False)
 
-                if _progress_reporter is not None:
-                    _progress_reporter.update(_progress_reporter.total, _progress_reporter.total, message=f"Mesh ready ({v_count:,} v, {f_count:,} f)")
+                finish_progress_message(f"Mesh ready ({v_count:,} v, {f_count:,} f)")
             else:
                 logger.debug("Skipping stale world mesh generation %s < %s", latest_generation, curr_gen)
         except Exception as e:
             logger.error("Failed to inject WorldMesh into Blender for container '%s': %s", active_container.name, e)
         finally:
-            _close_progress_reporter(delay_sec=1.5)
+            close_progress_reporter(delay_sec=1.5)
     elif needs_voxel_sync:
         try:
             storage = session.get_storage()
@@ -496,28 +441,13 @@ def _sync_timer_tick() -> Optional[float]:
                 # Cache the storage under the container/mesh names so the biome
                 # panel can restore WORLD even if the initial mesh event arrived
                 # before this STREAM_FINISHED event.
-                try:
-                    from ...utils.materials.biome.updater import (
-                        mark_world_biome,
-                        register_object_storage,
-                    )
-                    if mark_world_biome is not None:
-                        container_name = getattr(active_container, "name", "")
-                        if isinstance(container_name, str) and container_name:
-                            register_object_storage(container_name, storage)
-                            register_object_storage(f"{container_name}_Mesh", storage)
-                        container_id = active_container.get("mtk:container_id") if hasattr(active_container, "get") else None
-                        if isinstance(container_id, str) and container_id:
-                            register_object_storage(container_id, storage)
-                        mark_world_biome(active_container, storage)
-                except Exception as e:
-                    logger.debug("Failed registering/marking biome storage on stream finished: %s", e)
+                _register_sync_biome_storage(active_container, storage, "stream finished")
 
         except Exception as e:
             logger.debug("Failed syncing voxel cloud on event: %s", e)
         finally:
-            if _progress_reporter is not None or _pending_close_reporter is not None:
-                _close_progress_reporter(delay_sec=1.5)
+            if has_active_progress_reporter():
+                close_progress_reporter(delay_sec=1.5)
 
     if needs_voxel_sync and active_container is not None and session is not None:
         try:
@@ -573,7 +503,7 @@ def _sync_timer_tick() -> Optional[float]:
     # and unregister the timer cleanly. This runs after event processing so the final
     # DISCONNECTED event can never be lost.
     if not session_active:
-        _close_progress_reporter()
+        close_progress_reporter()
         _sync_prop("is_connected", False)
         _sync_prop("connection_status", "DISCONNECTED")
         _sync_prop("is_streaming", False)

@@ -24,16 +24,17 @@ except ImportError:
     libmtk_py = None
     HAS_LIBMTK = False
 
-from MoziToolKit.utils.materials.builder.dynamic_entities import (
+from MoziToolKit.utils.materials.builder.dynamic_atlas import (
     DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID,
-    DYNAMIC_CHUNK_END,
-    DYNAMIC_CHUNK_START,
+    DEFAULT_DYNAMIC_MAPS_CHUNK_ID,
     DYNAMIC_ENTITIES_IMAGE_NAME,
     DYNAMIC_ENTITIES_MATERIAL_NAME,
-    build_dynamic_entities_material,
-    dynamic_entities_image_name,
-    dynamic_entities_material_name,
-    update_dynamic_entities_image,
+    DYNAMIC_MAPS_IMAGE_NAME,
+    DYNAMIC_MAPS_MATERIAL_NAME,
+    build_dynamic_atlas_material,
+    dynamic_atlas_image_name,
+    dynamic_atlas_material_name,
+    update_dynamic_atlas_image,
 )
 
 
@@ -47,7 +48,7 @@ class TestDynamicEntitiesMaterial(unittest.TestCase):
         """Guards against short or invalid buffer without crashing."""
         # Buffer smaller than 1024*1024*4 must be rejected
         short_buf = b"\x00" * 100
-        result = update_dynamic_entities_image(short_buf)
+        result = update_dynamic_atlas_image(short_buf)
         self.assertIsNone(result)
 
     @unittest.skipUnless(HAS_LIBMTK, "libmtk_py is required for voxel world dynamic entity test")
@@ -120,7 +121,7 @@ class TestDynamicEntitiesMaterial(unittest.TestCase):
 
     def test_build_dynamic_entities_material_bpy(self):
         """build_dynamic_entities_material creates Principled BSDF with Closest texture."""
-        mat = build_dynamic_entities_material()
+        mat = build_dynamic_atlas_material()
         self.assertIsNotNone(mat)
         self.assertEqual(mat.get("mtk_atlas_chunk_id"), DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID)
         self.assertEqual(mat.name, DYNAMIC_ENTITIES_MATERIAL_NAME)
@@ -206,12 +207,12 @@ class TestDynamicEntitiesMaterial(unittest.TestCase):
         """Dynamic entities material builder creates unique materials and images per chunk ID."""
         chunk_0 = 0xFFF0
         chunk_1 = 0xFFF1
-        self.assertEqual(dynamic_entities_material_name(chunk_0), DYNAMIC_ENTITIES_MATERIAL_NAME)
-        self.assertEqual(dynamic_entities_material_name(chunk_1), "MTK:Atlas:entities:dynamic_FFF1")
-        self.assertEqual(dynamic_entities_image_name(chunk_0), DYNAMIC_ENTITIES_IMAGE_NAME)
-        self.assertEqual(dynamic_entities_image_name(chunk_1), "MTK_Dynamic_Entities_Atlas_FFF1")
+        self.assertEqual(dynamic_atlas_material_name(chunk_0), DYNAMIC_ENTITIES_MATERIAL_NAME)
+        self.assertEqual(dynamic_atlas_material_name(chunk_1), "MTK:Atlas:entities:dynamic_FFF1")
+        self.assertEqual(dynamic_atlas_image_name(chunk_0), DYNAMIC_ENTITIES_IMAGE_NAME)
+        self.assertEqual(dynamic_atlas_image_name(chunk_1), "MTK_Dynamic_Entities_Atlas_FFF1")
 
-        mat1 = build_dynamic_entities_material(chunk_id=chunk_1)
+        mat1 = build_dynamic_atlas_material(chunk_id=chunk_1)
         self.assertIsNotNone(mat1)
         self.assertEqual(mat1.get("mtk_atlas_chunk_id"), chunk_1)
         self.assertEqual(mat1.name, "MTK:Atlas:entities:dynamic_FFF1")
@@ -263,11 +264,6 @@ class TestDynamicEntitiesMaterial(unittest.TestCase):
 
     def test_dedicated_dynamic_maps_material_isolation_bpy(self):
         """ensure_world_materials binds 0xFFE0 filled maps to a dedicated map material separate from 0xFFF0 entities."""
-        from MoziToolKit.utils.materials.builder.dynamic_maps import (
-            DEFAULT_DYNAMIC_MAPS_CHUNK_ID,
-            DYNAMIC_MAPS_IMAGE_NAME,
-            DYNAMIC_MAPS_MATERIAL_NAME,
-        )
         from MoziToolKit.utils.materials.builder.world_binding import ensure_world_materials
 
         b_mesh = bpy.data.meshes.new("TestMapAndEntityMesh")

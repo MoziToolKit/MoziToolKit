@@ -35,6 +35,7 @@ class BlenderProgressReporter:
         self.total = max(1, total)
         self.title = title
         self._is_active = False
+        self._workspace = getattr(self.context, "workspace", None) if self.context is not None else None
 
     def start(self, total: Optional[int] = None) -> None:
         """Initializes the window manager progress bar."""
@@ -77,7 +78,10 @@ class BlenderProgressReporter:
 
         # Workspace status bar text update
         workspace = getattr(self.context, "workspace", None)
+        if workspace is None and bpy is not None:
+            workspace = getattr(bpy.context, "workspace", None)
         if workspace and hasattr(workspace, "status_text_set"):
+            self._workspace = workspace
             pct = (current / self.total * 100.0) if self.total > 0 else 0.0
             translated_title = format_progress_title(self.title)
             if message:
@@ -119,24 +123,37 @@ class BlenderProgressReporter:
 
     def close(self) -> None:
         """Terminates the progress report and clears status bar text."""
-        if self.context is None:
-            return
-
-        wm = getattr(self.context, "window_manager", None)
+        wm = getattr(self.context, "window_manager", None) if self.context is not None else None
+        if wm is None and bpy is not None:
+            wm = getattr(bpy.context, "window_manager", None)
         if wm and hasattr(wm, "progress_end") and self._is_active:
             try:
                 wm.progress_end()
             except Exception:
                 pass
 
-        workspace = getattr(self.context, "workspace", None)
-        if workspace and hasattr(workspace, "status_text_set"):
-            try:
-                workspace.status_text_set(None)
-            except Exception:
-                pass
+        # Clear status bar text on both captured and live workspaces so timer-driven
+        # closes (where bpy.context.workspace may be None) never leave stale text behind.
+        candidates = []
+        if self.context is not None:
+            candidates.append(getattr(self.context, "workspace", None))
+        candidates.append(self._workspace)
+        if bpy is not None:
+            candidates.append(getattr(bpy.context, "workspace", None))
+
+        seen_ids = set()
+        for ws in candidates:
+            if ws is None or id(ws) in seen_ids:
+                continue
+            seen_ids.add(id(ws))
+            if hasattr(ws, "status_text_set"):
+                try:
+                    ws.status_text_set(None)
+                except Exception:
+                    pass
 
         self._tag_redraw()
+        self._workspace = None
         self._is_active = False
 
 

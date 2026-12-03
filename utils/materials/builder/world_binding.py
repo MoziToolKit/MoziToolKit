@@ -157,21 +157,11 @@ def ensure_world_materials(
         return
 
     from .atlas_builder import PBR_LAYOUT_VERSION, build_atlas_chunk_material
-    from .dynamic_entities import (
-        DYNAMIC_CHUNK_END,
-        DYNAMIC_CHUNK_START,
-        DYNAMIC_ENTITIES_IMAGE_NAME,
-        build_dynamic_entities_material,
-        dynamic_entities_image_name,
-        dynamic_entities_material_name,
-        update_dynamic_entities_image,
-    )
-    from .dynamic_maps import (
-        DYNAMIC_MAP_CHUNK_END,
-        DYNAMIC_MAP_CHUNK_START,
-        build_dynamic_maps_material,
-        dynamic_maps_image_name,
-        update_dynamic_maps_image,
+    from .dynamic_atlas import (
+        build_dynamic_atlas_material,
+        is_dynamic_chunk_id,
+        refresh_dynamic_material_image,
+        update_dynamic_atlas_image,
     )
     from ..cleaner import remap_indices_lut
 
@@ -195,10 +185,8 @@ def ensure_world_materials(
         }
 
     for cid, buf in atlas_dict.items():
-        if DYNAMIC_MAP_CHUNK_START <= cid <= DYNAMIC_MAP_CHUNK_END:
-            update_dynamic_maps_image(buf, chunk_id=cid)
-        else:
-            update_dynamic_entities_image(buf, chunk_id=cid)
+        if is_dynamic_chunk_id(cid):
+            update_dynamic_atlas_image(buf, chunk_id=cid)
 
     # 0. Zero-cost Fast Path:
     # If the mesh has no polygons, or if target_chunk_ids is empty, nothing to bind
@@ -221,10 +209,7 @@ def ensure_world_materials(
             if cid is None:
                 all_valid = False
                 break
-            is_dyn = (
-                DYNAMIC_MAP_CHUNK_START <= int(cid) <= DYNAMIC_MAP_CHUNK_END
-                or DYNAMIC_CHUNK_START <= int(cid) <= DYNAMIC_CHUNK_END
-            )
+            is_dyn = is_dynamic_chunk_id(int(cid))
             if not is_dyn:
                 if mat.get("mtk_pbr_layout") != PBR_LAYOUT_VERSION:
                     all_valid = False
@@ -247,26 +232,14 @@ def ensure_world_materials(
         )
         if can_fast_path:
             for cid in target_chunk_ids:
-                if DYNAMIC_MAP_CHUNK_START <= cid <= DYNAMIC_MAP_CHUNK_END:
-                    map_slot = existing_chunk_to_slot.get(cid)
-                    if map_slot is not None and map_slot < len(mesh.materials):
-                        map_mat = mesh.materials[map_slot]
-                        if map_mat and getattr(map_mat, "node_tree", None):
-                            tex_node = map_mat.node_tree.nodes.get("DynamicMapAtlasTex")
-                            if tex_node is not None:
-                                img = bpy.data.images.get(dynamic_maps_image_name(cid))
-                                if img is not None and (tex_node.image is None or cid in atlas_dict):
-                                    tex_node.image = img
-                elif DYNAMIC_CHUNK_START <= cid <= DYNAMIC_CHUNK_END:
-                    skin_slot = existing_chunk_to_slot.get(cid)
-                    if skin_slot is not None and skin_slot < len(mesh.materials):
-                        skin_mat = mesh.materials[skin_slot]
-                        if skin_mat and getattr(skin_mat, "node_tree", None):
-                            tex_node = skin_mat.node_tree.nodes.get("DynamicAtlasTex")
-                            if tex_node is not None:
-                                img = bpy.data.images.get(dynamic_entities_image_name(cid))
-                                if img is not None and (tex_node.image is None or cid in atlas_dict):
-                                    tex_node.image = img
+                if is_dynamic_chunk_id(cid):
+                    dyn_slot = existing_chunk_to_slot.get(cid)
+                    if dyn_slot is not None and dyn_slot < len(mesh.materials):
+                        refresh_dynamic_material_image(
+                            mesh.materials[dyn_slot],
+                            chunk_id=cid,
+                            force_rebind=(cid in atlas_dict),
+                        )
             has_chunk_attr = hasattr(mesh, "attributes") and "mtk_atlas_chunk_id" in mesh.attributes
             is_identity_mapping = all(existing_chunk_to_slot[cid] == cid for cid in target_chunk_ids)
 
@@ -333,11 +306,7 @@ def ensure_world_materials(
     has_dynamic_only = (
         target_chunk_ids is not None
         and len(target_chunk_ids) > 0
-        and all(
-            (DYNAMIC_MAP_CHUNK_START <= cid <= DYNAMIC_MAP_CHUNK_END)
-            or (DYNAMIC_CHUNK_START <= cid <= DYNAMIC_CHUNK_END)
-            for cid in target_chunk_ids
-        )
+        and all(is_dynamic_chunk_id(cid) for cid in target_chunk_ids)
     )
 
     if (
@@ -370,15 +339,10 @@ def ensure_world_materials(
 
             if target_chunk_ids is not None:
                 for cid in target_chunk_ids:
-                    if DYNAMIC_MAP_CHUNK_START <= cid <= DYNAMIC_MAP_CHUNK_END:
+                    if is_dynamic_chunk_id(cid):
                         chunk_meta_map[cid] = {
                             "chunk_id": cid,
-                            "is_dynamic_maps": True,
-                        }
-                    elif DYNAMIC_CHUNK_START <= cid <= DYNAMIC_CHUNK_END:
-                        chunk_meta_map[cid] = {
-                            "chunk_id": cid,
-                            "is_dynamic_entities": True,
+                            "is_dynamic": True,
                         }
 
             if chunk_meta_map:
@@ -392,15 +356,9 @@ def ensure_world_materials(
 
                 for slot_idx, chunk_id in enumerate(sorted_chunks):
                     cm = chunk_meta_map[chunk_id]
-                    if cm.get("is_dynamic_maps") or DYNAMIC_MAP_CHUNK_START <= chunk_id <= DYNAMIC_MAP_CHUNK_END:
+                    if cm.get("is_dynamic") or is_dynamic_chunk_id(chunk_id):
                         buf = atlas_dict.get(chunk_id)
-                        mat = build_dynamic_maps_material(chunk_id=chunk_id, dynamic_map_atlas_bytes=buf)
-                        compact_materials.append(mat)
-                        chunk_to_compact_slot[chunk_id] = slot_idx
-                        continue
-                    if cm.get("is_dynamic_entities") or DYNAMIC_CHUNK_START <= chunk_id <= DYNAMIC_CHUNK_END:
-                        buf = atlas_dict.get(chunk_id)
-                        mat = build_dynamic_entities_material(chunk_id=chunk_id, dynamic_entity_atlas_bytes=buf)
+                        mat = build_dynamic_atlas_material(chunk_id=chunk_id, atlas_bytes=buf)
                         compact_materials.append(mat)
                         chunk_to_compact_slot[chunk_id] = slot_idx
                         continue

@@ -18,10 +18,12 @@ from .image_utils import (
     set_material_displacement_method,
     ensure_material_node_tree,
 )
-from .dynamic_entities import (
+from .dynamic_atlas import (
     DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID,
-    build_dynamic_entities_material,
-    update_dynamic_entities_image,
+    DEFAULT_DYNAMIC_MAPS_CHUNK_ID,
+    build_dynamic_atlas_material,
+    is_dynamic_chunk_id,
+    update_dynamic_atlas_image,
 )
 
 __all__ = [
@@ -39,7 +41,9 @@ __all__ = [
     "set_material_displacement_method",
     "ensure_material_node_tree",
     "DEFAULT_DYNAMIC_ENTITIES_CHUNK_ID",
-    "build_dynamic_entities_material",
-    "update_dynamic_entities_image",
+    "DEFAULT_DYNAMIC_MAPS_CHUNK_ID",
+    "build_dynamic_atlas_material",
+    "is_dynamic_chunk_id",
+    "update_dynamic_atlas_image",
 ]
 

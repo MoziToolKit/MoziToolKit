@@ -31,6 +31,7 @@ logger = logging.getLogger("MoziToolKit.Sync.Pump")
 
 _timer_registered = False
 _progress_reporter = None
+_pending_close_reporter = None
 _delayed_close_callback = None
 _pending_cloud_sync_time = None
 
@@ -100,7 +101,17 @@ def stop_sync_timer() -> None:
 
 
 def _get_progress_reporter(title: str = "Mozi Live Sync"):
-    global _progress_reporter
+    global _progress_reporter, _pending_close_reporter, _delayed_close_callback
+    if _delayed_close_callback is not None:
+        if bpy is not None and hasattr(bpy.app, "timers") and bpy.app.timers.is_registered(_delayed_close_callback):
+            try:
+                bpy.app.timers.unregister(_delayed_close_callback)
+            except Exception:
+                pass
+        _delayed_close_callback = None
+    if _progress_reporter is None and _pending_close_reporter is not None:
+        _progress_reporter = _pending_close_reporter
+        _pending_close_reporter = None
     if _progress_reporter is None:
         from ...utils.progress import BlenderProgressReporter
         _progress_reporter = BlenderProgressReporter(bpy.context, title=title)
@@ -111,7 +122,7 @@ def _get_progress_reporter(title: str = "Mozi Live Sync"):
 
 
 def _close_progress_reporter(delay_sec: float = 0.0):
-    global _progress_reporter, _delayed_close_callback
+    global _progress_reporter, _pending_close_reporter, _delayed_close_callback
     if _delayed_close_callback is not None:
         if bpy is not None and hasattr(bpy.app, "timers") and bpy.app.timers.is_registered(_delayed_close_callback):
             try:
@@ -123,16 +134,31 @@ def _close_progress_reporter(delay_sec: float = 0.0):
     if _progress_reporter is not None:
         rep = _progress_reporter
         _progress_reporter = None
-        if delay_sec > 0 and bpy is not None and hasattr(bpy.app, "timers"):
-            def _delayed_close():
-                global _delayed_close_callback
-                _delayed_close_callback = None
-                rep.close()
-                return None
-            _delayed_close_callback = _delayed_close
-            bpy.app.timers.register(_delayed_close, first_interval=delay_sec)
-        else:
-            rep.close()
+        if _pending_close_reporter is not None and _pending_close_reporter is not rep:
+            _pending_close_reporter.close()
+            _pending_close_reporter = None
+    elif _pending_close_reporter is not None:
+        rep = _pending_close_reporter
+    else:
+        return
+
+    if delay_sec > 0 and bpy is not None and hasattr(bpy.app, "timers"):
+        _pending_close_reporter = rep
+
+        def _delayed_close():
+            global _pending_close_reporter, _delayed_close_callback
+            _delayed_close_callback = None
+            target = _pending_close_reporter
+            _pending_close_reporter = None
+            if target is not None:
+                target.close()
+            return None
+
+        _delayed_close_callback = _delayed_close
+        bpy.app.timers.register(_delayed_close, first_interval=delay_sec)
+    else:
+        _pending_close_reporter = None
+        rep.close()
 
 
 def _resolve_sync_bounds(storage: Any = None, props: Any = None, active_container: Any = None) -> Optional[List[int]]:
@@ -489,6 +515,9 @@ def _sync_timer_tick() -> Optional[float]:
 
         except Exception as e:
             logger.debug("Failed syncing voxel cloud on event: %s", e)
+        finally:
+            if _progress_reporter is not None or _pending_close_reporter is not None:
+                _close_progress_reporter(delay_sec=1.5)
 
     if needs_voxel_sync and active_container is not None and session is not None:
         try:

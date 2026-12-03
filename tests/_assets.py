@@ -283,7 +283,17 @@ def ensure_test_cache() -> None:
         return
 
     from MoziToolKit.bridge.assets import invalidate_asset_cache_memory, precompile_stack
+    from MoziToolKit.bridge.prefs import get_prefs
     from MoziToolKit.utils.assets.guard import check_asset_cache_status
+
+    prefs = get_prefs()
+    if prefs is not None and len(prefs.resource_packs) == 0:
+        default_source = assets_root() or fabric_jar()
+        if default_source is not None:
+            entry = prefs.resource_packs.add()
+            entry.name = default_source.name
+            entry.path = str(default_source)
+            entry.enabled = True
 
     status = check_asset_cache_status(None)
     if status != "READY":

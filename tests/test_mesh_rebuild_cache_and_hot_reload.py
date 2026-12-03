@@ -51,12 +51,31 @@ class TestMeshRebuildCacheAndHotReload(unittest.TestCase):
             pass
 
     def setUp(self):
+        from MoziToolKit.bridge.prefs import get_prefs
+
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.cache_dir = Path(self.tmp_dir.name)
         self.old_env = os.environ.get("MOZI_CACHE_DIR")
         os.environ["MOZI_CACHE_DIR"] = str(self.cache_dir)
+        prefs = get_prefs()
+        self._saved_packs = []
+        if prefs is not None:
+            for item in prefs.resource_packs:
+                self._saved_packs.append((item.name, item.path, item.enabled))
+            prefs.resource_packs.clear()
+        invalidate_asset_cache_memory()
 
     def tearDown(self):
+        from MoziToolKit.bridge.prefs import get_prefs
+
+        prefs = get_prefs()
+        if prefs is not None:
+            prefs.resource_packs.clear()
+            for name, path, enabled in getattr(self, "_saved_packs", []):
+                entry = prefs.resource_packs.add()
+                entry.name = name
+                entry.path = path
+                entry.enabled = enabled
         if self.old_env is not None:
             os.environ["MOZI_CACHE_DIR"] = self.old_env
         else:

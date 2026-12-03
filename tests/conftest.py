@@ -41,6 +41,12 @@ except (ImportError, AttributeError) as exc:
 PROJECT_DIR = Path(__file__).parent.parent.resolve()
 TESTS_DIR = Path(__file__).parent.resolve()
 PARENT_DIR = PROJECT_DIR.parent
+
+# Isolate test asset cache from the user's real Blender extension profile
+# (unless the caller explicitly overrides MOZI_CACHE_DIR).
+_TEST_CACHE_DIR = PROJECT_DIR / ".pytest_cache" / "mtk_test_cache"
+_TEST_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+os.environ.setdefault("MOZI_CACHE_DIR", str(_TEST_CACHE_DIR))
 site_pkgs = PROJECT_DIR / "site-packages"
 dev_lib = PROJECT_DIR / "dev" / "lib"
 
@@ -85,6 +91,13 @@ try:
         _prefs.unknown_block_strategy = "FALLBACK_CUBE"
     from MoziToolKit.bridge.assets import invalidate_asset_cache_memory
     invalidate_asset_cache_memory()
+    # Bake the test asset cache AFTER resetting prefs so every test (including
+    # alphabetically early save/biome tests) sees a READY cache matching packs=[].
+    try:
+        from _assets import ensure_test_cache
+        ensure_test_cache()
+    except Exception as _cache_exc:
+        print(f"[mtk-tests] cache prebake skipped: {_cache_exc}", file=sys.stderr)
 except Exception:
     pass
 

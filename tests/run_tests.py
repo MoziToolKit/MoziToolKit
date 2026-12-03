@@ -52,15 +52,6 @@ def main() -> int:
             "MTK_TEST_SITE_PACKAGES to the virtualenv site-packages directory."
         ) from exc
 
-    # The suite runs against the real cache path: resolution validates the stack fingerprint, so a
-    # stale cache directory is rebaked once here instead of being silently bypassed.
-    try:
-        from tests._assets import ensure_test_cache
-
-        ensure_test_cache()
-    except Exception as exc:  # pragma: no cover - cache baking needs real assets
-        print(f"[mtk-tests] cache prebake skipped: {exc}", file=sys.stderr)
-
     extra_args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     targets = [arg for arg in extra_args if not arg.startswith("-")]
     if not targets:

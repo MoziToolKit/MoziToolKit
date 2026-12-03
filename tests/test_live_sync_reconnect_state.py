@@ -54,7 +54,7 @@ def _run_tick(mock_session):
          patch.object(op_sync_connect, "get_or_create_world_container", return_value=container), \
          patch.object(op_sync_connect, "set_active_sync_container"), \
          patch.object(op_sync_connect, "stop_sync_timer", side_effect=lambda: stop_calls.append(True)), \
-         patch.object(op_sync_connect, "_close_progress_reporter"):
+         patch.object(op_sync_connect, "close_progress_reporter"):
         result = op_sync_connect._sync_timer_tick()
     return props, stop_calls, result
 
@@ -173,7 +173,7 @@ class TestLiveSyncConnectionState(unittest.TestCase):
         try:
             with patch.object(op_sync_connect, "get_sync_bridge_session", return_value=session), \
                  patch.object(op_sync_connect, "get_active_sync_container", return_value=container), \
-                 patch.object(op_sync_connect, "_get_progress_reporter") as mock_reporter:
+                 patch.object(op_sync_connect, "get_progress_reporter") as mock_reporter:
                 mock_reporter.return_value = SimpleNamespace(update=lambda *a, **k: None, close=lambda: None)
                 result = op.execute(bpy.context)
 

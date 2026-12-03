@@ -261,6 +261,54 @@ class TestDynamicEntitiesMaterial(unittest.TestCase):
             bpy.data.objects.remove(b_obj, do_unlink=True)
             bpy.data.meshes.remove(b_mesh)
 
+    def test_dedicated_dynamic_maps_material_isolation_bpy(self):
+        """ensure_world_materials binds 0xFFE0 filled maps to a dedicated map material separate from 0xFFF0 entities."""
+        from MoziToolKit.utils.materials.builder.dynamic_maps import (
+            DEFAULT_DYNAMIC_MAPS_CHUNK_ID,
+            DYNAMIC_MAPS_IMAGE_NAME,
+            DYNAMIC_MAPS_MATERIAL_NAME,
+        )
+        from MoziToolKit.utils.materials.builder.world_binding import ensure_world_materials
+
+        b_mesh = bpy.data.meshes.new("TestMapAndEntityMesh")
+        verts = [
+            (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+            (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0),
+        ]
+        faces = [(0, 1, 2, 3), (4, 5, 6, 7)]
+        b_mesh.from_pydata(verts, [], faces)
+
+        b_mesh.attributes.new(name="mtk_atlas_chunk_id", type="INT", domain="FACE")
+        b_mesh.attributes["mtk_atlas_chunk_id"].data[0].value = DEFAULT_DYNAMIC_MAPS_CHUNK_ID
+        b_mesh.attributes["mtk_atlas_chunk_id"].data[1].value = 0xFFF0
+
+        b_obj = bpy.data.objects.new("TestMapAndEntityObj", b_mesh)
+        bpy.context.scene.collection.objects.link(b_obj)
+
+        map_buf = b"\xCC" * (1024 * 1024 * 4)
+        ent_buf = b"\x33" * (1024 * 1024 * 4)
+
+        try:
+            ensure_world_materials(
+                b_obj,
+                used_chunk_ids=[DEFAULT_DYNAMIC_MAPS_CHUNK_ID, 0xFFF0],
+                dynamic_entity_atlases={
+                    DEFAULT_DYNAMIC_MAPS_CHUNK_ID: map_buf,
+                    0xFFF0: ent_buf,
+                },
+            )
+
+            p0_mat = b_obj.data.materials[b_obj.data.polygons[0].material_index]
+            p1_mat = b_obj.data.materials[b_obj.data.polygons[1].material_index]
+            self.assertEqual(p0_mat.name, DYNAMIC_MAPS_MATERIAL_NAME)
+            self.assertEqual(p0_mat.get("mtk_atlas_category"), "maps")
+            self.assertEqual(p1_mat.name, DYNAMIC_ENTITIES_MATERIAL_NAME)
+            self.assertIsNotNone(bpy.data.images.get(DYNAMIC_MAPS_IMAGE_NAME))
+            self.assertNotEqual(p0_mat.name, p1_mat.name)
+        finally:
+            bpy.data.objects.remove(b_obj, do_unlink=True)
+            bpy.data.meshes.remove(b_mesh)
+
 
 if __name__ == "__main__":
     unittest.main()

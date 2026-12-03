@@ -46,9 +46,18 @@ def _resolve_export_dynamic_entities(active_obj: Any, cloud_obj: Any) -> Optiona
         if atlases:
             return atlases
 
-    # 2. Fallback: extract from resident Blender dynamic entity images
+    # 2. Fallback: extract from resident Blender dynamic entity & map images
     from ...utils.materials.builder.dynamic_entities import extract_resident_dynamic_entity_atlases
-    return extract_resident_dynamic_entity_atlases()
+    from ...utils.materials.builder.dynamic_maps import extract_resident_dynamic_map_atlases
+
+    merged: dict[int, bytes] = {}
+    entity_atlases = extract_resident_dynamic_entity_atlases()
+    if entity_atlases:
+        merged.update(entity_atlases)
+    map_atlases = extract_resident_dynamic_map_atlases()
+    if map_atlases:
+        merged.update(map_atlases)
+    return merged or None
 
 
 def _decode_dynamic_entity_slots_payload(raw: Any) -> Optional[dict[str, tuple[int, int]]]:

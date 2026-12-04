@@ -159,7 +159,7 @@ class TestLauncherScan(unittest.TestCase):
         v2_inst = next(i for i in results if i.name == "1.21.4-Forge")
         self.assertEqual(v2_inst.launcher_kind, LAUNCHER_HMCL)
         self.assertEqual(v2_inst.isolation_mode, ISOLATION_ISOLATED)
-        self.assertEqual(v2_inst.loader, LOADER_NEOFORGE)
+        self.assertEqual(v2_inst.loader, LOADER_FORGE)
         self.assertEqual(len(v2_inst.mods), 1)
         self.assertEqual(v2_inst.game_dir, v2)
 

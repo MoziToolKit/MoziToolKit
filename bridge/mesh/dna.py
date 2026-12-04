@@ -28,6 +28,12 @@ from .standard import clean_zombie_attributes
 logger = logging.getLogger("MoziToolKit.Bridge.Mesh.DNA")
 
 _POLYGON_OFFSETS_CACHE: Dict[Tuple[int, int], np.ndarray] = {}
+_MAX_POLYGON_OFFSETS_CACHE_ENTRIES = 4
+
+
+def clear_polygon_offsets_cache() -> None:
+    """Releases cached polygon offset arrays (e.g. on .blend file switch)."""
+    _POLYGON_OFFSETS_CACHE.clear()
 
 
 def _get_polygon_offsets(total_loops: int, stride: int) -> np.ndarray:
@@ -35,7 +41,7 @@ def _get_polygon_offsets(total_loops: int, stride: int) -> np.ndarray:
     cached = _POLYGON_OFFSETS_CACHE.get(key)
     if cached is not None:
         return cached
-    if len(_POLYGON_OFFSETS_CACHE) > 32:
+    if len(_POLYGON_OFFSETS_CACHE) >= _MAX_POLYGON_OFFSETS_CACHE_ENTRIES:
         _POLYGON_OFFSETS_CACHE.clear()
     arr = np.arange(0, total_loops + stride, stride, dtype=np.int32)
     _POLYGON_OFFSETS_CACHE[key] = arr

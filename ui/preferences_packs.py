@@ -70,6 +70,7 @@ from ..operators.preferences.op_packs import (
     MOZI_OT_pack_detect,
     MOZI_OT_scan_instances,
     MOZI_OT_pick_custom_instance_dir,
+    MOZI_OT_remove_custom_instance_dir,
 )
 
 logger = logging.getLogger("MoziToolKit.UI.PreferencesPacks")
@@ -120,7 +121,11 @@ def get_detected_instances_enum_items(self, context) -> List[Tuple[str, str, str
     from ..utils.launcher.models import matches_launcher_filter
     filtered_instances = [
         inst for inst in _CACHED_DISCOVERED_INSTANCES
-        if matches_launcher_filter(inst.launcher_kind, launcher_filter)
+        if matches_launcher_filter(
+            inst.launcher_kind,
+            launcher_filter,
+            is_custom=getattr(inst, "is_custom_added", False),
+        )
     ]
 
     if not filtered_instances:
@@ -134,7 +139,7 @@ def get_detected_instances_enum_items(self, context) -> List[Tuple[str, str, str
     _tr = tr
 
     def launcher_sort_key(launcher_kind: str) -> int:
-        order = {"PRISM": 0, "MODRINTH": 1, "OFFICIAL": 2, "CURSEFORGE": 3, "CUSTOM": 4}
+        order = {"PRISM": 0, "MODRINTH": 1, "OFFICIAL": 2, "HMCL": 2, "PCL": 2, "CURSEFORGE": 3, "CUSTOM": 4}
         return order.get(launcher_kind, 5)
 
     sorted_instances = sorted(
@@ -144,7 +149,7 @@ def get_detected_instances_enum_items(self, context) -> List[Tuple[str, str, str
 
     for idx, inst in enumerate(sorted_instances):
         icon = "WINDOW"
-        if inst.launcher_kind in ("OFFICIAL", "HMCL"):
+        if inst.launcher_kind in ("OFFICIAL", "HMCL", "PCL"):
             icon = "WORLD_DATA"
         elif inst.launcher_kind in ("PRISM", "MULTIMC"):
             icon = "COLOR"
@@ -178,7 +183,11 @@ def on_detected_instances_launcher_filter_changed(self, context) -> None:
     from ..utils.launcher.models import matches_launcher_filter
     filtered = [
         inst for inst in _CACHED_DISCOVERED_INSTANCES
-        if matches_launcher_filter(inst.launcher_kind, launcher_filter)
+        if matches_launcher_filter(
+            inst.launcher_kind,
+            launcher_filter,
+            is_custom=getattr(inst, "is_custom_added", False),
+        )
     ]
 
     from ..utils.assets.instance_scan import get_last_applied_instance_id, set_last_applied_instance_id
@@ -483,4 +492,5 @@ PACKS_CLASSES = [
     MOZI_OT_pack_detect,
     MOZI_OT_scan_instances,
     MOZI_OT_pick_custom_instance_dir,
+    MOZI_OT_remove_custom_instance_dir,
 ]

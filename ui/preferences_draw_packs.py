@@ -24,11 +24,6 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
     h_row.operator("mozi.scan_instances", text=tr("Scan / Refresh"), icon="FILE_REFRESH")
     h_row.operator("mozi.pick_custom_instance_dir", text=tr("Add Folder..."), icon="FILE_FOLDER")
 
-    sel_col = inst_box.column(align=False)
-    r_filter = sel_col.row(align=True)
-    r_filter.prop(prefs, "detected_instances_launcher_filter", text=tr("Launcher"))
-    r_filter.prop(prefs, "detected_instance_id", text=tr("Instance"))
-
     curr_inst = None
     scan_state = "IDLE"
     try:
@@ -46,6 +41,14 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
                     pass
     except Exception:
         curr_inst = None
+
+    sel_col = inst_box.column(align=False)
+    r_filter = sel_col.row(align=True)
+    r_filter.prop(prefs, "detected_instances_launcher_filter", text=tr("Launcher"))
+    r_filter.prop(prefs, "detected_instance_id", text=tr("Instance"))
+    del_row = r_filter.row(align=True)
+    del_row.enabled = bool(curr_inst is not None and getattr(curr_inst, "is_custom_added", False))
+    del_row.operator("mozi.remove_custom_instance_dir", text="", icon="TRASH")
 
     if curr_inst:
         info_sub = inst_box.box()

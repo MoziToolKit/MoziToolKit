@@ -343,6 +343,24 @@ def _on_blend_file_pre_load(dummy=None):
     except Exception as e:
         logger.debug(f"Error clearing biome updater cache on file pre-load: {e}")
 
+    try:
+        from ...bridge.world.session import clear_world_sessions
+        clear_world_sessions()
+    except Exception as e:
+        logger.debug(f"Error clearing world sessions on file pre-load: {e}")
+
+    try:
+        from ...bridge.mesh.dna import clear_polygon_offsets_cache
+        clear_polygon_offsets_cache()
+    except Exception as e:
+        logger.debug(f"Error clearing polygon offsets cache on file pre-load: {e}")
+
+    try:
+        from ...bridge.assets.pack import invalidate_pack_stack_cache
+        invalidate_pack_stack_cache()
+    except Exception as e:
+        logger.debug(f"Error invalidating pack stack cache on file pre-load: {e}")
+
 
 def get_active_sync_container(scene: Optional[bpy.types.Scene] = None) -> Optional[bpy.types.Object]:
     """Resolves the currently active Live Sync Empty root container object."""

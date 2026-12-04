@@ -12,7 +12,7 @@ class MOZI_OT_sync_clear_history(bpy.types.Operator):
     bl_idname = "mozi.sync_clear_history"
     bl_label = "Clear Log"
     bl_description = "Clear the recorded delta update modification history"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {'REGISTER'}
 
     target_container: bpy.props.StringProperty(
         name="Target Container",

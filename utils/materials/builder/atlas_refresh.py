@@ -128,3 +128,87 @@ def reload_atlas_images(prefs=None) -> int:
 
     return reloaded_count
 
+
+def restore_unpacked_atlas_images_after_undo(prefs=None) -> int:
+    """
+    Re-populates any unpacked in-memory MoziToolKit atlas Image datablocks whose
+    ImBuf pixel buffers were discarded by Blender's MemFile Undo/Redo step.
+    Zero overhead when images are packed or still hold valid pixel data.
+    """
+    if not hasattr(bpy, "data") or not hasattr(bpy.data, "images"):
+        return 0
+
+    stale_entries: list[tuple[str, str]] = []
+    for img in bpy.data.images:
+        chunk_id = img.get("mtk_atlas_chunk_id") if hasattr(img, "get") else None
+        if not isinstance(chunk_id, str) or not chunk_id:
+            continue
+        if getattr(img, "packed_file", None) is not None or bool(getattr(img, "filepath", "")):
+            continue
+        try:
+            w, h = img.size[0], img.size[1]
+            has_data = bool(getattr(img, "has_data", w > 0 and h > 0))
+        except Exception:
+            w, h, has_data = 0, 0, False
+        if w <= 0 or h <= 0 or not has_data:
+            cs = img.get("mtk_atlas_colorspace") if hasattr(img, "get") else "sRGB"
+            stale_entries.append((chunk_id, str(cs or "sRGB")))
+
+    if not stale_entries:
+        return 0
+
+    if prefs is None:
+        try:
+            from ...system.dependencies import get_prefs
+            prefs = get_prefs()
+        except Exception:
+            prefs = None
+
+    from .image_utils import get_or_create_image
+
+    restored = 0
+    for chunk_id, colorspace in stale_entries:
+        try:
+            img = get_or_create_image(
+                chunk_id,
+                colorspace=colorspace,
+                force_reload=True,
+                chunk_id=chunk_id,
+                prefs=prefs,
+                pack=False,
+            )
+            if img is not None:
+                restored += 1
+        except Exception as exc:
+            logger.debug("Failed restoring unpacked atlas image %s after undo: %s", chunk_id, exc)
+    return restored
+
+
+@bpy.app.handlers.persistent
+def on_atlas_undo_redo_post(*_args) -> None:
+    """Restores unpacked in-memory atlas images if MemFile Undo/Redo cleared their ImBuf."""
+    try:
+        restore_unpacked_atlas_images_after_undo()
+    except Exception as exc:
+        logger.debug("Atlas undo_post restore failed: %s", exc)
+
+
+def register_undo_handlers() -> None:
+    if hasattr(bpy.app, "handlers"):
+        if hasattr(bpy.app.handlers, "undo_post"):
+            if on_atlas_undo_redo_post not in bpy.app.handlers.undo_post:
+                bpy.app.handlers.undo_post.append(on_atlas_undo_redo_post)
+        if hasattr(bpy.app.handlers, "redo_post"):
+            if on_atlas_undo_redo_post not in bpy.app.handlers.redo_post:
+                bpy.app.handlers.redo_post.append(on_atlas_undo_redo_post)
+
+
+def unregister_undo_handlers() -> None:
+    if hasattr(bpy.app, "handlers"):
+        if hasattr(bpy.app.handlers, "undo_post"):
+            if on_atlas_undo_redo_post in bpy.app.handlers.undo_post:
+                bpy.app.handlers.undo_post.remove(on_atlas_undo_redo_post)
+        if hasattr(bpy.app.handlers, "redo_post"):
+            if on_atlas_undo_redo_post in bpy.app.handlers.redo_post:
+                bpy.app.handlers.redo_post.remove(on_atlas_undo_redo_post)
+

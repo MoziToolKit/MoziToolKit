@@ -16,7 +16,12 @@ from ...utils.pack_detect import TYPE_SOURCE_AUTO
 from ...utils.assets.instance_scan import (
     _CACHED_DISCOVERED_INSTANCES,
     _CUSTOM_DIRECTORIES,
+    add_custom_directory,
+    load_persisted_custom_directories,
+    remove_custom_directory,
     schedule_background_instance_scan,
+    set_is_updating_instance,
+    set_last_applied_instance_id,
 )
 from ...utils.assets.pack_probe import (
     _set_is_probing,
@@ -204,7 +209,10 @@ class MOZI_OT_scan_instances(bpy.types.Operator):
 
         from ...utils.launcher_scan import scan_all_instances
         try:
-            _CACHED_DISCOVERED_INSTANCES = scan_all_instances(_CUSTOM_DIRECTORIES)
+            custom_dirs = load_persisted_custom_directories()
+            scanned = scan_all_instances(custom_dirs)
+            _CACHED_DISCOVERED_INSTANCES.clear()
+            _CACHED_DISCOVERED_INSTANCES.extend(scanned)
             self.report({'INFO'}, f"Discovered {len(_CACHED_DISCOVERED_INSTANCES)} game instances")
         except Exception as e:
             self.report({'ERROR'}, f"Failed scanning instances: {e}")
@@ -236,29 +244,45 @@ class MOZI_OT_pick_custom_instance_dir(bpy.types.Operator):
             self.report({'WARNING'}, "Please select a valid directory")
             return {'CANCELLED'}
 
-        target = Path(self.directory)
-        if target not in _CUSTOM_DIRECTORIES:
-            _CUSTOM_DIRECTORIES.append(target)
+        target = Path(self.directory).expanduser().resolve()
 
-        from ...utils.launcher_scan import scan_custom_directory
+        from ...utils.launcher_scan import matches_launcher_filter, scan_custom_directory
 
         found = scan_custom_directory(target)
         if not found:
             self.report({'WARNING'}, f"No valid Minecraft instances found in '{target.name}'")
             return {'CANCELLED'}
 
+        add_custom_directory(target)
+
         for inst in found:
-            if not any(i.instance_id == inst.instance_id for i in _CACHED_DISCOVERED_INSTANCES):
+            existing_idx = next(
+                (idx for idx, cur in enumerate(_CACHED_DISCOVERED_INSTANCES) if cur.instance_id == inst.instance_id),
+                None,
+            )
+            if existing_idx is None:
                 _CACHED_DISCOVERED_INSTANCES.append(inst)
+            elif getattr(_CACHED_DISCOVERED_INSTANCES[existing_idx], "custom_source_dir", None) is not None:
+                _CACHED_DISCOVERED_INSTANCES[existing_idx] = inst
 
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         if prefs is not None and found:
             try:
-                if hasattr(prefs, "detected_instances_launcher_filter") and prefs.detected_instances_launcher_filter not in ("ALL", "CUSTOM"):
-                    prefs.detected_instances_launcher_filter = "CUSTOM"
-                prefs.detected_instance_id = found[0].instance_id
+                first = found[0]
+                curr_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
+                if hasattr(prefs, "detected_instances_launcher_filter") and not matches_launcher_filter(
+                    first.launcher_kind,
+                    curr_filter,
+                    is_custom=getattr(first, "is_custom_added", False),
+                ):
+                    set_is_updating_instance(True)
+                    try:
+                        prefs.detected_instances_launcher_filter = "CUSTOM"
+                    finally:
+                        set_is_updating_instance(False)
+
                 from ...utils.launcher_scan import apply_instance_to_preferences
-                apply_instance_to_preferences(found[0], prefs)
+                apply_instance_to_preferences(first, prefs)
                 try:
                     from ...utils.assets.guard import invalidate_guard_cache
                     invalidate_guard_cache()
@@ -272,6 +296,105 @@ class MOZI_OT_pick_custom_instance_dir(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def _resolve_selected_instance(prefs: Any) -> Any:
+    if prefs is None:
+        return None
+    target_id = getattr(prefs, "detected_instance_id", "NONE")
+    if target_id in ("NONE", "SCANNING") or not _CACHED_DISCOVERED_INSTANCES:
+        return None
+    return next((i for i in _CACHED_DISCOVERED_INSTANCES if i.instance_id == target_id), None)
+
+
+class MOZI_OT_remove_custom_instance_dir(bpy.types.Operator):
+    """Remove the manually added custom game directory associated with the selected instance"""
+
+    bl_idname = "mozi.remove_custom_instance_dir"
+    bl_label = "Remove Custom Game Folder"
+    bl_description = "Remove this manually added custom game directory (auto-detected launcher instances cannot be removed)"
+    bl_options = {"REGISTER"}
+
+    @classmethod
+    def poll(cls, context):
+        prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
+        curr_inst = _resolve_selected_instance(prefs)
+        return bool(curr_inst is not None and getattr(curr_inst, "is_custom_added", False))
+
+    def execute(self, context):
+        prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
+        curr_inst = _resolve_selected_instance(prefs)
+        if curr_inst is None or not getattr(curr_inst, "is_custom_added", False):
+            self.report({'WARNING'}, "Only manually added custom instances can be removed.")
+            return {'CANCELLED'}
+
+        source_dir = getattr(curr_inst, "custom_source_dir", None)
+        if source_dir is None:
+            return {'CANCELLED'}
+
+        try:
+            source_resolved = str(Path(source_dir).expanduser().resolve())
+        except OSError:
+            source_resolved = str(source_dir)
+
+        remove_custom_directory(source_dir)
+
+        kept = []
+        removed_count = 0
+        for inst in _CACHED_DISCOVERED_INSTANCES:
+            inst_src = getattr(inst, "custom_source_dir", None)
+            if inst_src is not None:
+                try:
+                    inst_src_resolved = str(Path(inst_src).expanduser().resolve())
+                except OSError:
+                    inst_src_resolved = str(inst_src)
+                if inst_src_resolved == source_resolved:
+                    removed_count += 1
+                    continue
+            kept.append(inst)
+
+        _CACHED_DISCOVERED_INSTANCES.clear()
+        _CACHED_DISCOVERED_INSTANCES.extend(kept)
+
+        if prefs is not None:
+            from ...utils.launcher_scan import (
+                apply_instance_to_preferences,
+                find_latest_vanilla_instance,
+                matches_launcher_filter,
+            )
+
+            launcher_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
+            matching = [
+                i for i in _CACHED_DISCOVERED_INSTANCES
+                if matches_launcher_filter(
+                    i.launcher_kind,
+                    launcher_filter,
+                    is_custom=getattr(i, "is_custom_added", False),
+                )
+            ]
+            fallback = find_latest_vanilla_instance(matching) or (matching[0] if matching else None)
+            if fallback is not None:
+                apply_instance_to_preferences(fallback, prefs)
+            else:
+                set_is_updating_instance(True)
+                try:
+                    if hasattr(prefs, "detected_instance_id"):
+                        prefs.detected_instance_id = "NONE"
+                except Exception:
+                    pass
+                finally:
+                    set_is_updating_instance(False)
+                set_last_applied_instance_id("NONE")
+
+            try:
+                from ...utils.assets.guard import invalidate_guard_cache
+                invalidate_guard_cache()
+            except Exception:
+                pass
+
+        self.report({'INFO'}, f"Removed custom folder '{Path(source_dir).name}' ({removed_count} instance(s))")
+        _get_ui_delegate("refresh_ui_and_menus", refresh_ui_and_menus)(context)
+        return {'FINISHED'}
+
+
 OPERATORS_PREFERENCES_PACKS = [
     MOZI_OT_pack_add,
     MOZI_OT_pack_remove,
@@ -279,4 +402,5 @@ OPERATORS_PREFERENCES_PACKS = [
     MOZI_OT_pack_detect,
     MOZI_OT_scan_instances,
     MOZI_OT_pick_custom_instance_dir,
+    MOZI_OT_remove_custom_instance_dir,
 ]

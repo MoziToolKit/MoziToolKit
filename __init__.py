@@ -37,6 +37,12 @@ def register():
     operators.register()
     ui.register()
 
+    try:
+        from .utils.materials.builder.atlas_refresh import register_undo_handlers
+        register_undo_handlers()
+    except Exception:
+        pass
+
     # Push the persisted thread budget into the native process policy once at load.
     try:
         from .bridge.engine import apply_thread_count
@@ -48,6 +54,12 @@ def register():
 
 
 def unregister():
+    try:
+        from .utils.materials.builder.atlas_refresh import unregister_undo_handlers
+        unregister_undo_handlers()
+    except Exception:
+        pass
+
     ui.unregister()
     operators.unregister()
     i18n.unregister()

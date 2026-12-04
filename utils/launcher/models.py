@@ -18,6 +18,7 @@ LAUNCHER_MULTIMC = "MULTIMC"
 LAUNCHER_MODRINTH = "MODRINTH"
 LAUNCHER_CURSEFORGE = "CURSEFORGE"
 LAUNCHER_HMCL = "HMCL"
+LAUNCHER_PCL = "PCL"
 LAUNCHER_CUSTOM = "CUSTOM"
 
 ISOLATION_ISOLATED = "ISOLATED"
@@ -33,12 +34,19 @@ LOADER_UNKNOWN = "unknown"
 RESOURCE_PACK_DIR_NAMES = ("resourcepacks", "texturepacks", "ResourcePacks", "resource_packs")
 
 
-def matches_launcher_filter(launcher_kind: str, filter_val: str) -> bool:
+def matches_launcher_filter(
+    launcher_kind: str,
+    filter_val: str,
+    *,
+    is_custom: bool = False,
+) -> bool:
     """Checks whether a discovered instance launcher_kind matches a UI launcher filter."""
     if not filter_val or filter_val == "ALL":
         return True
+    if filter_val == LAUNCHER_CUSTOM:
+        return launcher_kind == LAUNCHER_CUSTOM or is_custom
     if filter_val == LAUNCHER_OFFICIAL:
-        return launcher_kind in (LAUNCHER_OFFICIAL, LAUNCHER_HMCL)
+        return launcher_kind in (LAUNCHER_OFFICIAL, LAUNCHER_HMCL, LAUNCHER_PCL)
     if filter_val == LAUNCHER_PRISM:
         return launcher_kind in (LAUNCHER_PRISM, LAUNCHER_MULTIMC)
     return launcher_kind == filter_val
@@ -152,6 +160,11 @@ class DiscoveredInstance:
     skipped_functional_mods: List[Any] = field(default_factory=list)
     icon_key: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict)
+    custom_source_dir: Optional[Path] = None
+
+    @property
+    def is_custom_added(self) -> bool:
+        return self.custom_source_dir is not None
 
     @property
     def is_isolated(self) -> bool:
@@ -192,4 +205,5 @@ class DiscoveredInstance:
             "skipped_functional_mods_count": len(self.skipped_functional_mods),
             "icon_key": self.icon_key,
             "extra": self.extra,
+            "custom_source_dir": str(self.custom_source_dir) if self.custom_source_dir else None,
         }

@@ -46,7 +46,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
     bl_idname = "mozi.refresh_save_mesh"
     bl_label = "Refresh Save Model"
     bl_description = "Reload Minecraft chunk geometry and refresh this container's mesh in-place"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     run_async: BoolProperty(
         name="Run Asynchronously",

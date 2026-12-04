@@ -103,6 +103,8 @@ def preload_atlas_images(
         orm_cid = f"atlas/textures/{c_stem}_orm.png"
         aux_cid = f"atlas/textures/{c_stem}_aux.png"
 
+    pack_textures = bool(getattr(prefs, "pack_textures", True))
+
     albedo_img = (
         get_or_create_image(
             albedo_source,
@@ -110,6 +112,7 @@ def preload_atlas_images(
             force_reload=image_reload_needed,
             chunk_id=albedo_cid,
             prefs=prefs,
+            pack=pack_textures,
         )
         if albedo_source is not None
         else None
@@ -121,6 +124,7 @@ def preload_atlas_images(
             force_reload=image_reload_needed,
             chunk_id=overlay_cid,
             prefs=prefs,
+            pack=pack_textures,
         )
         if overlay_source is not None
         else None
@@ -132,6 +136,7 @@ def preload_atlas_images(
             force_reload=image_reload_needed,
             chunk_id=normal_cid,
             prefs=prefs,
+            pack=pack_textures,
         )
         if normal_source is not None
         else None
@@ -143,6 +148,7 @@ def preload_atlas_images(
             force_reload=image_reload_needed,
             chunk_id=orm_cid,
             prefs=prefs,
+            pack=pack_textures,
         )
         if orm_source is not None
         else None
@@ -154,6 +160,7 @@ def preload_atlas_images(
             force_reload=image_reload_needed,
             chunk_id=aux_cid,
             prefs=prefs,
+            pack=pack_textures,
         )
         if aux_source is not None
         else None

@@ -22,6 +22,72 @@ _CUSTOM_DIRECTORIES: List[Path] = []
 _LAST_APPLIED_INSTANCE_ID: str = ""
 
 
+def _normalize_dir_path(path: Path | str) -> Path:
+    p = Path(path).expanduser()
+    try:
+        return p.resolve()
+    except OSError:
+        return p
+
+
+def load_persisted_custom_directories() -> List[Path]:
+    """Loads persisted custom directories from ConfigManager and merges into _CUSTOM_DIRECTORIES."""
+    try:
+        from ..config import get_config_manager
+        persisted = get_config_manager().get_custom_instance_dirs()
+    except Exception:
+        persisted = []
+
+    merged: List[Path] = []
+    seen: set[str] = set()
+    for raw in list(persisted) + list(_CUSTOM_DIRECTORIES):
+        if not raw:
+            continue
+        norm = _normalize_dir_path(raw)
+        key = str(norm)
+        if key not in seen:
+            seen.add(key)
+            merged.append(norm)
+
+    _CUSTOM_DIRECTORIES.clear()
+    _CUSTOM_DIRECTORIES.extend(merged)
+    return list(_CUSTOM_DIRECTORIES)
+
+
+def add_custom_directory(path: Path | str) -> Path:
+    """Registers a custom directory in memory and persists it to ConfigManager."""
+    norm = _normalize_dir_path(path)
+    if norm not in _CUSTOM_DIRECTORIES:
+        _CUSTOM_DIRECTORIES.append(norm)
+    try:
+        from ..config import get_config_manager
+        get_config_manager().add_custom_instance_dir(norm)
+    except Exception as exc:
+        logger.debug("Failed persisting custom instance directory %s: %s", norm, exc)
+    return norm
+
+
+def remove_custom_directory(path: Path | str) -> bool:
+    """Removes a custom directory from memory and ConfigManager."""
+    norm = _normalize_dir_path(path)
+    norm_str = str(norm)
+    before = len(_CUSTOM_DIRECTORIES)
+    kept = [d for d in _CUSTOM_DIRECTORIES if str(_normalize_dir_path(d)) != norm_str]
+    _CUSTOM_DIRECTORIES.clear()
+    _CUSTOM_DIRECTORIES.extend(kept)
+    removed_mem = len(kept) != before
+    removed_cfg = False
+    try:
+        from ..config import get_config_manager
+        mgr = get_config_manager()
+        before_cfg = mgr.get_custom_instance_dirs()
+        after_cfg = mgr.remove_custom_instance_dir(norm)
+        removed_cfg = len(after_cfg) != len(before_cfg)
+    except Exception as exc:
+        logger.debug("Failed removing persisted custom instance directory %s: %s", norm, exc)
+    return removed_mem or removed_cfg
+
+
 def get_last_applied_instance_id() -> str:
     return _LAST_APPLIED_INSTANCE_ID
 
@@ -72,7 +138,7 @@ def schedule_background_instance_scan(
             return False
         _INSTANCE_SCAN_STATE = "SCANNING"
 
-    dirs_to_scan = list(custom_dirs if custom_dirs is not None else _CUSTOM_DIRECTORIES)
+    dirs_to_scan = list(custom_dirs if custom_dirs is not None else load_persisted_custom_directories())
 
     if not _timers_available():
         # Headless testing mode / synchronous fallback
@@ -116,7 +182,11 @@ def schedule_background_instance_scan(
                     launcher_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
                     matching_instances = [
                         i for i in _CACHED_DISCOVERED_INSTANCES
-                        if matches_launcher_filter(i.launcher_kind, launcher_filter)
+                        if matches_launcher_filter(
+                            i.launcher_kind,
+                            launcher_filter,
+                            is_custom=getattr(i, "is_custom_added", False),
+                        )
                     ]
                     best = find_latest_vanilla_instance(matching_instances)
                     if best is None and matching_instances:

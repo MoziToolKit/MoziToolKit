@@ -245,6 +245,7 @@ class ConfigData:
     views: Dict[str, List[MenuItem]] = field(default_factory=get_default_menu_views)
     resource_packs: List[PackEntry] = field(default_factory=list)
     material_settings: MaterialSettings = field(default_factory=MaterialSettings)
+    custom_instance_dirs: List[str] = field(default_factory=list)
 
     def normalize(self) -> None:
         """
@@ -272,6 +273,18 @@ class ConfigData:
             norm_packs.append(p if isinstance(p, PackEntry) else PackEntry.from_dict(p))
         self.resource_packs = sorted(norm_packs, key=lambda x: x.tier_priority)
 
+        # 3. Deduplicate custom instance directories while preserving order
+        norm_dirs: List[str] = []
+        seen_dirs: set[str] = set()
+        for raw_dir in self.custom_instance_dirs:
+            if not isinstance(raw_dir, str):
+                continue
+            cleaned = raw_dir.strip()
+            if cleaned and cleaned not in seen_dirs:
+                seen_dirs.add(cleaned)
+                norm_dirs.append(cleaned)
+        self.custom_instance_dirs = norm_dirs
+
     def to_dict(self) -> Dict[str, Any]:
         self.normalize()
         views_dict = {
@@ -285,6 +298,7 @@ class ConfigData:
             "views": views_dict,
             "resource_packs": packs_list,
             "material_settings": self.material_settings.to_dict(),
+            "custom_instance_dirs": list(self.custom_instance_dirs),
         }
 
     @classmethod
@@ -330,12 +344,21 @@ class ConfigData:
         raw_mat = data.get("material_settings", {})
         material_settings = MaterialSettings.from_dict(raw_mat) if isinstance(raw_mat, dict) else MaterialSettings()
 
+        # Custom Instance Directories
+        raw_custom_dirs = data.get("custom_instance_dirs", [])
+        custom_instance_dirs = [
+            str(d).strip()
+            for d in raw_custom_dirs
+            if isinstance(d, str) and d.strip()
+        ] if isinstance(raw_custom_dirs, list) else []
+
         cfg = cls(
             version=version,
             backend_type=backend_type,
             views=views,
             resource_packs=resource_packs,
             material_settings=material_settings,
+            custom_instance_dirs=custom_instance_dirs,
         )
         cfg.normalize()
         return cfg

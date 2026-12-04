@@ -123,18 +123,87 @@ def on_sync_depsgraph_update_post(scene, depsgraph) -> None:
         logger.debug("Error in Live Sync depsgraph handler: %s", e)
 
 
+@bpy.app.handlers.persistent
+def on_sync_undo_redo_pre(*_args) -> None:
+    """
+    Safety barrier before Blender MemFile Undo/Redo replaces Main datablocks.
+    Stops any active Live Sync timer/session and clears deferred callbacks so
+    background ticks can never write into freed or stale Mesh/Object pointers.
+    """
+    try:
+        _get_pending_rename_roots().clear()
+        if hasattr(bpy.app, "timers"):
+            for fn in (_deferred_sync_renamed_roots, _deferred_enforce_object_mode):
+                if bpy.app.timers.is_registered(fn):
+                    try:
+                        bpy.app.timers.unregister(fn)
+                    except Exception:
+                        pass
+
+        from ...bridge.sync import get_sync_bridge_session
+        from .sync_pump import is_sync_timer_running, stop_sync_timer
+
+        session = get_sync_bridge_session()
+        was_active = bool(is_sync_timer_running() or (session is not None and getattr(session, "is_active", False)))
+        if not was_active:
+            return
+
+        stop_sync_timer()
+        if session is not None and getattr(session, "is_active", False):
+            try:
+                session.stop()
+            except Exception as exc:
+                logger.debug("Failed stopping Live Sync session during undo_pre: %s", exc)
+
+        scene = getattr(bpy.context, "scene", None) if bpy.context else None
+        active_container = get_active_sync_container(scene) if scene is not None else None
+        for target_props in (
+            getattr(active_container, "mozi_sync", None) if active_container is not None else None,
+            getattr(scene, "mozi_sync", None) if scene is not None else None,
+        ):
+            if target_props is None:
+                continue
+            if hasattr(target_props, "is_connected"):
+                target_props.is_connected = False
+            if hasattr(target_props, "is_streaming"):
+                target_props.is_streaming = False
+            if hasattr(target_props, "connection_status"):
+                target_props.connection_status = "DISCONNECTED"
+            if hasattr(target_props, "validation_info"):
+                target_props.validation_info = "Disconnected (Undo/Redo)"
+        if scene is not None:
+            set_active_sync_container(scene, None)
+        logger.info("Stopped active Live Sync session prior to Blender Undo/Redo.")
+    except Exception as e:
+        logger.debug("Error in Live Sync undo_pre guard: %s", e)
+
+
 def register():
-    """Register depsgraph update post handler."""
-    if hasattr(bpy.app, "handlers") and hasattr(bpy.app.handlers, "depsgraph_update_post"):
-        if on_sync_depsgraph_update_post not in bpy.app.handlers.depsgraph_update_post:
-            bpy.app.handlers.depsgraph_update_post.append(on_sync_depsgraph_update_post)
+    """Register depsgraph update post handler and undo/redo safety guards."""
+    if hasattr(bpy.app, "handlers"):
+        if hasattr(bpy.app.handlers, "depsgraph_update_post"):
+            if on_sync_depsgraph_update_post not in bpy.app.handlers.depsgraph_update_post:
+                bpy.app.handlers.depsgraph_update_post.append(on_sync_depsgraph_update_post)
+        if hasattr(bpy.app.handlers, "undo_pre"):
+            if on_sync_undo_redo_pre not in bpy.app.handlers.undo_pre:
+                bpy.app.handlers.undo_pre.append(on_sync_undo_redo_pre)
+        if hasattr(bpy.app.handlers, "redo_pre"):
+            if on_sync_undo_redo_pre not in bpy.app.handlers.redo_pre:
+                bpy.app.handlers.redo_pre.append(on_sync_undo_redo_pre)
 
 
 def unregister():
-    """Unregister depsgraph update post handler and cancel pending timer callbacks."""
-    if hasattr(bpy.app, "handlers") and hasattr(bpy.app.handlers, "depsgraph_update_post"):
-        if on_sync_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
-            bpy.app.handlers.depsgraph_update_post.remove(on_sync_depsgraph_update_post)
+    """Unregister depsgraph update post handler, undo/redo guards, and cancel pending timer callbacks."""
+    if hasattr(bpy.app, "handlers"):
+        if hasattr(bpy.app.handlers, "depsgraph_update_post"):
+            if on_sync_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
+                bpy.app.handlers.depsgraph_update_post.remove(on_sync_depsgraph_update_post)
+        if hasattr(bpy.app.handlers, "undo_pre"):
+            if on_sync_undo_redo_pre in bpy.app.handlers.undo_pre:
+                bpy.app.handlers.undo_pre.remove(on_sync_undo_redo_pre)
+        if hasattr(bpy.app.handlers, "redo_pre"):
+            if on_sync_undo_redo_pre in bpy.app.handlers.redo_pre:
+                bpy.app.handlers.redo_pre.remove(on_sync_undo_redo_pre)
 
     if hasattr(bpy.app, "timers"):
         if bpy.app.timers.is_registered(_deferred_sync_renamed_roots):

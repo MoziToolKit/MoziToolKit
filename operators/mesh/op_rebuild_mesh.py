@@ -419,7 +419,7 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
     bl_idname = "mozi.rebuild_mesh"
     bl_label = "Rebuild Voxel Mesh"
     bl_description = "Unified rebuild of voxel surface geometry from Live Sync, Save container, or Point Cloud"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"REGISTER"}
 
     run_async: bpy.props.BoolProperty(
         name="Run Asynchronously",

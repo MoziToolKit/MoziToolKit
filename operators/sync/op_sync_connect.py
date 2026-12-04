@@ -117,7 +117,7 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
     bl_idname = "mozi.sync_connect"
     bl_label = "Connect"
     bl_description = "Connect to Minecraft Live Sync WebSocket Server"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {'REGISTER'}
 
     target_container: bpy.props.StringProperty(
         name="Target Container",
@@ -399,7 +399,7 @@ class MOZI_OT_sync_disconnect(bpy.types.Operator):
     bl_idname = "mozi.sync_disconnect"
     bl_label = "Disconnect"
     bl_description = "Disconnect Live Sync session and stop background listener"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {'REGISTER'}
 
     target_container: bpy.props.StringProperty(
         name="Target Container",
@@ -443,7 +443,7 @@ class MOZI_OT_sync_refresh(bpy.types.Operator):
     bl_idname = "mozi.sync_refresh"
     bl_label = "Refresh Data"
     bl_description = "Request a full snapshot resync from the server"
-    bl_options = {'REGISTER', 'UNDO'}
+    bl_options = {'REGISTER'}
 
     target_container: bpy.props.StringProperty(
         name="Target Container",

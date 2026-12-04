@@ -80,50 +80,107 @@ def repair_mesh_extruded_side_faces_batch(
     uv_mode: str = "SMART",
     smart_side_face_indices: Optional[Set[int]] = None,
 ) -> int:
-    """Batch Data In, Data Out pipeline for extrude side UV repair and crease assignment."""
+    """Batch Data In, Data Out pipeline for extrude side UV repair and crease assignment.
+
+    Extracts only the local 2-ring topological neighborhood around selected cap faces
+    (selected caps + adjacent unselected extruded side faces + their edge neighbors) so
+    that real-time Edit Mode repair stays O(local selection) instead of copying the entire
+    BMesh on every tick.
+    """
     if not repair_uv and not add_crease:
         return 0
 
-    bm.faces.ensure_lookup_table()
-    bm.faces.index_update()
-    bm.verts.ensure_lookup_table()
-    bm.verts.index_update()
-    bm.edges.ensure_lookup_table()
-    bm.edges.index_update()
-
-    selected_faces = [f.index for f in bm.faces if f.select and f.is_valid]
-    if not selected_faces:
+    selected_bm_faces = [f for f in bm.faces if f.select and f.is_valid]
+    if not selected_bm_faces:
         return 0
 
     uv_layer = bm.loops.layers.uv.verify() if repair_uv else None
 
-    # 1. Extract Data In buffers & Call Rust backend
-    smart_faces_list = list(smart_side_face_indices) if smart_side_face_indices else None
+    # 1. Build local 2-ring neighborhood around selected faces (and any tracked SMART side faces).
+    # Ring 0: selected cap faces (+ previously tracked SMART side faces)
+    # Ring 1: all edge-adjacent faces (includes 100% of newly created unselected side faces)
+    # Ring 2: edge-adjacent neighbors of Ring 1 (base/reference topology context)
+    local_face_set = set(selected_bm_faces)
+    tracked_smart_bm_faces = set()
 
-    positions_flat = [coord for v in bm.verts for coord in (v.co.x, v.co.y, v.co.z)]
-    loop_vertices = [v.index for f in bm.faces for v in f.verts]
+    if smart_side_face_indices:
+        bm.faces.ensure_lookup_table()
+        total_bm_faces = len(bm.faces)
+        for idx in smart_side_face_indices:
+            if 0 <= idx < total_bm_faces:
+                sf = bm.faces[idx]
+                if sf.is_valid:
+                    local_face_set.add(sf)
+                    tracked_smart_bm_faces.add(sf)
+
+    ring1 = set()
+    for f in local_face_set:
+        for e in f.edges:
+            for lf in e.link_faces:
+                if lf.is_valid and lf not in local_face_set:
+                    ring1.add(lf)
+    local_face_set.update(ring1)
+
+    ring2 = set()
+    for f in ring1:
+        for e in f.edges:
+            for lf in e.link_faces:
+                if lf.is_valid and lf not in local_face_set:
+                    ring2.add(lf)
+    local_face_set.update(ring2)
+
+    local_faces = list(local_face_set)
+    face_to_local = {f: i for i, f in enumerate(local_faces)}
+
+    local_verts = []
+    vert_to_local = {}
+    positions_flat = []
+    loop_vertices = []
     loop_uvs = []
     face_loop_starts = []
     face_loop_totals = []
     face_materials = []
     pixel_steps = []
+    pixel_step_by_mat: dict[int, Tuple[float, float]] = {}
     offset = 0
 
-    for f in bm.faces:
+    for f in local_faces:
         tot = len(f.verts)
         face_loop_starts.append(offset)
         face_loop_totals.append(tot)
         offset += tot
-        face_materials.append(f.material_index)
+        mat_idx = f.material_index
+        face_materials.append(mat_idx)
+
+        for v in f.verts:
+            lv = vert_to_local.get(v)
+            if lv is None:
+                lv = len(local_verts)
+                vert_to_local[v] = lv
+                local_verts.append(v)
+                co = v.co
+                positions_flat.extend((co.x, co.y, co.z))
+            loop_vertices.append(lv)
+
         if uv_layer:
             for l in f.loops:
                 uv = l[uv_layer].uv
                 loop_uvs.extend((uv.x, uv.y))
-            step_u, step_v = get_face_pixel_step(f, obj=obj, context=context, uv_layer=uv_layer)
-            pixel_steps.append([step_u, step_v])
+            step = pixel_step_by_mat.get(mat_idx)
+            if step is None:
+                step = get_face_pixel_step(f, obj=obj, context=context, uv_layer=uv_layer)
+                pixel_step_by_mat[mat_idx] = step
+            pixel_steps.append([step[0], step[1]])
         else:
             loop_uvs.extend([0.0, 0.0] * tot)
             pixel_steps.append([1.0 / 64.0, 1.0 / 64.0])
+
+    selected_local_faces = [face_to_local[f] for f in selected_bm_faces]
+    smart_local_faces = (
+        [face_to_local[f] for f in tracked_smart_bm_faces]
+        if tracked_smart_bm_faces
+        else None
+    )
 
     import time
     t0_rep = time.perf_counter()
@@ -134,14 +191,14 @@ def repair_mesh_extruded_side_faces_batch(
         face_loop_starts=face_loop_starts,
         face_loop_totals=face_loop_totals,
         face_materials=face_materials,
-        selected_faces=selected_faces,
+        selected_faces=selected_local_faces,
         pixel_steps=pixel_steps,
         uv_mode=uv_mode,
         repair_uv=repair_uv,
         add_crease=add_crease,
         crease_val=crease_val,
         only_collapsed=only_collapsed,
-        smart_side_faces=smart_faces_list,
+        smart_side_faces=smart_local_faces,
     )
     rep_ms = (time.perf_counter() - t0_rep) * 1000.0
 
@@ -155,36 +212,32 @@ def repair_mesh_extruded_side_faces_batch(
         ],
     )
 
-    # 3. Apply Data Out updates back to BMesh
+    # 3. Apply Data Out updates back to BMesh via direct local references
     if uv_layer and modified_uvs:
-        for face_idx, new_uvs in modified_uvs:
-            if face_idx < len(bm.faces):
-                f = bm.faces[face_idx]
+        if smart_side_face_indices is not None:
+            bm.faces.index_update()
+        for local_face_idx, new_uvs in modified_uvs:
+            if 0 <= local_face_idx < len(local_faces):
+                f = local_faces[local_face_idx]
                 if smart_side_face_indices is not None:
-                    smart_side_face_indices.add(face_idx)
+                    smart_side_face_indices.add(f.index)
                 for loop, (u, v) in zip(f.loops, new_uvs):
                     loop[uv_layer].uv.x = u
                     loop[uv_layer].uv.y = v
 
     if modified_mats:
-        for face_idx, mat_idx in modified_mats:
-            if face_idx < len(bm.faces):
-                bm.faces[face_idx].material_index = mat_idx
+        for local_face_idx, mat_idx in modified_mats:
+            if 0 <= local_face_idx < len(local_faces):
+                local_faces[local_face_idx].material_index = mat_idx
 
     if add_crease and modified_creases:
         crease_layer = bm.edges.layers.float.get("crease_edge") or bm.edges.layers.float.new("crease_edge")
-        
-        # Build quick vertex pair to edge lookup
-        vert_pair_to_edge = {}
-        for e in bm.edges:
-            v1, v2 = e.verts[0].index, e.verts[1].index
-            k = (v1, v2) if v1 < v2 else (v2, v1)
-            vert_pair_to_edge[k] = e
-
-        for (v1, v2), c_val in modified_creases:
-            k = (v1, v2) if v1 < v2 else (v2, v1)
-            if k in vert_pair_to_edge:
-                vert_pair_to_edge[k][crease_layer] = c_val
+        num_local_verts = len(local_verts)
+        for (lv1, lv2), c_val in modified_creases:
+            if 0 <= lv1 < num_local_verts and 0 <= lv2 < num_local_verts:
+                edge = bm.edges.get((local_verts[lv1], local_verts[lv2]))
+                if edge is not None:
+                    edge[crease_layer] = c_val
 
     return repaired_count
 

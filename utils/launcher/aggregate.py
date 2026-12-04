@@ -26,6 +26,7 @@ from .models import (
     DiscoveredInstance,
 )
 from .scanners import (
+    _scan_single_official_version_dir,
     _scan_single_prism_instance,
     scan_curseforge_instances,
     scan_modrinth_instances,
@@ -47,10 +48,29 @@ def _get_launcher_delegate(name: str, default: Any) -> Any:
     return default
 
 
+def _tag_custom_source(instances: List[DiscoveredInstance], source_dir: Path) -> List[DiscoveredInstance]:
+    """Marks all instances discovered from a user-added custom directory."""
+    for inst in instances:
+        inst.custom_source_dir = source_dir
+    return instances
+
+
+def _looks_like_single_version_dir(path: Path) -> bool:
+    """Checks whether `path` is a single Official / HMCL / PCL version directory."""
+    if path.parent.name.lower() == "versions":
+        return True
+    if (path / f"{path.name}.json").is_file() or (path / f"{path.name}.jar").is_file():
+        return True
+    if (path / "PCL").is_dir() or (path / ".hmcl").exists() or (path / "hmclversion.cfg").is_file():
+        return True
+    return False
+
+
 def scan_custom_directory(target_path: Path) -> List[DiscoveredInstance]:
     """
     Intelligently inspects a user-supplied directory and identifies instances.
-    Handles Prism instances, Modrinth profiles, CurseForge folders, and .minecraft roots.
+    Handles Prism instances, Modrinth profiles, CurseForge folders, .minecraft roots,
+    HMCL/PCL isolated single-version folders, `versions/` folders, and renamed `*.minecraft` folders.
     """
     path = target_path.expanduser().resolve()
     if not path.is_dir():
@@ -61,45 +81,83 @@ def scan_custom_directory(target_path: Path) -> List[DiscoveredInstance]:
         parent_root = path.parent.parent if path.parent.name == "instances" else path.parent
         inst = _scan_single_prism_instance(path, launcher_kind=LAUNCHER_CUSTOM, library_search_root=parent_root)
         if inst is not None:
-            return [inst]
+            return _tag_custom_source([inst], path)
 
     # 2. Is it a Modrinth profile directory?
     if (path / "profile.json").is_file():
         results = scan_modrinth_instances(path.parent.parent)
         matching = [inst for inst in results if inst.game_dir == path]
         if matching:
-            return matching
+            return _tag_custom_source(matching, path)
 
     # 3. Is it a CurseForge instance directory?
     if (path / "minecraftinstance.json").is_file():
         results = scan_curseforge_instances(path.parent)
-        return [inst for inst in results if inst.game_dir == path]
+        matching = [inst for inst in results if inst.game_dir == path]
+        if matching:
+            return _tag_custom_source(matching, path)
 
-    # 4. Does it contain versions/ (or .minecraft/versions/)?
+    # 4. Does it contain versions/ (or .minecraft/versions/), or is it a versions/ dir itself?
     if (path / "versions").is_dir():
-        return scan_official_instances(path)
+        found = scan_official_instances(path)
+        if found:
+            return _tag_custom_source(found, path)
     if (path / ".minecraft" / "versions").is_dir():
-        return scan_official_instances(path / ".minecraft")
+        found = scan_official_instances(path / ".minecraft")
+        if found:
+            return _tag_custom_source(found, path)
+    if path.name.lower() == "versions":
+        found = scan_official_instances(path.parent)
+        if found:
+            return _tag_custom_source(found, path)
 
-    # 5. Is it a standalone game folder with mods/ or resourcepacks/?
+    # 5. Is it a single isolated version directory (e.g. versions/1.20.1-Fabric 0.19.3)?
+    if _looks_like_single_version_dir(path):
+        versions_dir = path.parent if path.parent.name.lower() == "versions" else None
+        mc_root = versions_dir.parent if versions_dir is not None else None
+        inst = _scan_single_official_version_dir(
+            path,
+            root=mc_root,
+            versions_dir=versions_dir,
+            force_isolated=True,
+        )
+        if inst is not None:
+            return _tag_custom_source([inst], path)
+
+    # 6. Does it directly contain one or more renamed *.minecraft/versions directories (e.g. TYZM.minecraft)?
+    nested_found: List[DiscoveredInstance] = []
+    try:
+        for child in sorted(path.iterdir(), key=lambda p: p.name.lower()):
+            if child.is_dir() and not child.name.startswith(".") and (child / "versions").is_dir():
+                if child.name.lower().endswith(".minecraft") or (child / "PCL.ini").is_file() or (child / "launcher_profiles.json").is_file():
+                    nested_found.extend(scan_official_instances(child))
+    except OSError:
+        pass
+    if nested_found:
+        return _tag_custom_source(nested_found, path)
+
+    # 7. Is it a standalone game folder with mods/ or resourcepacks/ or saves/?
     packs = resolve_instance_resource_packs(path)
     mods, skipped_mods = _scan_directory_mods(path / "mods")
     if packs or mods or (path / "saves").is_dir():
         # Generic isolated instance
-        return [
-            DiscoveredInstance(
-                name=path.name,
-                launcher_kind=LAUNCHER_CUSTOM,
-                isolation_mode=ISOLATION_ISOLATED,
-                game_dir=path,
-                minecraft_version="custom",
-                loader=LOADER_UNKNOWN,
-                client_jar=None,
-                resource_packs=packs,
-                mods=mods,
-                skipped_functional_mods=skipped_mods,
-            )
-        ]
+        return _tag_custom_source(
+            [
+                DiscoveredInstance(
+                    name=path.name,
+                    launcher_kind=LAUNCHER_CUSTOM,
+                    isolation_mode=ISOLATION_ISOLATED,
+                    game_dir=path,
+                    minecraft_version="custom",
+                    loader=LOADER_UNKNOWN,
+                    client_jar=None,
+                    resource_packs=packs,
+                    mods=mods,
+                    skipped_functional_mods=skipped_mods,
+                )
+            ],
+            path,
+        )
 
     return []
 

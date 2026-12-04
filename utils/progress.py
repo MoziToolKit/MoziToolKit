@@ -38,7 +38,7 @@ class BlenderProgressReporter:
         self._workspace = getattr(self.context, "workspace", None) if self.context is not None else None
 
     def start(self, total: Optional[int] = None) -> None:
-        """Initializes the window manager progress bar."""
+        """Initializes the window manager progress bar on a normalized 0..100 scale."""
         if self.context is None:
             return
 
@@ -48,7 +48,7 @@ class BlenderProgressReporter:
         wm = getattr(self.context, "window_manager", None)
         if wm and hasattr(wm, "progress_begin"):
             try:
-                wm.progress_begin(0, self.total)
+                wm.progress_begin(0, 100)
                 self._is_active = True
             except Exception as e:
                 logger.debug(f"Failed to begin window manager progress: {e}")
@@ -58,8 +58,9 @@ class BlenderProgressReporter:
         current: int,
         total: Optional[int] = None,
         message: str = "",
+        percent: Optional[float] = None,
     ) -> None:
-        """Updates the progress bar fill and status bar description text."""
+        """Updates the progress bar fill (0..100 normalized) and status bar description text."""
         if self.context is None:
             return
 
@@ -69,10 +70,16 @@ class BlenderProgressReporter:
         if not self._is_active:
             self.start(self.total)
 
+        if percent is not None:
+            pct = max(0.0, min(100.0, float(percent)))
+        else:
+            raw_pct = (current / self.total * 100.0) if self.total > 0 else 0.0
+            pct = max(0.0, min(100.0, raw_pct))
+
         wm = getattr(self.context, "window_manager", None)
         if wm and hasattr(wm, "progress_update"):
             try:
-                wm.progress_update(current)
+                wm.progress_update(int(round(pct)))
             except Exception:
                 pass
 
@@ -82,7 +89,6 @@ class BlenderProgressReporter:
             workspace = getattr(bpy.context, "workspace", None)
         if workspace and hasattr(workspace, "status_text_set"):
             self._workspace = workspace
-            pct = (current / self.total * 100.0) if self.total > 0 else 0.0
             translated_title = format_progress_title(self.title)
             if message:
                 translated_msg = format_backend_message(message)
@@ -119,7 +125,7 @@ class BlenderProgressReporter:
 
     def on_progress(self, report: ProgressReport) -> None:
         """Direct bridge callback matching ProgressCallback signature."""
-        self.update(report.current, report.total, report.message)
+        self.update(report.current, report.total, report.message, percent=report.percent)
 
     def close(self) -> None:
         """Terminates the progress report and clears status bar text."""

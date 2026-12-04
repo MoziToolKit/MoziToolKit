@@ -149,10 +149,11 @@ def get_or_create_image_from_rgba(
         raw_u8 = np.frombuffer(rgba_bytes_or_memview, dtype=np.uint8)
         if flip_y:
             u8_2d = raw_u8.reshape((height, width, 4))
-            flipped = np.ascontiguousarray(np.flipud(u8_2d))
-            flat_f32 = flipped.reshape(-1).astype(np.float32) * (1.0 / 255.0)
+            flat_f32 = np.ascontiguousarray(np.flipud(u8_2d)).reshape(-1).astype(np.float32)
+            flat_f32 *= 1.0 / 255.0
         else:
-            flat_f32 = (raw_u8.astype(np.float32) * (1.0 / 255.0))
+            flat_f32 = raw_u8.astype(np.float32)
+            flat_f32 *= 1.0 / 255.0
         img.pixels.foreach_set(flat_f32)
         img.update()
         if pack and hasattr(img, "pack"):
@@ -241,6 +242,16 @@ def get_or_create_image(
                     existing_img.colorspace_settings.name = colorspace
                 except Exception:
                     pass
+            try:
+                existing_img["mtk_atlas_chunk_id"] = str(resolved_chunk_id)
+                existing_img["mtk_atlas_colorspace"] = str(colorspace or "sRGB")
+            except Exception:
+                pass
+            if pack and getattr(existing_img, "packed_file", None) is None and hasattr(existing_img, "pack"):
+                try:
+                    existing_img.pack()
+                except Exception:
+                    pass
             return existing_img
 
         from ....bridge.assets import get_cached_texture_f32, get_cached_texture_rgba
@@ -254,6 +265,11 @@ def get_or_create_image(
                     img_name, w, h, memview, colorspace=colorspace, force_reload=force_reload, pack=pack
                 )
                 if img is not None:
+                    try:
+                        img["mtk_atlas_chunk_id"] = str(resolved_chunk_id)
+                        img["mtk_atlas_colorspace"] = str(colorspace or "sRGB")
+                    except Exception:
+                        pass
                     return img
 
         # Tier 2: Flipped RGBA8 buffer directly from native Rust
@@ -265,6 +281,11 @@ def get_or_create_image(
                     img_name, w, h, memview, colorspace=colorspace, force_reload=force_reload, flip_y=False, pack=pack
                 )
                 if img is not None:
+                    try:
+                        img["mtk_atlas_chunk_id"] = str(resolved_chunk_id)
+                        img["mtk_atlas_colorspace"] = str(colorspace or "sRGB")
+                    except Exception:
+                        pass
                     return img
 
         # Fallback if reloading from cache/package returned None but existing datablock is valid

@@ -25,6 +25,7 @@ from .models import (
     LAUNCHER_MODRINTH,
     LAUNCHER_MULTIMC,
     LAUNCHER_OFFICIAL,
+    LAUNCHER_PCL,
     LAUNCHER_PRISM,
     LOADER_FABRIC,
     LOADER_FORGE,
@@ -183,6 +184,226 @@ def scan_prism_instances(root: Path, launcher_kind: str = LAUNCHER_PRISM) -> Lis
 # ---------------------------------------------------------------------------
 
 
+def _detect_loader_from_version_json(v_data: Dict[str, Any], ver_id: str) -> str:
+    """Determines mod loader from a version JSON payload (distinguishing Forge vs NeoForge)."""
+    main_class = str(v_data.get("mainClass", "")).lower()
+    if "fabric" in main_class:
+        return LOADER_FABRIC
+    if "quilt" in main_class:
+        return LOADER_QUILT
+    if "neoforge" in main_class:
+        return LOADER_NEOFORGE
+
+    libs = v_data.get("libraries", [])
+    lib_names = " ".join(
+        str(lib.get("name", "")).lower()
+        for lib in libs
+        if isinstance(lib, dict)
+    )
+    ver_lower = ver_id.lower()
+
+    if "cpw.mods.bootstraplauncher" in main_class:
+        if "neoforge" in lib_names or "neoforged" in lib_names or "neoforge" in ver_lower:
+            return LOADER_NEOFORGE
+        return LOADER_FORGE
+    if "forge" in main_class:
+        return LOADER_FORGE
+
+    if "net.fabricmc" in lib_names:
+        return LOADER_FABRIC
+    if "org.quiltmc" in lib_names:
+        return LOADER_QUILT
+    if "net.neoforged" in lib_names:
+        return LOADER_NEOFORGE
+    if "net.minecraftforge" in lib_names:
+        return LOADER_FORGE
+
+    return LOADER_VANILLA
+
+
+def _resolve_version_client_jar(
+    ver_dir: Path,
+    ver_id: str,
+    versions_dir: Optional[Path] = None,
+    inherits_from: Optional[str] = None,
+    jar_id: Optional[str] = None,
+) -> Optional[Path]:
+    """Resolves and verifies the vanilla/client JAR for a single version directory."""
+    candidates: List[Path] = [ver_dir / f"{ver_id}.jar"]
+    if versions_dir is not None and versions_dir.is_dir():
+        if jar_id:
+            candidates.append(versions_dir / jar_id / f"{jar_id}.jar")
+        if inherits_from:
+            candidates.append(versions_dir / inherits_from / f"{inherits_from}.jar")
+
+    seen: Set[Path] = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
+        if cand.is_file() and _verify_client_jar(cand):
+            return cand
+
+    # Fallback: check any direct .jar inside ver_dir (e.g. user renamed the folder without renaming the jar)
+    try:
+        for entry in sorted(ver_dir.iterdir(), key=lambda p: p.name.lower()):
+            if entry.is_file() and entry.suffix.lower() == ".jar" and entry not in seen:
+                if _verify_client_jar(entry):
+                    return entry
+    except OSError:
+        pass
+
+    return None
+
+
+def _scan_single_official_version_dir(
+    ver_dir: Path,
+    root: Optional[Path] = None,
+    versions_dir: Optional[Path] = None,
+    profiles_by_version: Optional[Dict[str, Dict[str, Any]]] = None,
+    global_packs: Optional[List[Any]] = None,
+    global_mods: Optional[List[Any]] = None,
+    global_skipped_mods: Optional[List[Any]] = None,
+    force_isolated: bool = False,
+) -> Optional[DiscoveredInstance]:
+    """Scans a single Official / HMCL / PCL version directory into a DiscoveredInstance."""
+    if not ver_dir.is_dir():
+        return None
+
+    ver_id = ver_dir.name
+    ver_json_file = ver_dir / f"{ver_id}.json"
+    if not ver_json_file.is_file():
+        # Fallback: find a matching version JSON if folder was renamed
+        try:
+            json_cands = [
+                p for p in sorted(ver_dir.iterdir(), key=lambda x: x.name.lower())
+                if p.is_file() and p.suffix.lower() == ".json"
+                and p.name.lower() not in (
+                    "usercache.json", "usernamecache.json", "irisupdateinfo.json",
+                    "patchouli_data.json", "launcher_profiles.json", "profile.json",
+                    "minecraftinstance.json", "mmc-pack.json",
+                )
+            ]
+            for cand in json_cands:
+                try:
+                    probe_data = json.loads(cand.read_text(encoding="utf-8", errors="replace"))
+                    if isinstance(probe_data, dict) and ("mainClass" in probe_data or "inheritsFrom" in probe_data):
+                        ver_json_file = cand
+                        break
+                except (json.JSONDecodeError, OSError):
+                    continue
+        except OSError:
+            pass
+
+    loader = LOADER_VANILLA
+    mc_version = ver_id
+    inherits_from: Optional[str] = None
+    jar_id: Optional[str] = None
+
+    if ver_json_file.is_file():
+        try:
+            v_data = json.loads(ver_json_file.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(v_data, dict):
+                inherits_from = v_data.get("inheritsFrom")
+                jar_id = v_data.get("jar")
+                loader = _detect_loader_from_version_json(v_data, ver_id)
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    if inherits_from:
+        mc_version = inherits_from
+
+    # Check for Version Isolation (HMCL, PCL2, or custom launcher)
+    is_isolated = force_isolated
+    launcher_kind = LAUNCHER_OFFICIAL
+    effective_root = root if (root is not None and root.is_dir()) else ver_dir
+    game_dir = ver_dir if force_isolated else effective_root
+
+    has_isolated_mods = (ver_dir / "mods").is_dir()
+    has_isolated_packs = (ver_dir / "resourcepacks").is_dir()
+    has_isolated_saves = (ver_dir / "saves").is_dir()
+    has_hmcl_marker = (ver_dir / ".hmcl").exists() or (ver_dir / "hmclversion.cfg").is_file()
+    has_pcl_marker = (ver_dir / "PCL").is_dir() or (root is not None and (root / "PCL.ini").is_file())
+
+    if has_hmcl_marker or has_pcl_marker or has_isolated_mods or has_isolated_packs or has_isolated_saves:
+        is_isolated = True
+        game_dir = ver_dir
+        if has_hmcl_marker:
+            launcher_kind = LAUNCHER_HMCL
+        elif has_pcl_marker:
+            launcher_kind = LAUNCHER_PCL
+
+    # Check profile custom gameDir
+    profile_info = (profiles_by_version or {}).get(ver_id)
+    inst_name = ver_id
+    icon_key = None
+    if profile_info:
+        inst_name = profile_info.get("name", ver_id)
+        icon_key = profile_info.get("icon")
+        custom_dir = profile_info.get("gameDir")
+        if custom_dir:
+            custom_path = Path(custom_dir).expanduser()
+            if custom_path.is_dir():
+                game_dir = custom_path
+                is_isolated = True
+
+    # Scan resources for this instance
+    fallback_roots = [root] if (root is not None and root.is_dir() and root != game_dir) else None
+    if is_isolated:
+        packs = resolve_instance_resource_packs(game_dir, fallback_roots=fallback_roots)
+        mods, skipped_mods = _scan_directory_mods(game_dir / "mods")
+        if not mods and not (game_dir / "mods").is_dir() and root is not None and (root / "mods").is_dir():
+            mods, skipped_mods = _scan_directory_mods(root / "mods")
+        isolation_mode = ISOLATION_ISOLATED
+    else:
+        packs = list(global_packs) if global_packs is not None else resolve_instance_resource_packs(effective_root)
+        if global_mods is not None:
+            mods = list(global_mods)
+            skipped_mods = list(global_skipped_mods or [])
+        else:
+            mods, skipped_mods = _scan_directory_mods(effective_root / "mods")
+        isolation_mode = ISOLATION_SHARED
+
+    # Resolve client JAR
+    client_jar = _resolve_version_client_jar(
+        ver_dir,
+        ver_id=ver_id,
+        versions_dir=versions_dir,
+        inherits_from=inherits_from,
+        jar_id=jar_id,
+    )
+
+    # Extract clean minecraft_version from verified client JAR probe when available
+    if not inherits_from and client_jar is not None:
+        try:
+            from ..pack_detect import peek_cached_probe
+            probe = peek_cached_probe(client_jar)
+            probed_ver = probe.details.get("mc_version") if (probe and isinstance(probe.details, dict)) else None
+            if isinstance(probed_ver, str) and probed_ver.strip():
+                mc_version = probed_ver.strip()
+        except Exception:
+            pass
+
+    extra: Dict[str, Any] = {"version_id": ver_id}
+    if versions_dir is not None:
+        extra["versions_dir"] = str(versions_dir)
+
+    return DiscoveredInstance(
+        name=inst_name,
+        launcher_kind=launcher_kind,
+        isolation_mode=isolation_mode,
+        game_dir=game_dir,
+        minecraft_version=mc_version,
+        loader=loader,
+        client_jar=client_jar,
+        resource_packs=packs,
+        mods=mods,
+        skipped_functional_mods=skipped_mods,
+        icon_key=icon_key,
+        extra=extra,
+    )
+
+
 def scan_official_instances(root: Path) -> List[DiscoveredInstance]:
     """Scans the standard .minecraft directory for versions and profiles."""
     if not root.is_dir():
@@ -216,102 +437,17 @@ def scan_official_instances(root: Path) -> List[DiscoveredInstance]:
         if not ver_dir.is_dir() or ver_dir.name.startswith("."):
             continue
 
-        ver_id = ver_dir.name
-        ver_json_file = ver_dir / f"{ver_id}.json"
-        loader = LOADER_VANILLA
-        mc_version = ver_id
-        inherits_from: Optional[str] = None
-
-        if ver_json_file.is_file():
-            try:
-                v_data = json.loads(ver_json_file.read_text(encoding="utf-8", errors="replace"))
-                inherits_from = v_data.get("inheritsFrom")
-                main_class = str(v_data.get("mainClass", "")).lower()
-                if "fabric" in main_class:
-                    loader = LOADER_FABRIC
-                elif "neoforge" in main_class or "cpw.mods.bootstraplauncher" in main_class:
-                    loader = LOADER_NEOFORGE
-                elif "forge" in main_class:
-                    loader = LOADER_FORGE
-                elif "quilt" in main_class:
-                    loader = LOADER_QUILT
-            except (json.JSONDecodeError, OSError):
-                pass
-
-        # If inherits_from is present (e.g. 26.2-Fabric inherits from 26.2)
-        if inherits_from:
-            mc_version = inherits_from
-
-        # Check for Version Isolation (HMCL, PCL2, or custom launcher)
-        is_isolated = False
-        launcher_kind = LAUNCHER_OFFICIAL
-        game_dir = root
-
-        # Check if version folder contains dedicated mods/resourcepacks/.hmcl
-        has_isolated_mods = (ver_dir / "mods").is_dir()
-        has_isolated_packs = (ver_dir / "resourcepacks").is_dir()
-        has_hmcl_marker = (ver_dir / ".hmcl").exists()
-
-        if has_hmcl_marker or has_isolated_mods or has_isolated_packs:
-            is_isolated = True
-            game_dir = ver_dir
-            if has_hmcl_marker:
-                launcher_kind = LAUNCHER_HMCL
-
-        # Check profile custom gameDir
-        profile_info = profiles_by_version.get(ver_id)
-        inst_name = ver_id
-        icon_key = None
-        if profile_info:
-            inst_name = profile_info.get("name", ver_id)
-            icon_key = profile_info.get("icon")
-            custom_dir = profile_info.get("gameDir")
-            if custom_dir:
-                custom_path = Path(custom_dir).expanduser()
-                if custom_path.is_dir():
-                    game_dir = custom_path
-                    is_isolated = True
-
-        # Scan resources for this instance
-        if is_isolated:
-            packs = resolve_instance_resource_packs(game_dir, fallback_roots=[root])
-            mods, skipped_mods = _scan_directory_mods(game_dir / "mods")
-            # If isolated version has no mods directory at all, but root does, fallback to root mods
-            if not mods and not (game_dir / "mods").is_dir() and (root / "mods").is_dir():
-                mods, skipped_mods = _scan_directory_mods(root / "mods")
-            isolation_mode = ISOLATION_ISOLATED
-        else:
-            packs = list(global_packs)
-            mods = list(global_mods)
-            skipped_mods = list(global_skipped_mods)
-            isolation_mode = ISOLATION_SHARED
-
-        # Resolve client JAR
-        client_jar: Optional[Path] = None
-        direct_jar = ver_dir / f"{ver_id}.jar"
-        if direct_jar.is_file() and _verify_client_jar(direct_jar):
-            client_jar = direct_jar
-        elif inherits_from:
-            parent_jar = versions_dir / inherits_from / f"{inherits_from}.jar"
-            if parent_jar.is_file() and _verify_client_jar(parent_jar):
-                client_jar = parent_jar
-
-        results.append(
-            DiscoveredInstance(
-                name=inst_name,
-                launcher_kind=launcher_kind,
-                isolation_mode=isolation_mode,
-                game_dir=game_dir,
-                minecraft_version=mc_version,
-                loader=loader,
-                client_jar=client_jar,
-                resource_packs=packs,
-                mods=mods,
-                skipped_functional_mods=skipped_mods,
-                icon_key=icon_key,
-                extra={"version_id": ver_id, "versions_dir": str(versions_dir)},
-            )
+        inst = _scan_single_official_version_dir(
+            ver_dir,
+            root=root,
+            versions_dir=versions_dir,
+            profiles_by_version=profiles_by_version,
+            global_packs=global_packs,
+            global_mods=global_mods,
+            global_skipped_mods=global_skipped_mods,
         )
+        if inst is not None:
+            results.append(inst)
 
     return results
 

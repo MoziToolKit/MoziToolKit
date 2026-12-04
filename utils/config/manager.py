@@ -214,6 +214,61 @@ class ConfigManager:
         return [p for p in packs if p.get("enabled", True) and p.get("path")]
 
     # -------------------------------------------------------------------------
+    # Custom Instance Directories
+    # -------------------------------------------------------------------------
+
+    def get_custom_instance_dirs(self) -> List[str]:
+        """Return persisted user-added custom Minecraft instance directories."""
+        data = self.get_data()
+        return list(data.custom_instance_dirs)
+
+    def set_custom_instance_dirs(self, dirs: List[Union[str, Path]], save: bool = True) -> bool:
+        """Replace persisted custom instance directories."""
+        with self._lock:
+            data = self.get_data()
+            data.custom_instance_dirs = [str(d).strip() for d in dirs if str(d).strip()]
+            data.normalize()
+            if save:
+                return self.save()
+            return True
+
+    def add_custom_instance_dir(self, path: Union[str, Path], save: bool = True) -> List[str]:
+        """Add a custom instance directory if not already present and persist."""
+        with self._lock:
+            resolved = str(Path(path).expanduser().resolve())
+            data = self.get_data()
+            if resolved not in data.custom_instance_dirs:
+                data.custom_instance_dirs.append(resolved)
+                data.normalize()
+                if save:
+                    self.save()
+            return list(data.custom_instance_dirs)
+
+    def remove_custom_instance_dir(self, path: Union[str, Path], save: bool = True) -> List[str]:
+        """Remove a custom instance directory and persist."""
+        with self._lock:
+            target_str = str(path).strip()
+            try:
+                resolved_str = str(Path(path).expanduser().resolve())
+            except OSError:
+                resolved_str = target_str
+            data = self.get_data()
+            kept: List[str] = []
+            for entry in data.custom_instance_dirs:
+                try:
+                    entry_resolved = str(Path(entry).expanduser().resolve())
+                except OSError:
+                    entry_resolved = entry
+                if entry != target_str and entry_resolved != resolved_str:
+                    kept.append(entry)
+            if len(kept) != len(data.custom_instance_dirs):
+                data.custom_instance_dirs = kept
+                data.normalize()
+                if save:
+                    self.save()
+            return list(data.custom_instance_dirs)
+
+    # -------------------------------------------------------------------------
     # Material Settings
     # -------------------------------------------------------------------------
 

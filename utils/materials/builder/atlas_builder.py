@@ -72,7 +72,6 @@ def build_atlas_chunk_material(
     enable_biome_tint: Optional[bool] = None,
     texture_sources: Optional[Dict[str, Dict[str, Any]]] = None,
     prefs: Optional[Any] = None,
-    use_uv_bounds_tiling: bool = False,
 ) -> Optional[Any]:
     """Build or update an Atlas Chunk material with standard Principled PBR."""
 
@@ -109,8 +108,7 @@ def build_atlas_chunk_material(
     is_stale_uv_bounds_node = bool(
         mat is not None
         and getattr(mat, "node_tree", None) is not None
-        and (mat.node_tree.nodes.get("Atlas UV Bounds Tiling") is not None)
-        != bool(use_uv_bounds_tiling)
+        and mat.node_tree.nodes.get("Atlas UV Bounds Tiling") is None
     )
     if (
         not force_rebuild
@@ -126,6 +124,8 @@ def build_atlas_chunk_material(
             mat.get("mtk_atlas_chunk_id") == chunk_id
             and mat.get("mtk_uv_map_name", "UVMap") == target_uv_map
         ):
+            from ...node_groups.atlas_uv_tiling import ensure_atlas_uv_bounds_tiling
+            ensure_atlas_uv_bounds_tiling()
             return mat
 
     image_reload_needed = (mat is None) or force_rebuild or is_stale_fingerprint or is_stale_layout
@@ -175,7 +175,6 @@ def build_atlas_chunk_material(
         disable_subsurface=disable_subsurface,
         enable_vertex_ao=enable_vertex_ao,
         enable_biome_tint=enable_biome_tint,
-        use_uv_bounds_tiling=use_uv_bounds_tiling,
     )
     if cloned is not None:
         return cloned
@@ -243,7 +242,6 @@ def build_atlas_chunk_material(
         tile_width=tile_width,
         tile_height=tile_height,
         is_animated=is_animated,
-        use_uv_bounds_tiling=use_uv_bounds_tiling,
     )
 
     # -------------------------------------------------------------------------

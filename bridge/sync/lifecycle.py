@@ -168,16 +168,21 @@ class SyncLifecycleMixin:
             prefs=prefs,
             log=logger,
         )
-        changed = any(self._config_params.get(k) != resolved[k] for k in MESHING_OPTION_KEYS)
+        unknown_strategy = options.get("unknown_block_strategy")
+        if unknown_strategy is None and prefs is not None:
+            unknown_strategy = getattr(prefs, "unknown_block_strategy", None)
+        if unknown_strategy is None:
+            unknown_strategy = self._config_params.get("unknown_block_strategy", "FALLBACK_CUBE")
+
+        changed = any(
+            self._config_params.get(k) != resolved[k] for k in MESHING_OPTION_KEYS
+        ) or (self._config_params.get("unknown_block_strategy") != unknown_strategy)
         if not changed:
             return False
 
         num_threads = self._config_params.get("num_threads")
-        unknown_strategy = self._config_params.get("unknown_block_strategy")
-        if unknown_strategy is None and prefs is not None:
-            unknown_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
-
         self._config_params.update(resolved)
+        self._config_params["unknown_block_strategy"] = unknown_strategy
         ctm_solver = (
             get_configured_ctm_solver(prefs)
             if (resolved["enable_ctm"] and get_configured_ctm_solver is not None)

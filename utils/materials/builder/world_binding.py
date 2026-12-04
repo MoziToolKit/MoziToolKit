@@ -24,59 +24,6 @@ from ..constants import chunk_supports_tint
 logger = logging.getLogger("MoziToolKit.Materials.WorldBinding")
 
 
-def _mesh_has_uv_bounds_tiling(mesh: Any) -> bool:
-    """Return True if any face is a greedy-merged tiled quad carrying sprite UV bounds.
-
-    Greedy-merged quads (`W x H` with `W >= 2` or `H >= 2`) emit local tiled coordinates
-    extending to `>= 2.0` in `UVMap` alongside a normalized `(u_min, v_min, u_size, v_size)`
-    rect in `mtk_uv_transform`. Unmerged world faces and baked item models (`BakedModel::to_mesh`)
-    keep all `UVMap` coordinates within `[0, 1]`, so checking both avoids any false positive.
-    """
-    uv_layers = getattr(mesh, "uv_layers", None)
-    if not uv_layers or len(uv_layers) == 0:
-        return False
-    uv_layer = uv_layers.active or uv_layers[0]
-    uv_data = getattr(uv_layer, "data", None)
-    if uv_data is None or len(uv_data) == 0:
-        return False
-    attrs = getattr(mesh, "attributes", None)
-    if attrs is None:
-        return False
-    attr = attrs.get("mtk_uv_transform")
-    if attr is None:
-        return False
-    data = getattr(attr, "data", None)
-    if data is None or len(data) == 0:
-        return False
-    try:
-        import numpy as np
-
-        uv_buf = np.empty(len(uv_data) * 2, dtype=np.float32)
-        uv_data.foreach_get("uv", uv_buf)
-        if not bool(np.any(uv_buf > 1.5)):
-            return False
-
-        buf = np.empty(len(data) * 4, dtype=np.float32)
-        data.foreach_get("color", buf)
-        u_min = buf[0::4]
-        v_min = buf[1::4]
-        u_size = buf[2::4]
-        v_size = buf[3::4]
-        valid = (
-            (u_min >= -1e-4)
-            & (v_min >= -1e-4)
-            & (u_size > 1e-6)
-            & (u_size < 1.0 - 1e-4)
-            & (v_size > 1e-6)
-            & (v_size < 1.0 - 1e-4)
-            & ((u_min + u_size) <= 1.0 + 1e-4)
-            & ((v_min + v_size) <= 1.0 + 1e-4)
-        )
-        return bool(np.any(valid))
-    except Exception:
-        return False
-
-
 def _material_slot_chunk_ids(mesh: Any) -> list[int]:
     """Chunk id stored on each material slot, or -1 when unavailable."""
     result = []
@@ -223,6 +170,9 @@ def ensure_world_materials(
             ):
                 all_valid = False
                 break
+            if not is_dyn and mat.node_tree.nodes.get("Atlas UV Bounds Tiling") is None:
+                all_valid = False
+                break
             existing_chunk_to_slot[int(cid)] = s_idx
 
         can_fast_path = all_valid and (
@@ -230,6 +180,8 @@ def ensure_world_materials(
             or (clean_unused_slots and target_chunk_ids == set(existing_chunk_to_slot.keys()))
         )
         if can_fast_path:
+            from ...node_groups.atlas_uv_tiling import ensure_atlas_uv_bounds_tiling
+            ensure_atlas_uv_bounds_tiling()
             for cid in target_chunk_ids:
                 if is_dynamic_chunk_id(cid):
                     dyn_slot = existing_chunk_to_slot.get(cid)
@@ -351,8 +303,6 @@ def ensure_world_materials(
                 chunk_to_compact_slot: dict[int, int] = {}
                 compact_materials: list[Any] = []
 
-                mesh_needs_uv_bounds = _mesh_has_uv_bounds_tiling(mesh)
-
                 for slot_idx, chunk_id in enumerate(sorted_chunks):
                     cm = chunk_meta_map[chunk_id]
                     if cm.get("is_dynamic") or is_dynamic_chunk_id(chunk_id):
@@ -387,24 +337,24 @@ def ensure_world_materials(
                         and getattr(existing_mat, "node_tree", None)
                         and existing_mat.node_tree.nodes.get("Atlas UV Bounds Tiling") is not None
                     )
-                    want_uv_bounds = mesh_needs_uv_bounds or existing_has_uv_bounds
                     if (
                         existing_mat is not None
                         and not is_stale_fp
                         and not is_stale_layout
                         and getattr(existing_mat, "node_tree", None)
                         and len(existing_mat.node_tree.nodes) > 0
-                        and existing_has_uv_bounds == want_uv_bounds
+                        and existing_has_uv_bounds
                         and existing_mat.get("mtk_atlas_chunk_id") == chunk_id
                     ):
+                        from ...node_groups.atlas_uv_tiling import ensure_atlas_uv_bounds_tiling
+                        ensure_atlas_uv_bounds_tiling()
                         compact_materials.append(existing_mat)
                         chunk_to_compact_slot[chunk_id] = slot_idx
                         continue
 
-                    # World meshes normally map 1:1 to their atlas sprite (UVMap directly).
-                    # When greedy meshing is enabled, merged quads write `(u_min, v_min, u_size, v_size)`
-                    # into `mtk_uv_transform` and activate the lightweight `Atlas UV Bounds Tiling`
-                    # shader node (which bypasses unmerged faces where `u_size == 0`).
+                    # Atlas chunk materials always include the lightweight `Atlas UV Bounds Tiling`
+                    # shader node: greedy-merged quads tile within their `(u_min, v_min, u_size, v_size)`
+                    # sprite bounds, while unmerged faces (`u_size == 0`) bypass directly to `UVMap`.
                     enable_biome_tint = chunk_supports_tint(cm, cat)
                     texture_sources = resolve_chunk_texture_sources(
                         cm,
@@ -419,7 +369,6 @@ def ensure_world_materials(
                         is_animated=is_anim,
                         stack_fingerprint=manifest_fp,
                         enable_biome_tint=enable_biome_tint,
-                        use_uv_bounds_tiling=want_uv_bounds,
                         atlas_width=chunk_width,
                         atlas_height=chunk_height,
                         tile_width=16.0,

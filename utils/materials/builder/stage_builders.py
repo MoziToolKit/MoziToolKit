@@ -29,10 +29,10 @@ def build_atlas_uv_pipeline(
     tile_width: float,
     tile_height: float,
     is_animated: bool,
-    use_uv_bounds_tiling: bool = False,
 ) -> Tuple[Any, Any, Any, Optional[Any], Any]:
     """
-    Build UV map, optional internal greedy-mesh UV bounds tiling, and animation scheduler/UV mapping.
+    Build UV map, always-on greedy-mesh UV bounds tiling (with zero-cost attribute bypass
+    for unmerged faces), and animation scheduler/UV mapping.
     Returns `(target_uv_output, anim_curr_uv, anim_next_uv, blend_factor_sock, active_sample_uv)`.
     """
     uv_node = nodes.new("ShaderNodeUVMap")
@@ -43,27 +43,26 @@ def build_atlas_uv_pipeline(
 
     target_uv_output = uv_node.outputs["UV"]
 
-    if use_uv_bounds_tiling:
-        bounds_group = ensure_atlas_uv_bounds_tiling()
-        if bounds_group:
-            attr_bounds = nodes.new("ShaderNodeAttribute")
-            attr_bounds.name = "MTK UV Bounds"
-            attr_bounds.location = (-2200, -50)
-            attr_bounds.attribute_name = ATTR_UV_TRANSFORM
-            attr_bounds.attribute_type = "GEOMETRY"
-            attr_bounds.parent = frame_uv
+    bounds_group = ensure_atlas_uv_bounds_tiling()
+    if bounds_group:
+        attr_bounds = nodes.new("ShaderNodeAttribute")
+        attr_bounds.name = "MTK UV Bounds"
+        attr_bounds.location = (-2200, -50)
+        attr_bounds.attribute_name = ATTR_UV_TRANSFORM
+        attr_bounds.attribute_type = "GEOMETRY"
+        attr_bounds.parent = frame_uv
 
-            bounds_node = nodes.new("ShaderNodeGroup")
-            bounds_node.name = "Atlas UV Bounds Tiling"
-            bounds_node.node_tree = bounds_group
-            bounds_node.location = (-1700, 50)
-            bounds_node.parent = frame_uv
+        bounds_node = nodes.new("ShaderNodeGroup")
+        bounds_node.name = "Atlas UV Bounds Tiling"
+        bounds_node.node_tree = bounds_group
+        bounds_node.location = (-1700, 50)
+        bounds_node.parent = frame_uv
 
-            links.new(uv_node.outputs["UV"], bounds_node.inputs["Vector"])
-            links.new(attr_bounds.outputs["Color"], bounds_node.inputs["UV Bounds"])
-            links.new(attr_bounds.outputs["Alpha"], bounds_node.inputs["V Size"])
+        links.new(uv_node.outputs["UV"], bounds_node.inputs["Vector"])
+        links.new(attr_bounds.outputs["Color"], bounds_node.inputs["UV Bounds"])
+        links.new(attr_bounds.outputs["Alpha"], bounds_node.inputs["V Size"])
 
-            target_uv_output = bounds_node.outputs["Atlas UV"]
+        target_uv_output = bounds_node.outputs["Atlas UV"]
 
     anim_curr_uv = target_uv_output
     anim_next_uv = target_uv_output

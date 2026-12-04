@@ -16,15 +16,17 @@ if TYPE_CHECKING:
 from .core import add_sockets, ensure_group, finalize_group, link, node
 
 
-ATLAS_UV_BOUNDS_TILING_VERSION = 2
+ATLAS_UV_BOUNDS_TILING_VERSION = 3
 
 
 def ensure_atlas_uv_bounds_tiling() -> bpy.types.NodeTree:
     """Create or return the lightweight MC_Atlas_UV_Bounds_Tiling node group for greedy-meshed faces.
 
     Expects ``UV Bounds`` = ``(u_min, v_min, u_size)`` and ``V Size`` = ``v_size`` from
-    ``mtk_uv_transform``. Faces with ``u_size <= 1e-6`` (unmerged 1x1 / complex faces whose
-    ``mtk_uv_transform`` is ``[1, 1, 0, 0]``) bypass directly to the incoming ``Vector``.
+    ``mtk_uv_transform``. Faces with ``u_size <= 1e-6`` or ``v_size <= 1e-6`` (unmerged 1x1 /
+    complex / baked-model faces whose ``mtk_uv_transform`` is ``[1, 1, 0, 0]``, or meshes
+    without the attribute where Blender evaluates ``Color=(0, 0, 0, 1)``) bypass directly
+    to the incoming ``Vector``.
     """
     tree = ensure_group("MC_Atlas_UV_Bounds_Tiling", ATLAS_UV_BOUNDS_TILING_VERSION)
     if tree.nodes and tree.get("mozi_template_complete"):
@@ -82,47 +84,19 @@ def ensure_atlas_uv_bounds_tiling() -> bpy.types.NodeTree:
     )
     link(links, sep_bounds, "Blue", u_gt_zero, "Value[0]")
 
-    u_le_one = node(
-        nodes,
-        "ShaderNodeMath",
-        "U Size < 1",
-        location=(200, -220),
-        properties={"operation": "LESS_THAN"},
-        inputs={"Value[1]": 0.9999},
-    )
-    link(links, sep_bounds, "Blue", u_le_one, "Value[0]")
-
     v_gt_zero = node(
         nodes,
         "ShaderNodeMath",
         "V Size > 0",
-        location=(200, -360),
+        location=(200, -240),
         properties={"operation": "GREATER_THAN"},
         inputs={"Value[1]": 1e-6},
     )
     link(links, group_in, "V Size", v_gt_zero, "Value[0]")
 
-    v_lt_one = node(
-        nodes,
-        "ShaderNodeMath",
-        "V Size < 1",
-        location=(200, -500),
-        properties={"operation": "LESS_THAN"},
-        inputs={"Value[1]": 0.9999},
-    )
-    link(links, group_in, "V Size", v_lt_one, "Value[0]")
-
-    is_u_valid = node(nodes, "ShaderNodeMath", "U Size Valid", location=(340, -140), properties={"operation": "MULTIPLY"})
-    link(links, u_gt_zero, "Value", is_u_valid, "Value[0]")
-    link(links, u_le_one, "Value", is_u_valid, "Value[1]")
-
-    is_v_valid = node(nodes, "ShaderNodeMath", "V Size Valid", location=(340, -420), properties={"operation": "MULTIPLY"})
-    link(links, v_gt_zero, "Value", is_v_valid, "Value[0]")
-    link(links, v_lt_one, "Value", is_v_valid, "Value[1]")
-
-    is_tiled = node(nodes, "ShaderNodeMath", "Is Bounds Tiled", location=(420, -280), properties={"operation": "MULTIPLY"})
-    link(links, is_u_valid, "Value", is_tiled, "Value[0]")
-    link(links, is_v_valid, "Value", is_tiled, "Value[1]")
+    is_tiled = node(nodes, "ShaderNodeMath", "Is Bounds Tiled", location=(360, -160), properties={"operation": "MULTIPLY"})
+    link(links, u_gt_zero, "Value", is_tiled, "Value[0]")
+    link(links, v_gt_zero, "Value", is_tiled, "Value[1]")
 
     bypass_mix = node(nodes, "ShaderNodeMix", "Bypass Untiled", location=(480, 40), properties={"data_type": "VECTOR"})
     link(links, is_tiled, "Value", bypass_mix, "Factor")

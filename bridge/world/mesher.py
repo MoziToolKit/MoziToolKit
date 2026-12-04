@@ -253,6 +253,21 @@ def mesh_voxel_storage(
             current_fp = get_cache_fingerprint(prefs)
             current_ts = get_cache_timestamp(prefs)
 
+    config_signature = (
+        bool(getattr(config, "enable_ao", enable_ao)),
+        bool(getattr(config, "mesh_fluids", mesh_fluids)),
+        bool(getattr(config, "z_up_coordinates", z_up)),
+        bool(getattr(config, "origin_centered", origin_centered)),
+        str(getattr(config, "weld_mode", weld_mode)),
+        bool(ctm_solver is not None),
+        bool(getattr(config, "enable_animated_textures", anim_tex_enabled)),
+        bool(smooth_blend),
+        bool(getattr(config, "enable_greedy_meshing", greedy_mesh)),
+        str(getattr(config, "unknown_block_strategy", unknown_block_strategy or "FALLBACK_CUBE")),
+        id(model_db),
+        id(atlas),
+    )
+
     if world_session_key:
         cached_world = _WORLD_SESSIONS.get(world_session_key)
         cached_meta = _WORLD_SESSION_META.get(world_session_key)
@@ -262,6 +277,7 @@ def mesh_voxel_storage(
             and cached_meta is not None
             and cached_meta.get("fingerprint") == current_fp
             and cached_meta.get("timestamp") == current_ts
+            and cached_meta.get("config_signature") == config_signature
             and not force_rebuild
         )
 
@@ -307,6 +323,7 @@ def mesh_voxel_storage(
             _WORLD_SESSION_META[world_session_key] = {
                 "fingerprint": current_fp,
                 "timestamp": current_ts,
+                "config_signature": config_signature,
             }
             if progress_callback is not None:
                 from ..progress import wrap_progress_callback

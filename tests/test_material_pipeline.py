@@ -65,10 +65,11 @@ class TestMaterialPipeline(unittest.TestCase):
                 node_names = [n.name for n in mat.node_tree.nodes]
                 self.assertIn("Atlas Albedo Texture", node_names)
                 self.assertIn("UV Map", node_names)
+                self.assertIn("MTK UV Bounds", node_names)
+                self.assertIn("Atlas UV Bounds Tiling", node_names)
                 self.assertIn("Principled BSDF", node_names)
                 self.assertNotIn("MTK UV Rotation", node_names)
                 self.assertNotIn("Atlas UV Tiling", node_names)
-                self.assertNotIn("Atlas UV Bounds Tiling", node_names)
                 self.assertNotIn("LabPBR Decoder", node_names)
                 self.assertNotIn("Attr Material Props", node_names)
         finally:
@@ -78,7 +79,7 @@ class TestMaterialPipeline(unittest.TestCase):
                 if "blocks_chunk_001" in img.name or "blocks_001" in img.name:
                     bpy.data.images.remove(img)
 
-    def test_atlas_chunk_material_with_uv_bounds_tiling_in_blender(self):
+    def test_atlas_uv_bounds_tiling_v3_allows_unit_span_in_blender(self):
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmp_path = Path(tmpdir)
@@ -91,13 +92,18 @@ class TestMaterialPipeline(unittest.TestCase):
                     category="blocks",
                     category_chunk_index=2,
                     stack_fingerprint="test_fp_uvb",
-                    use_uv_bounds_tiling=True,
                 )
 
                 self.assertIsNotNone(mat)
                 node_names = [n.name for n in mat.node_tree.nodes]
                 self.assertIn("MTK UV Bounds", node_names)
                 self.assertIn("Atlas UV Bounds Tiling", node_names)
+                bounds_node = mat.node_tree.nodes["Atlas UV Bounds Tiling"]
+                group_node_names = [n.name for n in bounds_node.node_tree.nodes]
+                self.assertIn("U Size > 0", group_node_names)
+                self.assertIn("V Size > 0", group_node_names)
+                self.assertNotIn("U Size < 1", group_node_names)
+                self.assertNotIn("V Size < 1", group_node_names)
                 self.assertNotIn("MTK UV Rotation", node_names)
                 self.assertNotIn("Atlas UV Tiling", node_names)
         finally:

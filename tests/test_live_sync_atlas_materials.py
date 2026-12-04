@@ -330,16 +330,21 @@ class TestLiveSyncAtlasMaterials(unittest.TestCase):
             # 3. Verify materials assigned
             self.assertGreater(len(test_mesh.materials), 0)
 
-            # 4. Verify shader tree: use_attribute_node=False (direct UVMap.UV -> Texture Vector)
+            # 4. Verify shader tree: UVMap -> Atlas UV Bounds Tiling -> Texture Vector
             for mat in test_mesh.materials:
                 if not mat or not mat.node_tree:
                     continue
                 node_names = [n.name for n in mat.node_tree.nodes]
-                self.assertNotIn("Atlas UV Tiling", node_names, "Shader should NOT include Atlas UV Tiling")
+                self.assertNotIn("Atlas UV Tiling", node_names, "Shader should NOT include legacy Atlas UV Tiling")
+                self.assertIn("Atlas UV Bounds Tiling", node_names, "Shader should include always-on Atlas UV Bounds Tiling")
                 albedo_node = mat.node_tree.nodes.get("Atlas Albedo Texture")
                 if albedo_node and albedo_node.inputs["Vector"].links:
                     src = albedo_node.inputs["Vector"].links[0].from_node.name
-                    self.assertEqual(src, "UV Map", "Albedo vector should connect directly to UV Map")
+                    self.assertEqual(
+                        src,
+                        "Atlas UV Bounds Tiling",
+                        "Albedo vector should connect through Atlas UV Bounds Tiling",
+                    )
         finally:
             bpy.data.objects.remove(test_obj)
             bpy.data.meshes.remove(test_mesh)

@@ -13,6 +13,7 @@ from typing import Any, Optional
 import bpy
 
 from ...compat import set_material_alpha_mode, set_material_displacement_method
+from ...node_groups.atlas_uv_tiling import ATLAS_UV_BOUNDS_TILING_VERSION
 from .image_utils import get_or_create_image
 
 PBR_LAYOUT_VERSION = "mtk_packed_v1"
@@ -30,11 +31,10 @@ def get_template_key(
     target_uv_map: str = "UVMap",
     enable_vertex_ao: Optional[bool] = None,
     enable_biome_tint: bool = True,
-    use_uv_bounds_tiling: bool = False,
 ) -> str:
     """Compute a deterministic key representing the material's node graph topology."""
     return (
-        f"{category}|anim={int(is_animated)}|uvb={int(use_uv_bounds_tiling)}|"
+        f"{category}|anim={int(is_animated)}|uvb=v{ATLAS_UV_BOUNDS_TILING_VERSION}|"
         f"ovr={int(has_overlay)}|n={int(has_normal)}|orm={int(has_orm)}|aux={int(has_aux)}|"
         f"eng={render_engine or 'AUTO'}|nosss={int(bool(disable_subsurface))}|"
         f"vao={int(bool(enable_vertex_ao if enable_vertex_ao is not None else True))}|"
@@ -356,7 +356,6 @@ def try_clone_material(
     disable_subsurface: Optional[bool] = None,
     enable_vertex_ao: Optional[bool] = None,
     enable_biome_tint: bool = True,
-    use_uv_bounds_tiling: bool = False,
 ) -> tuple[Optional[Any], str]:
     """
     Check if a matching archetype exists, and if so, clone and return it.
@@ -378,7 +377,6 @@ def try_clone_material(
         target_uv_map=target_uv_map,
         enable_vertex_ao=enable_vertex_ao,
         enable_biome_tint=enable_biome_tint,
-        use_uv_bounds_tiling=use_uv_bounds_tiling,
     )
 
     archetype = find_archetype_material(

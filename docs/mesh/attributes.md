@@ -61,7 +61,7 @@ bridge/mesh/attributes.py / utils/materials/*
 
 | 属性 | 节点 | 条件 | 用途 |
 | :--- | :--- | :--- | :--- |
-| `mtk_uv_transform` | `MTK UV Bounds` | `use_uv_bounds_tiling`（贪婪网格） | 贪婪合并面的图集 UV 边界平铺 |
+| `mtk_uv_transform` | `MTK UV Bounds` | 常驻（Atlas 材质） | 贪婪合并面的图集 UV 边界平铺；非合并面（`u_size == 0`）或缺失属性时自动直通 `UVMap` |
 | `mtk_anim_timing` | `Face Anim Timing` | `is_animated` | 动画帧时序 |
 | `mtk_anim_frame_size` | `Face Anim Frame Size` | `is_animated` | 动画帧尺寸 |
 | `mtk_biome_tint_data` | `Attr Biome Tint Data` | 有 Biome Tint 组 | 基色/叠加/染色权重 |
@@ -70,7 +70,7 @@ bridge/mesh/attributes.py / utils/materials/*
 结论：
 
 - **实际消费**：仅 5 个 `material` 角色属性；`metadata` 属性不进入着色器。
-- **按需挂载**：`mtk_uv_transform` 仅在贪婪网格启用 `MC_Atlas_UV_Bounds_Tiling` 时读取；`mtk_anim_timing/frame_size` 只在动画材质上生效；`mtk_biome_tint_data` 的 Alpha 通道（`tint_type`）节点不读取，仅 Python 重着色使用，保留为元数据。
+- **零成本直通与按需挂载**：`MC_Atlas_UV_Bounds_Tiling` 常驻挂载于所有 Atlas Chunk 材质，对非合并面（`[1, 1, 0, 0]`）或无该属性的网格零副作用直通 `UVMap`，确保贪婪网格重构/实时同步切换无需重建材质；`mtk_anim_timing/frame_size` 只在动画材质上生效；`mtk_biome_tint_data` 的 Alpha 通道（`tint_type`）节点不读取，仅 Python 重着色使用，保留为元数据。
 - **世界坐标**：`mtk_block_x/y/z` 服务 `WORLD` 预设的 3D Biome 重采样。
 
 ## 5. 按网格来源的最小属性集

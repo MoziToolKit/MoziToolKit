@@ -18,7 +18,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 PROJECT_DIR = Path(__file__).parent.parent.resolve()
 PARENT_DIR = PROJECT_DIR.parent
@@ -80,11 +80,27 @@ class TestWorldSessionConfigInvalidation(unittest.TestCase):
             ns.set_colormaps = lambda c: setattr(ns, "colormaps", c)
             return ns
 
+        class _FakeWorld:
+            def __init__(self, config):
+                self.config = config
+                self.sync_calls = 0
+                self.cleared = False
+
+            def sync_from_storage(self, _storage):
+                self.sync_calls += 1
+                return 0
+
+            def rebuild_all(self, callback=None):
+                return SimpleNamespace(name="mesh", profile=None)
+
+            def get_world_mesh(self):
+                return SimpleNamespace(name="cached_mesh", profile=None)
+
+            def clear_cache(self):
+                self.cleared = True
+
         def _from_storage(**kwargs):
-            world = MagicMock()
-            world.sync_from_storage.return_value = 0
-            world.rebuild_all.return_value = MagicMock(name="mesh")
-            world.get_world_mesh.return_value = MagicMock(name="cached_mesh")
+            world = _FakeWorld(kwargs["config"])
             created_worlds.append((world, kwargs["config"]))
             return world
 
@@ -100,7 +116,7 @@ class TestWorldSessionConfigInvalidation(unittest.TestCase):
         # 2. Identical options: hits cache, does NOT recreate VoxelWorld
         self._run_cached_mesh(fake_mtk, enable_greedy_meshing=False, enable_ao=True, weld_mode="manifold")
         self.assertEqual(len(created_worlds), 1)
-        created_worlds[0][0].sync_from_storage.assert_called_once()
+        self.assertEqual(created_worlds[0][0].sync_calls, 1)
 
         # 3. Toggle enable_greedy_meshing -> invalidates cache and creates world #2
         self._run_cached_mesh(fake_mtk, enable_greedy_meshing=True, enable_ao=True, weld_mode="manifold")
@@ -120,9 +136,16 @@ class TestWorldSessionConfigInvalidation(unittest.TestCase):
 
 class TestLiveSyncUpdateMeshingConfig(unittest.TestCase):
     def test_update_meshing_config_detects_greedy_and_unknown_strategy(self):
+        class _FakeSession:
+            def __init__(self):
+                self.reloads = []
+
+            def hot_reload(self, config, model_db):
+                self.reloads.append((config, model_db))
+
         class _DummyBridge(SyncLifecycleMixin):
             def __init__(self):
-                self._session = MagicMock()
+                self._session = _FakeSession()
                 self._atlas = None
                 self._model_db = None
                 self._biome_resolver = None
@@ -146,11 +169,11 @@ class TestLiveSyncUpdateMeshingConfig(unittest.TestCase):
         with patch("MoziToolKit.bridge.sync.lifecycle._get_sync_mod", return_value=SimpleNamespace(get_libmtk=lambda: fake_mtk, get_configured_ctm_solver=None)):
             # Unchanged -> returns False, no hot_reload
             self.assertFalse(bridge.update_meshing_config({"enable_greedy_meshing": False}))
-            bridge._session.hot_reload.assert_not_called()
+            self.assertEqual(len(bridge._session.reloads), 0)
 
             # Enable greedy meshing -> triggers hot_reload
             self.assertTrue(bridge.update_meshing_config({"enable_greedy_meshing": True}))
-            self.assertEqual(bridge._session.hot_reload.call_count, 1)
+            self.assertEqual(len(bridge._session.reloads), 1)
 
             # Change unknown_block_strategy -> triggers hot_reload
             self.assertTrue(
@@ -158,7 +181,7 @@ class TestLiveSyncUpdateMeshingConfig(unittest.TestCase):
                     {"enable_greedy_meshing": True, "unknown_block_strategy": "SKIP"}
                 )
             )
-            self.assertEqual(bridge._session.hot_reload.call_count, 2)
+            self.assertEqual(len(bridge._session.reloads), 2)
 
 
 @unittest.skipUnless(HAS_BPY, "Requires Blender bpy runtime")

@@ -38,6 +38,13 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
         default=False,
     )
 
+    def invoke(self, context, event):
+        try:
+            self.init_meshing_options_from_prefs(get_prefs(context))
+        except Exception:
+            pass
+        return ImportHelper.invoke(self, context, event)
+
     def draw(self, context):
         from ...i18n import tr
         layout = self.layout
@@ -90,7 +97,13 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
         prefs = get_prefs(context)
 
         try:
+            enable_ao = getattr(self, "enable_ao", True)
+            mesh_fluids = getattr(self, "mesh_fluids", True)
+            weld_mode = getattr(self, "weld_mode", "manifold")
+            origin_centered = getattr(self, "origin_centered", True)
             enable_anim = getattr(self, "enable_animated_textures", True)
+            smooth_biome_blend = getattr(self, "smooth_biome_blend", True)
+            enable_greedy_meshing = getattr(self, "enable_greedy_meshing", False)
             allow_fallback = getattr(self, "allow_host_fallback", False)
             enable_ctm = getattr(self, "enable_ctm", True)
             force = getattr(self, "force", False)
@@ -98,11 +111,13 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
             data = load_and_mesh_scene_package(
                 path=path,
                 prefs=prefs,
-                enable_ao=getattr(self, "enable_ao", True),
-                mesh_fluids=getattr(self, "mesh_fluids", True),
-                weld_mode=getattr(self, "weld_mode", "manifold"),
-                origin_centered=getattr(self, "origin_centered", True),
+                enable_ao=enable_ao,
+                mesh_fluids=mesh_fluids,
+                weld_mode=weld_mode,
+                origin_centered=origin_centered,
                 enable_animated_textures=enable_anim,
+                smooth_biome_blend=smooth_biome_blend,
+                enable_greedy_meshing=enable_greedy_meshing,
                 allow_host_fallback=allow_fallback,
                 enable_ctm=enable_ctm,
                 force=force,
@@ -113,10 +128,16 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
             res = apply_imported_scene_to_blender(
                 data=data,
                 scene_name=stem,
-                origin_centered=getattr(self, "origin_centered", True),
+                origin_centered=origin_centered,
                 context=context,
                 prefs=prefs,
+                enable_ao=enable_ao,
+                mesh_fluids=mesh_fluids,
+                weld_mode=weld_mode,
+                enable_ctm=enable_ctm,
                 enable_animated_textures=enable_anim,
+                smooth_biome_blend=smooth_biome_blend,
+                enable_greedy_meshing=enable_greedy_meshing,
             )
 
             v_count = data.get("metadata", {}).get("voxel_count", 0)

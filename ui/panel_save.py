@@ -14,6 +14,7 @@ import bpy
 
 from ..i18n import tr
 
+from ..operators.common import draw_meshing_options
 from ..operators.save.properties import get_save_properties
 from ..operators.save.utils import (
     is_save_child_object,
@@ -165,20 +166,14 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
                 row_yef = col_bounds.row(align=True)
                 row_yef.operator("mozi.save_load_yefira_selection", text=tr("Load Yefira Selection"), icon='IMPORT')
 
-            # Meshing options
-            col_mesh_opts = col_s.column(align=True)
-            col_mesh_opts.label(text=tr("Meshing & Shaders"), icon='MATERIAL')
-            r1 = col_mesh_opts.row(align=True)
-            r1.prop(props, "enable_ao", text=tr("Ambient Occlusion"))
-            r1.prop(props, "mesh_fluids", text=tr("Mesh Fluids"))
-
-            r2 = col_mesh_opts.row(align=True)
-            r2.prop(props, "weld_mode", text=tr("Weld Mode"))
-            r2.prop(props, "origin_centered", text=tr("Origin Centered"))
-
-            r3 = col_mesh_opts.row(align=True)
-            r3.prop(props, "enable_ctm", text=tr("Connected Textures (CTM)"))
-            r3.prop(props, "enable_animated_textures", text=tr("Animated Textures"))
+            # Meshing options (canonical SSOT)
+            draw_meshing_options(
+                col_s,
+                props,
+                compact=True,
+                in_box=False,
+                show_force=False,
+            )
 
             # Dirty notice and reset button
             if props.is_dirty:

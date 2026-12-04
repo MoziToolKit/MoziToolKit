@@ -80,8 +80,20 @@ class PackEntry:
 
 @dataclass
 class MaterialSettings:
-    """Global material generation and replacement options."""
+    """Global default world meshing and PBR shading options."""
 
+    # World meshing defaults (SSOT)
+    enable_ao: bool = True
+    mesh_fluids: bool = True
+    weld_mode: str = "manifold"  # manifold | per_vertex | none
+    origin_centered: bool = True
+    enable_ctm: bool = True
+    enable_animated_textures: bool = True
+    smooth_biome_blend: bool = True
+    enable_greedy_meshing: bool = False
+    unknown_block_strategy: str = "FALLBACK_CUBE"  # FALLBACK_CUBE | IGNORE_AS_AIR
+
+    # Material & PBR shading defaults
     biome_preset: str = "PLAINS"
     pack_textures: bool = True
     render_engine: str = "AUTO"  # AUTO | CYCLES | EEVEE
@@ -91,6 +103,15 @@ class MaterialSettings:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "enable_ao": self.enable_ao,
+            "mesh_fluids": self.mesh_fluids,
+            "weld_mode": self.weld_mode,
+            "origin_centered": self.origin_centered,
+            "enable_ctm": self.enable_ctm,
+            "enable_animated_textures": self.enable_animated_textures,
+            "smooth_biome_blend": self.smooth_biome_blend,
+            "enable_greedy_meshing": self.enable_greedy_meshing,
+            "unknown_block_strategy": self.unknown_block_strategy,
             "biome_preset": self.biome_preset,
             "pack_textures": self.pack_textures,
             "render_engine": self.render_engine,
@@ -103,6 +124,11 @@ class MaterialSettings:
     def from_dict(cls, data: Dict[str, Any]) -> MaterialSettings:
         if not isinstance(data, dict):
             return cls()
+        from ...bridge.config_validation import (
+            sanitize_unknown_block_strategy,
+            sanitize_weld_mode,
+        )
+
         r_engine = data.get("render_engine", "AUTO")
         if r_engine not in {"AUTO", "CYCLES", "EEVEE"}:
             r_engine = "AUTO"
@@ -110,7 +136,21 @@ class MaterialSettings:
         if sss_method not in {"BURLEY", "RANDOM_WALK"}:
             sss_method = "BURLEY"
 
+        weld_mode = sanitize_weld_mode(data.get("weld_mode", "manifold"))
+        unknown_strat = sanitize_unknown_block_strategy(
+            data.get("unknown_block_strategy", "FALLBACK_CUBE")
+        )
+
         return cls(
+            enable_ao=bool(data.get("enable_ao", True)),
+            mesh_fluids=bool(data.get("mesh_fluids", True)),
+            weld_mode=weld_mode,
+            origin_centered=bool(data.get("origin_centered", True)),
+            enable_ctm=bool(data.get("enable_ctm", True)),
+            enable_animated_textures=bool(data.get("enable_animated_textures", True)),
+            smooth_biome_blend=bool(data.get("smooth_biome_blend", True)),
+            enable_greedy_meshing=bool(data.get("enable_greedy_meshing", False)),
+            unknown_block_strategy=unknown_strat,
             biome_preset=str(data.get("biome_preset", "PLAINS")),
             pack_textures=bool(data.get("pack_textures", True)),
             render_engine=r_engine,

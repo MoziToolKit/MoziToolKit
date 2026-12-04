@@ -37,6 +37,7 @@ from ...utils.world.sync_container import (
 )
 from .properties import (
     NO_IPC_INSTANCE_ID,
+    ensure_sync_meshing_props_initialized,
     get_active_sync_container,
     refresh_ipc_instances_cache,
     set_active_sync_container,
@@ -323,6 +324,17 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
                 logger.debug("Failed computing point cloud sparse hash for fast reconnect: %s", e)
                 can_fast_reconnect = False
 
+        from ...bridge.meshing_options import resolve_meshing_options, write_meshing_options_to_object
+
+        ensure_sync_meshing_props_initialized(target_obj, prefs=prefs)
+        mesh_opts = resolve_meshing_options(
+            props=props if (props is not None and getattr(props, "meshing_initialized", False)) else None,
+            obj=target_obj,
+            prefs=prefs,
+            log=logger,
+        )
+        write_meshing_options_to_object(target_obj, mesh_opts, log=logger)
+
         if can_fast_reconnect and point_cloud is not None:
             success = session.start_with_cache(
                 url=url,
@@ -341,6 +353,7 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
                 biome_resolver=biome_resolver,
                 auth_token=(getattr(props, "auth_token", "") or None) if props else None,
                 prefs=prefs,
+                **mesh_opts,
             )
         else:
             success = session.start(
@@ -352,12 +365,16 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
                 biome_resolver=biome_resolver,
                 auth_token=(getattr(props, "auth_token", "") or None) if props else None,
                 prefs=prefs,
+                **mesh_opts,
             )
 
         if not success:
             err = session.last_error or "Check system console for details"
             self.report({'ERROR'}, f"Failed to initiate connection to {url}: {err}")
             return {'CANCELLED'}
+
+        if props and hasattr(props, "meshing_dirty"):
+            props.meshing_dirty = False
 
         if props:
             props.is_connected = False

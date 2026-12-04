@@ -117,33 +117,17 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
             return {"CANCELLED"}
 
         props = get_save_properties(target)
-        if props:
-            from ...bridge.config_validation import (
-                sanitize_bool_property,
-                sanitize_dimension,
-                sanitize_int_vec3_property,
-                sanitize_weld_mode,
-            )
+        from ...bridge.config_validation import (
+            sanitize_dimension,
+            sanitize_int_vec3_property,
+        )
+        from ...bridge.meshing_options import resolve_meshing_options
 
+        if props:
             dimension = sanitize_dimension(props.dimension, name="dimension", log=logger)
             min_block = sanitize_int_vec3_property("min_coord", props.min_coord, (-64, -64, -64), log=logger)
             max_block = sanitize_int_vec3_property("max_coord", props.max_coord, (64, 320, 64), log=logger)
-            enable_ao = sanitize_bool_property("enable_ao", props.enable_ao, True, log=logger)
-            mesh_fluids = sanitize_bool_property("mesh_fluids", props.mesh_fluids, True, log=logger)
-            weld_mode = sanitize_weld_mode(props.weld_mode, name="weld_mode", log=logger)
-            origin_centered = sanitize_bool_property("origin_centered", props.origin_centered, True, log=logger)
-            enable_ctm = sanitize_bool_property("enable_ctm", props.enable_ctm, True, log=logger)
-            enable_animated_textures = sanitize_bool_property(
-                "enable_animated_textures", props.enable_animated_textures, True, log=logger
-            )
         else:
-            from ...bridge.config_validation import (
-                sanitize_bool_property,
-                sanitize_dimension,
-                sanitize_int_vec3_property,
-                sanitize_weld_mode,
-            )
-
             dimension = sanitize_dimension(
                 target.get("mtk_dimension", "overworld"), name="mtk_dimension", log=logger
             )
@@ -153,27 +137,16 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
             max_block = sanitize_int_vec3_property(
                 "mtk_max_coord", target.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64), log=logger
             )
-            enable_ao = sanitize_bool_property(
-                "mtk_enable_ao", target.get("mtk_enable_ao", True), True, log=logger
-            )
-            mesh_fluids = sanitize_bool_property(
-                "mtk_mesh_fluids", target.get("mtk_mesh_fluids", True), True, log=logger
-            )
-            weld_mode = sanitize_weld_mode(
-                target.get("mtk_weld_mode", "manifold"), name="mtk_weld_mode", log=logger
-            )
-            origin_centered = sanitize_bool_property(
-                "mtk_origin_centered", target.get("mtk_origin_centered", True), True, log=logger
-            )
-            enable_ctm = sanitize_bool_property(
-                "mtk_enable_ctm", target.get("mtk_enable_ctm", True), True, log=logger
-            )
-            enable_animated_textures = sanitize_bool_property(
-                "mtk_enable_animated_textures",
-                target.get("mtk_enable_animated_textures", True),
-                True,
-                log=logger,
-            )
+
+        mesh_opts = resolve_meshing_options(props=props, obj=target, prefs=prefs, log=logger)
+        enable_ao = mesh_opts["enable_ao"]
+        mesh_fluids = mesh_opts["mesh_fluids"]
+        weld_mode = mesh_opts["weld_mode"]
+        origin_centered = mesh_opts["origin_centered"]
+        enable_ctm = mesh_opts["enable_ctm"]
+        enable_animated_textures = mesh_opts["enable_animated_textures"]
+        smooth_biome_blend = mesh_opts["smooth_biome_blend"]
+        enable_greedy_meshing = mesh_opts["enable_greedy_meshing"]
         level_name = str(target.get("mtk_world_name", "Minecraft World"))
 
         # Asset readiness gate. All bpy-touching work stays on this main thread;
@@ -213,8 +186,8 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                         origin_centered=origin_centered,
                         enable_ctm=enable_ctm,
                         enable_animated_textures=enable_animated_textures,
-                        smooth_biome_blend=getattr(prefs, "smooth_biome_blend", True),
-                        enable_greedy_meshing=getattr(prefs, "enable_greedy_meshing", False),
+                        smooth_biome_blend=smooth_biome_blend,
+                        enable_greedy_meshing=enable_greedy_meshing,
                         skin_cache_dir=mesh_context.get("skin_cache_dir"),
                         progress_callback=reporter.on_progress,
                     )
@@ -237,6 +210,8 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                         weld_mode=weld_mode,
                         enable_ctm=enable_ctm,
                         enable_animated_textures=enable_animated_textures,
+                        smooth_biome_blend=smooth_biome_blend,
+                        enable_greedy_meshing=enable_greedy_meshing,
                         atlas=mesh_context.get("atlas"),
                         models=mesh_context.get("model_db"),
                         target_root=root,
@@ -276,6 +251,8 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                     "origin_centered": origin_centered,
                     "enable_ctm": enable_ctm,
                     "enable_animated_textures": enable_animated_textures,
+                    "smooth_biome_blend": smooth_biome_blend,
+                    "enable_greedy_meshing": enable_greedy_meshing,
                     "model_db": mesh_context["model_db"],
                     "atlas": mesh_context["atlas"],
                     "biome_resolver": mesh_context["biome_resolver"],
@@ -319,6 +296,8 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 weld_mode=weld_mode,
                 enable_ctm=enable_ctm,
                 enable_animated_textures=enable_animated_textures,
+                smooth_biome_blend=smooth_biome_blend,
+                enable_greedy_meshing=enable_greedy_meshing,
                 atlas=mesh_context.get("atlas"),
                 models=mesh_context.get("model_db"),
                 target_root=root,

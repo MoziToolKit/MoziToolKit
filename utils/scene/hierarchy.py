@@ -35,7 +35,13 @@ def apply_imported_scene_to_blender(
     target_collection: Optional[Any] = None,
     context: Optional[Any] = None,
     prefs=None,
+    enable_ao: bool = True,
+    mesh_fluids: bool = True,
+    weld_mode: str = "manifold",
+    enable_ctm: bool = True,
     enable_animated_textures: bool = True,
+    smooth_biome_blend: bool = True,
+    enable_greedy_meshing: bool = False,
 ) -> Dict[str, Any]:
     """
     Assembles Blender objects for an imported .mtkscene package adhering strictly
@@ -77,6 +83,14 @@ def apply_imported_scene_to_blender(
         "mtk:bounds": list(meta.get("bounds", [0, 0, 0, 0, 0, 0])),
         "mtk:generator": str(meta.get("generator", "MoziToolKit")),
         "mtk:enable_animated_textures": bool(enable_animated_textures),
+        "mtk_enable_ao": bool(enable_ao),
+        "mtk_mesh_fluids": bool(mesh_fluids),
+        "mtk_weld_mode": str(weld_mode),
+        "mtk_origin_centered": bool(origin_centered),
+        "mtk_enable_ctm": bool(enable_ctm),
+        "mtk_enable_animated_textures": bool(enable_animated_textures),
+        "mtk_smooth_biome_blend": bool(smooth_biome_blend),
+        "mtk_enable_greedy_meshing": bool(enable_greedy_meshing),
     }
     if data.get("scene_path"):
         metadata_props["mtk:scene_package_path"] = str(data["scene_path"])

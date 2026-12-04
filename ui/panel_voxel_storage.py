@@ -47,7 +47,7 @@ class MOZI_PT_view3d_voxel_tools(bpy.types.Panel):
         draw_vanilla_pack_warning(
             layout,
             get_prefs(context),
-            "Configure a Vanilla Client JAR in Preferences to enable meshing and material replacement.",
+            "Configure a Vanilla Client JAR in Preferences to enable voxel meshing and shading.",
         )
 
         world_obj, cloud_obj = _resolve_target_cloud(context)

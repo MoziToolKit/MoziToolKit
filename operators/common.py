@@ -2,83 +2,72 @@
 Common operator mixins and UI helpers for mesh reconstruction and import/export.
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty
 
+from ..bridge.meshing_options import (
+    MESHING_OPTION_DEFAULTS,
+    WELD_MODE_ITEMS,
+    read_meshing_options_from_prefs,
+    sync_meshing_options_to_target,
+)
+
 
 class CommonMeshingOptionsMixin:
     """
-    Shared RNA meshing and shader options for world save and scene import operators.
+    Shared RNA meshing and shader options for world save, scene import, and rebuild operators.
     Provides Single Source of Truth (SSOT) for geometry reconstruction and shading flags.
     """
 
     enable_ao: BoolProperty(  # type: ignore
         name="Ambient Occlusion",
         description="Calculate smooth 4-corner ambient occlusion lighting",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_ao"],
     )
 
     mesh_fluids: BoolProperty(  # type: ignore
         name="Mesh Fluids",
         description="Mesh physically accurate fluid surfaces",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["mesh_fluids"],
     )
 
     weld_mode: EnumProperty(  # type: ignore
         name="Weld Mode",
         description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
-        items=[
-            (
-                "manifold",
-                "Manifold (Blender)",
-                "Weld co-located corners into watertight manifold topology for Blender SSS and modifiers",
-            ),
-            (
-                "per_vertex",
-                "Per-Vertex (Web / glTF)",
-                "Preserve per-face normals while welding shared coplanar corners for WebGPU, Three.js, and glTF export",
-            ),
-            (
-                "none",
-                "None",
-                "Keep every polygon corner unshared without vertex welding",
-            ),
-        ],
-        default="manifold",
+        items=list(WELD_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["weld_mode"],
     )
 
     origin_centered: BoolProperty(  # type: ignore
         name="Origin Centered",
         description="Center imported world geometry at the scene origin [0, 0, 0]",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["origin_centered"],
     )
 
     enable_ctm: BoolProperty(  # type: ignore
         name="Connected Textures (CTM)",
         description="Enable OptiFine / Continuity connected textures during world meshing",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_ctm"],
     )
 
     enable_animated_textures: BoolProperty(  # type: ignore
         name="Animated Textures",
         description="Enable animated texture frame playback for water, lava, fire, and animated blocks",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_animated_textures"],
     )
 
     smooth_biome_blend: BoolProperty(  # type: ignore
-        name="Smooth Biome Blending",
+        name="Smooth Biome Transition",
         description="Enable bilinear interpolation of biome tints across face corners for film-grade continuous gradients",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["smooth_biome_blend"],
     )
 
     enable_greedy_meshing: BoolProperty(  # type: ignore
         name="Greedy Meshing",
         description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
-        default=False,
+        default=MESHING_OPTION_DEFAULTS["enable_greedy_meshing"],
     )
 
     force: BoolProperty(  # type: ignore
@@ -86,6 +75,12 @@ class CommonMeshingOptionsMixin:
         description="Proceed with meshing even if unknown blocks without models/textures are detected",
         default=False,
     )
+
+    def init_meshing_options_from_prefs(self, prefs: Any) -> None:
+        """Populate operator meshing options from global AddonPreferences defaults."""
+        if prefs is None:
+            return
+        sync_meshing_options_to_target(self, read_meshing_options_from_prefs(prefs))
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -120,26 +115,54 @@ def draw_meshing_options(
     *,
     show_host_fallback: bool = False,
     show_ctm: bool = True,
+    show_origin_centered: bool = True,
+    show_force: bool = True,
+    compact: bool = False,
+    in_box: bool = True,
 ) -> None:
     """
-    Draws the canonical Meshing & Shaders options box for save/scene operators or property groups.
+    Draws the canonical Meshing & Shaders options block for operators or container property groups.
     """
     from ..i18n import tr
 
-    box_mesh = layout.box()
-    box_mesh.label(text=tr("Meshing & Shaders"), icon="MATERIAL")
-    box_mesh.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
-    box_mesh.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
-    box_mesh.prop(target, "weld_mode", text=tr("Weld Mode"))
-    box_mesh.prop(target, "origin_centered", text=tr("Origin Centered"))
-    if show_ctm and hasattr(target, "enable_ctm"):
-        box_mesh.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
-    box_mesh.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
-    if hasattr(target, "smooth_biome_blend"):
-        box_mesh.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
-    if hasattr(target, "enable_greedy_meshing"):
-        box_mesh.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
-    if hasattr(target, "force"):
-        box_mesh.prop(target, "force", text=tr("Force Unknown Blocks"))
+    container = layout.box() if in_box else layout.column(align=True)
+    container.label(text=tr("Meshing & Shaders"), icon="MATERIAL")
+
+    if compact:
+        r1 = container.row(align=True)
+        r1.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
+        r1.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
+
+        r2 = container.row(align=True)
+        r2.prop(target, "weld_mode", text=tr("Weld Mode"))
+        if show_origin_centered and hasattr(target, "origin_centered"):
+            r2.prop(target, "origin_centered", text=tr("Origin Centered"))
+
+        r3 = container.row(align=True)
+        if show_ctm and hasattr(target, "enable_ctm"):
+            r3.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
+        r3.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
+
+        r4 = container.row(align=True)
+        if hasattr(target, "smooth_biome_blend"):
+            r4.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
+        if hasattr(target, "enable_greedy_meshing"):
+            r4.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
+    else:
+        container.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
+        container.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
+        container.prop(target, "weld_mode", text=tr("Weld Mode"))
+        if show_origin_centered and hasattr(target, "origin_centered"):
+            container.prop(target, "origin_centered", text=tr("Origin Centered"))
+        if show_ctm and hasattr(target, "enable_ctm"):
+            container.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
+        container.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
+        if hasattr(target, "smooth_biome_blend"):
+            container.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
+        if hasattr(target, "enable_greedy_meshing"):
+            container.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
+
+    if show_force and hasattr(target, "force"):
+        container.prop(target, "force", text=tr("Force Unknown Blocks"))
     if show_host_fallback and hasattr(target, "allow_host_fallback"):
-        box_mesh.prop(target, "allow_host_fallback", text=tr("Allow Host Fallback"))
+        container.prop(target, "allow_host_fallback", text=tr("Allow Host Fallback"))

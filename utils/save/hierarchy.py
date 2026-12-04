@@ -108,6 +108,8 @@ def apply_imported_save_to_blender(
     target_root: Optional[Any] = None,
     enable_ctm: bool = True,
     enable_animated_textures: bool = True,
+    smooth_biome_blend: bool = True,
+    enable_greedy_meshing: bool = False,
     dynamic_entity_atlases: Optional[Any] = None,
     colormaps: Optional[Any] = None,
     models: Optional[Any] = None,
@@ -177,8 +179,11 @@ def apply_imported_save_to_blender(
         "mtk_enable_ao": bool(enable_ao),
         "mtk_mesh_fluids": bool(mesh_fluids),
         "mtk_weld_mode": str(weld_mode),
+        "mtk_origin_centered": bool(origin_centered),
         "mtk_enable_ctm": bool(enable_ctm),
         "mtk_enable_animated_textures": bool(enable_animated_textures),
+        "mtk_smooth_biome_blend": bool(smooth_biome_blend),
+        "mtk_enable_greedy_meshing": bool(enable_greedy_meshing),
         "mtk_last_refreshed": float(now_ts),
     }
 
@@ -306,6 +311,8 @@ def import_save_to_blender(
     progress_callback: Optional[Any] = None,
     enable_ctm: bool = True,
     enable_animated_textures: Optional[bool] = None,
+    smooth_biome_blend: Optional[bool] = None,
+    enable_greedy_meshing: Optional[bool] = None,
     force: bool = False,
     unknown_block_strategy: Optional[str] = None,
 ) -> Tuple[Any, Dict[str, Any]]:
@@ -322,6 +329,20 @@ def import_save_to_blender(
         anim_tex_enabled = raw_val if isinstance(raw_val, bool) else True
     else:
         anim_tex_enabled = bool(anim_tex_enabled)
+
+    smooth_blend_enabled = smooth_biome_blend
+    if smooth_blend_enabled is None:
+        raw_smooth = getattr(prefs, "smooth_biome_blend", True) if prefs else True
+        smooth_blend_enabled = raw_smooth if isinstance(raw_smooth, bool) else True
+    else:
+        smooth_blend_enabled = bool(smooth_blend_enabled)
+
+    greedy_enabled = enable_greedy_meshing
+    if greedy_enabled is None:
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if prefs else False
+        greedy_enabled = raw_greedy if isinstance(raw_greedy, bool) else False
+    else:
+        greedy_enabled = bool(greedy_enabled)
 
     skin_cache_dir = None
     try:
@@ -354,6 +375,8 @@ def import_save_to_blender(
         progress_callback=progress_callback,
         enable_ctm=enable_ctm,
         enable_animated_textures=anim_tex_enabled,
+        smooth_biome_blend=smooth_blend_enabled,
+        enable_greedy_meshing=greedy_enabled,
         skin_cache_dir=skin_cache_dir,
         force=force,
         unknown_block_strategy=unknown_block_strategy,
@@ -378,6 +401,8 @@ def import_save_to_blender(
         weld_mode=weld_mode,
         enable_ctm=enable_ctm,
         enable_animated_textures=anim_tex_enabled,
+        smooth_biome_blend=smooth_blend_enabled,
+        enable_greedy_meshing=greedy_enabled,
     )
 
 

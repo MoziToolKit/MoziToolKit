@@ -11,6 +11,7 @@ import logging
 import sys
 from typing import Any, Dict, Optional, Tuple
 
+from ..meshing_options import MESHING_OPTION_KEYS, resolve_meshing_options
 from ..network import ONLINE_ACCESS_DENIED_MESSAGE, is_online_access_allowed
 from ..world.mesher import build_mesher_config
 
@@ -32,8 +33,8 @@ class SyncLifecycleMixin:
         url: str,
         model_db: Optional[Any],
         atlas: Optional[Any],
-        enable_ao: bool,
-        mesh_fluids: bool,
+        enable_ao: Optional[bool],
+        mesh_fluids: Optional[bool],
         biome_resolver: Optional[Any],
         custom_aliases: Optional[Any],
         num_threads: Optional[int],
@@ -42,6 +43,10 @@ class SyncLifecycleMixin:
         colormaps: Optional[Any],
         smooth_biome_blend: Optional[bool],
         prefs: Optional[Any] = None,
+        weld_mode: Optional[str] = None,
+        origin_centered: Optional[bool] = None,
+        enable_ctm: Optional[bool] = None,
+        enable_greedy_meshing: Optional[bool] = None,
     ) -> Tuple[Optional[Any], Optional[str], Optional[Any]]:
         sync_mod = _get_sync_mod()
         if sync_mod is not None:
@@ -72,20 +77,20 @@ class SyncLifecycleMixin:
             except Exception:
                 prefs = None
 
-        if enable_animated_textures is None:
-            raw_anim = getattr(prefs, "enable_animated_textures", True) if prefs is not None else True
-            anim_enabled = raw_anim if isinstance(raw_anim, bool) else True
-        else:
-            anim_enabled = bool(enable_animated_textures)
-
-        if smooth_biome_blend is None:
-            raw_smooth = getattr(prefs, "smooth_biome_blend", True) if prefs is not None else True
-            smooth_blend = raw_smooth if isinstance(raw_smooth, bool) else True
-        else:
-            smooth_blend = bool(smooth_biome_blend)
-
-        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if prefs is not None else False
-        greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else False
+        resolved_opts = resolve_meshing_options(
+            explicit={
+                "enable_ao": enable_ao,
+                "mesh_fluids": mesh_fluids,
+                "weld_mode": weld_mode,
+                "origin_centered": origin_centered,
+                "enable_ctm": enable_ctm,
+                "enable_animated_textures": enable_animated_textures,
+                "smooth_biome_blend": smooth_biome_blend,
+                "enable_greedy_meshing": enable_greedy_meshing,
+            },
+            prefs=prefs,
+            log=logger,
+        )
 
         if num_threads is None and prefs is not None:
             raw_threads = getattr(prefs, "thread_count", 0)
@@ -106,40 +111,102 @@ class SyncLifecycleMixin:
         self._biome_resolver = biome_resolver
         self._custom_aliases = custom_aliases
         self._config_params = {
-            "enable_ao": enable_ao,
-            "mesh_fluids": mesh_fluids,
+            **resolved_opts,
             "num_threads": num_threads,
-            "enable_animated_textures": anim_enabled,
-            "smooth_biome_blend": smooth_blend,
-            "enable_greedy_meshing": greedy_mesh,
             "unknown_block_strategy": unknown_block_strategy,
         }
         self._cached_manifest_fingerprint = get_cache_fingerprint(prefs)
         self._cached_manifest_timestamp = get_cache_timestamp(prefs)
         self._current_url = url
 
-        ctm_solver = get_configured_ctm_solver(prefs) if get_configured_ctm_solver is not None else None
+        ctm_solver = (
+            get_configured_ctm_solver(prefs)
+            if (resolved_opts["enable_ctm"] and get_configured_ctm_solver is not None)
+            else None
+        )
         self._colormaps = colormaps
 
         config = build_mesher_config(
             mtk,
-            enable_ao=enable_ao,
-            mesh_fluids=mesh_fluids,
+            enable_ao=resolved_opts["enable_ao"],
+            mesh_fluids=resolved_opts["mesh_fluids"],
             z_up=True,
-            origin_centered=True,
-            weld_mode="manifold",
+            origin_centered=resolved_opts["origin_centered"],
+            weld_mode=resolved_opts["weld_mode"],
             num_threads=num_threads,
             atlas=atlas,
             biome_resolver=biome_resolver,
             ctm_solver=ctm_solver,
             colormaps=colormaps,
             custom_aliases=custom_aliases,
-            enable_animated_textures=anim_enabled,
-            smooth_biome_blend=smooth_blend,
-            enable_greedy_meshing=greedy_mesh,
+            enable_animated_textures=resolved_opts["enable_animated_textures"],
+            smooth_biome_blend=resolved_opts["smooth_biome_blend"],
+            enable_greedy_meshing=resolved_opts["enable_greedy_meshing"],
             unknown_block_strategy=unknown_block_strategy,
         )
         return config, clean_token, mtk
+
+    def update_meshing_config(self, options: Dict[str, Any], prefs: Optional[Any] = None) -> bool:
+        """Hot-reloads the active LiveSyncSession MesherConfig when meshing options change."""
+        if self._session is None:
+            return False
+
+        sync_mod = _get_sync_mod()
+        if sync_mod is not None:
+            mtk = sync_mod.get_libmtk()
+            get_configured_ctm_solver = getattr(sync_mod, "get_configured_ctm_solver", None)
+        else:
+            from ..engine import get_libmtk
+            from ..assets import get_configured_ctm_solver
+            mtk = get_libmtk()
+
+        if mtk is None:
+            return False
+
+        resolved = resolve_meshing_options(
+            explicit=options,
+            prefs=prefs,
+            log=logger,
+        )
+        changed = any(self._config_params.get(k) != resolved[k] for k in MESHING_OPTION_KEYS)
+        if not changed:
+            return False
+
+        num_threads = self._config_params.get("num_threads")
+        unknown_strategy = self._config_params.get("unknown_block_strategy")
+        if unknown_strategy is None and prefs is not None:
+            unknown_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
+
+        self._config_params.update(resolved)
+        ctm_solver = (
+            get_configured_ctm_solver(prefs)
+            if (resolved["enable_ctm"] and get_configured_ctm_solver is not None)
+            else None
+        )
+        try:
+            new_config = build_mesher_config(
+                mtk,
+                enable_ao=resolved["enable_ao"],
+                mesh_fluids=resolved["mesh_fluids"],
+                z_up=True,
+                origin_centered=resolved["origin_centered"],
+                weld_mode=resolved["weld_mode"],
+                num_threads=num_threads,
+                atlas=self._atlas,
+                biome_resolver=self._biome_resolver,
+                ctm_solver=ctm_solver,
+                colormaps=self._colormaps,
+                custom_aliases=self._custom_aliases,
+                enable_animated_textures=resolved["enable_animated_textures"],
+                smooth_biome_blend=resolved["smooth_biome_blend"],
+                enable_greedy_meshing=resolved["enable_greedy_meshing"],
+                unknown_block_strategy=unknown_strategy,
+            )
+            self._session.hot_reload(new_config, self._model_db)
+            return True
+        except Exception as e:
+            logger.warning("Failed hot-reloading Live Sync meshing config: %s", e)
+            return False
 
     def start(
         self,
@@ -148,8 +215,8 @@ class SyncLifecycleMixin:
         max_reconnect_attempts: int = 5,
         model_db: Optional[Any] = None,
         atlas: Optional[Any] = None,
-        enable_ao: bool = True,
-        mesh_fluids: bool = True,
+        enable_ao: Optional[bool] = None,
+        mesh_fluids: Optional[bool] = None,
         biome_resolver: Optional[Any] = None,
         custom_aliases: Optional[Any] = None,
         num_threads: Optional[int] = None,
@@ -158,6 +225,10 @@ class SyncLifecycleMixin:
         colormaps: Optional[Any] = None,
         smooth_biome_blend: Optional[bool] = None,
         prefs: Optional[Any] = None,
+        weld_mode: Optional[str] = None,
+        origin_centered: Optional[bool] = None,
+        enable_ctm: Optional[bool] = None,
+        enable_greedy_meshing: Optional[bool] = None,
     ) -> bool:
         """Starts the background LiveSync client thread connecting to `url` (`ws://` or `ipc://`)."""
         is_ipc = isinstance(url, str) and url.strip().lower().startswith("ipc://")
@@ -180,6 +251,10 @@ class SyncLifecycleMixin:
             colormaps=colormaps,
             smooth_biome_blend=smooth_biome_blend,
             prefs=prefs,
+            weld_mode=weld_mode,
+            origin_centered=origin_centered,
+            enable_ctm=enable_ctm,
+            enable_greedy_meshing=enable_greedy_meshing,
         )
         if config is None or mtk is None:
             return False
@@ -251,8 +326,8 @@ class SyncLifecycleMixin:
         point_cloud: Optional[Any] = None,
         model_db: Optional[Any] = None,
         atlas: Optional[Any] = None,
-        enable_ao: bool = True,
-        mesh_fluids: bool = True,
+        enable_ao: Optional[bool] = None,
+        mesh_fluids: Optional[bool] = None,
         biome_resolver: Optional[Any] = None,
         custom_aliases: Optional[Any] = None,
         num_threads: Optional[int] = None,
@@ -261,6 +336,10 @@ class SyncLifecycleMixin:
         colormaps: Optional[Any] = None,
         smooth_biome_blend: Optional[bool] = None,
         prefs: Optional[Any] = None,
+        weld_mode: Optional[str] = None,
+        origin_centered: Optional[bool] = None,
+        enable_ctm: Optional[bool] = None,
+        enable_greedy_meshing: Optional[bool] = None,
     ) -> bool:
         """
         Starts the LiveSync client using cached handshake parameters for 0ms zero-rebuild reconnect.
@@ -286,6 +365,10 @@ class SyncLifecycleMixin:
             colormaps=colormaps,
             smooth_biome_blend=smooth_biome_blend,
             prefs=prefs,
+            weld_mode=weld_mode,
+            origin_centered=origin_centered,
+            enable_ctm=enable_ctm,
+            enable_greedy_meshing=enable_greedy_meshing,
         )
         if config is None or mtk is None:
             return False
@@ -426,42 +509,37 @@ class SyncLifecycleMixin:
         self._cached_manifest_timestamp = current_ts
 
         if self._session is not None and mtk is not None:
-            enable_ao = self._config_params.get("enable_ao", True)
-            mesh_fluids = self._config_params.get("mesh_fluids", True)
+            resolved_opts = resolve_meshing_options(
+                explicit={k: self._config_params.get(k) for k in MESHING_OPTION_KEYS},
+                prefs=prefs,
+                log=logger,
+            )
             num_threads = self._config_params.get("num_threads", None)
-            anim_enabled = self._config_params.get("enable_animated_textures")
-            if anim_enabled is None:
-                raw_anim = getattr(prefs, "enable_animated_textures", True) if prefs is not None else True
-                anim_enabled = raw_anim if isinstance(raw_anim, bool) else True
-            smooth_blend = self._config_params.get("smooth_biome_blend")
-            if smooth_blend is None:
-                raw_smooth = getattr(prefs, "smooth_biome_blend", True) if prefs is not None else True
-                smooth_blend = raw_smooth if isinstance(raw_smooth, bool) else True
-            greedy_mesh = self._config_params.get("enable_greedy_meshing")
-            if greedy_mesh is None:
-                raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if prefs is not None else False
-                greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else False
             unknown_strategy = self._config_params.get("unknown_block_strategy")
             if unknown_strategy is None and prefs is not None:
                 unknown_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
-            ctm_solver = get_configured_ctm_solver(prefs) if get_configured_ctm_solver is not None else None
+            ctm_solver = (
+                get_configured_ctm_solver(prefs)
+                if (resolved_opts["enable_ctm"] and get_configured_ctm_solver is not None)
+                else None
+            )
             try:
                 new_config = build_mesher_config(
                     mtk,
-                    enable_ao=enable_ao,
-                    mesh_fluids=mesh_fluids,
+                    enable_ao=resolved_opts["enable_ao"],
+                    mesh_fluids=resolved_opts["mesh_fluids"],
                     z_up=True,
-                    origin_centered=True,
-                    weld_mode="manifold",
+                    origin_centered=resolved_opts["origin_centered"],
+                    weld_mode=resolved_opts["weld_mode"],
                     num_threads=num_threads,
                     atlas=new_atlas,
                     biome_resolver=new_biome_resolver,
                     ctm_solver=ctm_solver,
                     colormaps=new_colormaps,
                     custom_aliases=self._custom_aliases,
-                    enable_animated_textures=anim_enabled,
-                    smooth_biome_blend=smooth_blend,
-                    enable_greedy_meshing=greedy_mesh,
+                    enable_animated_textures=resolved_opts["enable_animated_textures"],
+                    smooth_biome_blend=resolved_opts["smooth_biome_blend"],
+                    enable_greedy_meshing=resolved_opts["enable_greedy_meshing"],
                     unknown_block_strategy=unknown_strategy,
                 )
             except Exception:

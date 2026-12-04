@@ -42,6 +42,11 @@ from ...utils.mesh.ownership import (
     classify_origin,
     stamp_geometry_origin,
 )
+from ...bridge.meshing_options import (
+    sync_meshing_options_to_target,
+    write_meshing_options_to_object,
+)
+from ..common import CommonMeshingOptionsMixin
 from .rebuild_targets import (
     _safe_set_custom_prop,
     _resolve_mesh_rebuild_targets_from_root,
@@ -66,6 +71,7 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
 
     run_async = bool(getattr(operator, "run_async", True))
     needs_precompile = status in ("MISSING", "STALE")
+    flags = resolve_rebuild_flags(operator, root_container, world_mesh_obj, prefs)
     asset_context = (
         prepare_asset_context(prefs)
         if needs_precompile
@@ -85,6 +91,12 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
     def do_live_rebuild(progress_callback=None):
         need_force = needs_precompile or (getattr(session, "atlas", None) is None)
         did_reload = _reload_session_if_needed(prefs_snapshot, force_reload=need_force)
+        if hasattr(session, "update_meshing_config"):
+            try:
+                if session.update_meshing_config(flags, prefs=prefs_snapshot):
+                    did_reload = True
+            except Exception as exc:
+                logger.warning("Failed updating Live Sync meshing config during rebuild: %s", exc)
         mesh_data = session.get_world_mesh()
         return mesh_data, did_reload
 
@@ -129,10 +141,22 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
             prefs=prefs,
             clean_unused_slots=True,
         )
+        write_meshing_options_to_object(world_obj, flags, log=logger)
+        if target_root is not None:
+            write_meshing_options_to_object(target_root, flags, log=logger)
         root_obj = target_root or world_obj
         props = getattr(root_obj, "mozi_sync", None) or (getattr(context.scene, "mozi_sync", None) if hasattr(context, "scene") else None)
         info_suffix = " (Assets Hot-Reloaded)" if (did_precompile or did_reload) else ""
         if props:
+            if hasattr(props, "suppress_meshing_dirty"):
+                props.suppress_meshing_dirty = True
+            try:
+                sync_meshing_options_to_target(props, flags, log=logger)
+                if hasattr(props, "meshing_dirty"):
+                    props.meshing_dirty = False
+            finally:
+                if hasattr(props, "suppress_meshing_dirty"):
+                    props.suppress_meshing_dirty = False
             props.point_count = v_count
             props.faces_count = f_count
             props.last_update_info = f"Rebuilt World Mesh: {v_count:,} vertices, {f_count:,} faces{info_suffix}"
@@ -238,22 +262,23 @@ def _handle_cloud_success(
         )
     mat_ms = (time.perf_counter() - t0_mat) * 1000.0
 
-    anim_tex = flags["anim_tex_enabled"]
-    weld_mode = flags["weld_mode"]
-    _safe_set_custom_prop(world_mesh_obj, "mtk_enable_animated_textures", bool(anim_tex))
-    _safe_set_custom_prop(world_mesh_obj, "mtk_weld_mode", str(weld_mode))
+    write_meshing_options_to_object(world_mesh_obj, flags, log=logger)
     if root_container is not None:
-        _safe_set_custom_prop(root_container, "mtk_enable_animated_textures", bool(anim_tex))
-        _safe_set_custom_prop(root_container, "mtk_weld_mode", str(weld_mode))
-        props = getattr(root_container, "mozi_save", None)
-        if props is not None and hasattr(props, "weld_mode"):
-            try:
-                props.suppress_dirty = True
-                props.weld_mode = str(weld_mode)
-            except Exception:
-                pass
-            finally:
-                props.suppress_dirty = False
+        write_meshing_options_to_object(root_container, flags, log=logger)
+        for props_attr in ("mozi_save", "mozi_sync"):
+            props = getattr(root_container, props_attr, None)
+            if props is not None and hasattr(props, "weld_mode"):
+                try:
+                    if hasattr(props, "suppress_dirty"):
+                        props.suppress_dirty = True
+                    sync_meshing_options_to_target(props, flags, log=logger)
+                    if hasattr(props, "is_dirty"):
+                        props.is_dirty = False
+                except Exception:
+                    pass
+                finally:
+                    if hasattr(props, "suppress_dirty"):
+                        props.suppress_dirty = False
 
     try:
         from ...bridge.diagnostics import append_stage_to_last_profile
@@ -311,13 +336,14 @@ def _launch_cloud_rebuild(
         storage = cloud_data.to_storage()
         worker_prefs = ctx_data.get("prefs_snapshot") or prefs
         unknown_strat = getattr(worker_prefs, "unknown_block_strategy", "FALLBACK_CUBE") if worker_prefs is not None else "FALLBACK_CUBE"
+        ctm_solver = ctx_data["ctm_solver"] if flags.get("enable_ctm", True) else None
         mesh_data, elapsed_ms = mesh_voxel_storage(
             storage=storage,
             model_db=ctx_data["model_db"],
             atlas=ctx_data["atlas"],
             biome_resolver=ctx_data["biome_resolver"],
             colormaps=ctx_data["colormaps"],
-            ctm_solver=ctx_data["ctm_solver"],
+            ctm_solver=ctm_solver,
             prefs=worker_prefs,
             enable_ao=flags["enable_ao"],
             mesh_fluids=flags["mesh_fluids"],
@@ -328,6 +354,8 @@ def _launch_cloud_rebuild(
             world_session_key=session_key,
             force_rebuild=did_precompile or did_deferred_precompile,
             enable_animated_textures=flags["anim_tex_enabled"],
+            smooth_biome_blend=flags["smooth_biome_blend"],
+            enable_greedy_meshing=flags["enable_greedy_meshing"],
             skin_cache_dir=ctx_data["mesh_context"].get("skin_cache_dir"),
             cache_fingerprint=ctx_data["cache_fingerprint"],
             cache_timestamp=ctx_data["cache_timestamp"],
@@ -382,7 +410,7 @@ def _launch_cloud_rebuild(
 
 
 @register_menu_item(views=["object", "mesh"], label="Rebuild Voxel Mesh")
-class MOZI_OT_rebuild_mesh(bpy.types.Operator):
+class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
     """
     Reconstruct voxel surface mesh with manifold topology, smooth AO, fluids, and atlas shaders.
     Unified operator supporting Live Sync world sessions, Save containers, and Voxel Point Clouds.
@@ -392,53 +420,6 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator):
     bl_label = "Rebuild Voxel Mesh"
     bl_description = "Unified rebuild of voxel surface geometry from Live Sync, Save container, or Point Cloud"
     bl_options = {"REGISTER", "UNDO"}
-
-    enable_ao: bpy.props.BoolProperty(
-        name="Ambient Occlusion",
-        description="Calculate smooth 4-corner ambient occlusion lighting",
-        default=True,
-    )
-
-    mesh_fluids: bpy.props.BoolProperty(
-        name="Mesh Fluids",
-        description="Reconstruct physically-accurate fluid surfaces",
-        default=True,
-    )
-
-    weld_mode: bpy.props.EnumProperty(
-        name="Weld Mode",
-        description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
-        items=[
-            (
-                "manifold",
-                "Manifold (Blender)",
-                "Weld co-located corners into watertight manifold topology for Blender SSS and modifiers",
-            ),
-            (
-                "per_vertex",
-                "Per-Vertex (Web / glTF)",
-                "Preserve per-face normals while welding shared coplanar corners for WebGPU, Three.js, and glTF export",
-            ),
-            (
-                "none",
-                "None",
-                "Keep every polygon corner unshared without vertex welding",
-            ),
-        ],
-        default="manifold",
-    )
-
-    origin_centered: bpy.props.BoolProperty(
-        name="Origin Centered",
-        description="Center mesh coordinate bounds relative to selection bottom center",
-        default=True,
-    )
-
-    force: bpy.props.BoolProperty(
-        name="Force Rebuild",
-        description="Proceed with rebuild even if unknown blocks without models/textures are detected",
-        default=False,
-    )
 
     run_async: bpy.props.BoolProperty(
         name="Run Asynchronously",

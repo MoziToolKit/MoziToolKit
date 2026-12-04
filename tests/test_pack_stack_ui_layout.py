@@ -163,7 +163,8 @@ class TestMaterialSettingsPlacement(unittest.TestCase):
     def test_material_replacement_box_is_not_in_the_pack_tab(self) -> None:
         layout = _RecordingLayout()
         MOZI_AddonPreferences.draw_resource_packs(self._prefs(), layout, None)
-        self.assertNotIn(tr("Default Material Replacement Settings:"), layout.labels())
+        self.assertNotIn(tr("Default World Meshing Settings:"), layout.labels())
+        self.assertNotIn(tr("Material & PBR Shading Settings:"), layout.labels())
         self.assertNotIn("pack_textures", layout.prop_names())
         self.assertNotIn("enable_ctm", layout.prop_names())
 
@@ -171,10 +172,14 @@ class TestMaterialSettingsPlacement(unittest.TestCase):
         layout = _RecordingLayout()
         context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace(engine="CYCLES")))
         MOZI_AddonPreferences.draw_material(self._prefs(), layout, context)
-        self.assertIn(tr("Default Material Replacement Settings:"), layout.labels())
+        self.assertIn(tr("Default World Meshing Settings:"), layout.labels())
+        self.assertIn(tr("Material & PBR Shading Settings:"), layout.labels())
         self.assertIn("pack_textures", layout.prop_names())
         self.assertIn("enable_ctm", layout.prop_names())
         self.assertIn("enable_animated_textures", layout.prop_names())
+        self.assertIn("weld_mode", layout.prop_names())
+        self.assertIn("enable_greedy_meshing", layout.prop_names())
+        self.assertIn("smooth_biome_blend", layout.prop_names())
 
     def test_pack_tab_keeps_cache_actions(self) -> None:
         layout = _RecordingLayout()

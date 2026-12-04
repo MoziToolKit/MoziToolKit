@@ -256,6 +256,14 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
 
     _runner: Optional[ModalTaskRunner] = None
 
+    def invoke(self, context, event):
+        try:
+            from ...utils.system.dependencies import get_prefs
+            self.init_meshing_options_from_prefs(get_prefs(context))
+        except Exception:
+            pass
+        return ImportHelper.invoke(self, context, event)
+
     def draw(self, context):
         from ...i18n import tr
         layout = self.layout
@@ -402,6 +410,8 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                         origin_centered=self.origin_centered,
                         enable_ctm=self.enable_ctm,
                         enable_animated_textures=self.enable_animated_textures,
+                        smooth_biome_blend=self.smooth_biome_blend,
+                        enable_greedy_meshing=self.enable_greedy_meshing,
                         force=force_import,
                         unknown_block_strategy=unknown_strat,
                         progress_callback=reporter.on_progress,
@@ -477,6 +487,8 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 weld_mode=self.weld_mode,
                 enable_ctm=self.enable_ctm,
                 enable_animated_textures=self.enable_animated_textures,
+                smooth_biome_blend=self.smooth_biome_blend,
+                enable_greedy_meshing=self.enable_greedy_meshing,
                 atlas=mesh_context.get("atlas"),
                 models=mesh_context.get("model_db"),
             )

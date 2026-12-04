@@ -21,13 +21,13 @@ from .preferences_menus import (
 
 
 def draw_material_tab(prefs: Any, layout: Any, context: Any) -> None:
-    """Renders the Material & Shading tab inside addon preferences."""
+    """Renders the Meshing & Shading tab inside addon preferences."""
     curr_engine = getattr(context.scene.render, "engine", "UNKNOWN") if context and context.scene else "UNKNOWN"
     is_eevee = curr_engine in {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"}
 
     info_box = layout.box()
     b_row = info_box.row(align=True)
-    b_row.label(text=tr("Material & PBR Shading Configuration:"), icon="SHADING_RENDERED")
+    b_row.label(text=tr("Meshing & PBR Shading Configuration:"), icon="SHADING_RENDERED")
 
     st_row = info_box.row(align=True)
     st_row.scale_y = 0.9
@@ -36,18 +36,32 @@ def draw_material_tab(prefs: Any, layout: Any, context: Any) -> None:
 
     layout.separator()
 
-    # Group 1: Default Material Replacement Settings
-    box_repl = layout.box()
-    b_repl_head = box_repl.row(align=True)
-    b_repl_head.label(text=tr("Default Material Replacement Settings:"), icon="MATERIAL")
-    col_repl = box_repl.column(align=False)
-    col_repl.prop(prefs, "pack_textures")
-    repl_row = col_repl.row(align=True)
-    repl_row.prop(prefs, "enable_ctm", text=tr("Connected Textures (CTM)"))
-    repl_row.prop(prefs, "enable_animated_textures", text=tr("Animated Textures"))
-    col_repl.prop(prefs, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
-    col_repl.prop(prefs, "enable_greedy_meshing", text=tr("Greedy Meshing"))
-    col_repl.prop(prefs, "material_enable_vertex_ao", text=tr("Vertex Ambient Occlusion (AO)"))
+    # Group 1: Default World Meshing Settings
+    box_mesh = layout.box()
+    b_mesh_head = box_mesh.row(align=True)
+    b_mesh_head.label(text=tr("Default World Meshing Settings:"), icon="MESH_CUBE")
+    col_mesh = box_mesh.column(align=False)
+    row_geom = col_mesh.row(align=True)
+    row_geom.prop(prefs, "enable_ao", text=tr("Ambient Occlusion"))
+    row_geom.prop(prefs, "mesh_fluids", text=tr("Mesh Fluids"))
+    col_mesh.prop(prefs, "weld_mode", text=tr("Weld Mode"))
+    col_mesh.prop(prefs, "origin_centered", text=tr("Origin Centered"))
+    row_tex = col_mesh.row(align=True)
+    row_tex.prop(prefs, "enable_ctm", text=tr("Connected Textures (CTM)"))
+    row_tex.prop(prefs, "enable_animated_textures", text=tr("Animated Textures"))
+    row_opt = col_mesh.row(align=True)
+    row_opt.prop(prefs, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
+    row_opt.prop(prefs, "enable_greedy_meshing", text=tr("Greedy Meshing"))
+    col_mesh.prop(prefs, "unknown_block_strategy", text=tr("Unknown Blocks"))
+
+    # Group 2: Material & PBR Shading Settings
+    layout.separator()
+    box_mat = layout.box()
+    b_mat_head = box_mat.row(align=True)
+    b_mat_head.label(text=tr("Material & PBR Shading Settings:"), icon="MATERIAL")
+    col_mat = box_mat.column(align=False)
+    col_mat.prop(prefs, "pack_textures")
+    col_mat.prop(prefs, "material_enable_vertex_ao", text=tr("Vertex Ambient Occlusion (AO)"))
 
     # Group 2: Render Engine Adaptation & Presets
     layout.separator()

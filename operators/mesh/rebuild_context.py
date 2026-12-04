@@ -17,11 +17,39 @@ from ...utils.assets import (
     prepare_asset_context,
     snapshot_pack_config,
 )
-from ...bridge.config_validation import sanitize_bool_property, sanitize_weld_mode
+from ...bridge.meshing_options import (
+    MESHING_OPTION_KEYS,
+    resolve_meshing_options,
+)
 from ...bridge.world import prepare_world_mesh_context, scan_unknown_blocks
 from ...utils.materials.builder.atlas_refresh import reload_atlas_images
 
 logger = logging.getLogger("MoziToolKit.Operators.Mesh.RebuildContext")
+
+
+def _extract_container_props(
+    root_container: Optional[bpy.types.Object],
+    world_mesh_obj: Optional[bpy.types.Object],
+) -> Optional[Any]:
+    """Returns the initialized container PropertyGroup (mozi_save or mozi_sync) if applicable."""
+    for candidate in (root_container, world_mesh_obj):
+        if candidate is None:
+            continue
+        is_sync = bool(
+            hasattr(candidate, "get")
+            and (
+                candidate.get("mtk:is_yefira_world")
+                or candidate.get("mtk:container_type") == "SYNC"
+            )
+        )
+        if is_sync:
+            sync_props = getattr(candidate, "mozi_sync", None)
+            if sync_props is not None and hasattr(sync_props, "weld_mode"):
+                return sync_props
+        save_props = getattr(candidate, "mozi_save", None)
+        if save_props is not None and getattr(save_props, "is_initialized", False):
+            return save_props
+    return None
 
 
 def resolve_rebuild_flags(
@@ -30,80 +58,45 @@ def resolve_rebuild_flags(
     world_mesh_obj: Optional[bpy.types.Object],
     prefs: Any,
 ) -> Dict[str, Any]:
-    """Resolves operational flags from operator properties, container custom props, or user preferences."""
-    enable_ao = sanitize_bool_property("enable_ao", getattr(operator, "enable_ao", True), True, log=logger)
-    mesh_fluids = sanitize_bool_property("mesh_fluids", getattr(operator, "mesh_fluids", True), True, log=logger)
-    weld_mode = sanitize_weld_mode(getattr(operator, "weld_mode", "manifold"), name="weld_mode", log=logger)
-    weld_explicitly_set = bool(
-        hasattr(operator, "properties")
-        and hasattr(operator.properties, "is_property_set")
-        and operator.properties.is_property_set("weld_mode")
+    """Resolves canonical meshing flags from explicit operator args, container props/custom props, or global prefs."""
+    explicit: Dict[str, Any] = {}
+    op_props = getattr(operator, "properties", None)
+    has_is_set = bool(op_props is not None and hasattr(op_props, "is_property_set"))
+    if has_is_set:
+        for key in MESHING_OPTION_KEYS:
+            if op_props.is_property_set(key) and hasattr(operator, key):
+                explicit[key] = getattr(operator, key)
+    else:
+        # Headless/test fallback when operator is a plain Python object without RNA is_property_set
+        for key in ("enable_ao", "mesh_fluids", "weld_mode", "origin_centered", "enable_ctm", "enable_animated_textures", "smooth_biome_blend", "enable_greedy_meshing"):
+            if hasattr(operator, key):
+                # Only treat as explicit if container doesn't carry an override, or let resolve handle priority
+                val = getattr(operator, key)
+                if val is not None and type(val).__name__ != "_PropertyDeferred":
+                    # Preserve legacy test behavior: container mtk_* custom props beat unset operator defaults
+                    has_container_val = bool(
+                        root_container is not None
+                        and hasattr(root_container, "get")
+                        and (
+                            root_container.get(f"mtk_{key}") is not None
+                            or (key == "origin_centered" and root_container.get("mtk:origin_centered") is not None)
+                            or (key == "enable_animated_textures" and root_container.get("mtk:enable_animated_textures") is not None)
+                        )
+                    )
+                    if not has_container_val:
+                        explicit[key] = val
+
+    container_props = _extract_container_props(root_container, world_mesh_obj)
+    resolved = resolve_meshing_options(
+        explicit=explicit,
+        props=container_props,
+        obj=root_container,
+        secondary_obj=world_mesh_obj,
+        prefs=prefs,
+        log=logger,
     )
-    origin_centered = sanitize_bool_property(
-        "origin_centered", getattr(operator, "origin_centered", True), True, log=logger
-    )
-
-    if root_container is not None and hasattr(root_container, "get"):
-        if root_container.get("mtk_enable_ao") is not None:
-            enable_ao = sanitize_bool_property(
-                "mtk_enable_ao", root_container.get("mtk_enable_ao"), True, log=logger
-            )
-        if root_container.get("mtk_mesh_fluids") is not None:
-            mesh_fluids = sanitize_bool_property(
-                "mtk_mesh_fluids", root_container.get("mtk_mesh_fluids"), True, log=logger
-            )
-        if not weld_explicitly_set and root_container.get("mtk_weld_mode") is not None:
-            weld_mode = sanitize_weld_mode(
-                root_container.get("mtk_weld_mode"), name="mtk_weld_mode", log=logger
-            )
-        if root_container.get("mtk_origin_centered") is not None:
-            origin_centered = sanitize_bool_property(
-                "mtk_origin_centered", root_container.get("mtk_origin_centered"), True, log=logger
-            )
-        elif root_container.get("mtk:origin_centered") is not None:
-            origin_centered = sanitize_bool_property(
-                "mtk:origin_centered", root_container.get("mtk:origin_centered"), True, log=logger
-            )
-
-    anim_tex_enabled = None
-    if root_container is not None:
-        props = getattr(root_container, "mozi_save", None)
-        if props and hasattr(props, "enable_animated_textures"):
-            anim_tex_enabled = sanitize_bool_property(
-                "enable_animated_textures", props.enable_animated_textures, True, log=logger
-            )
-        elif hasattr(root_container, "get") and root_container.get("mtk_enable_animated_textures") is not None:
-            anim_tex_enabled = sanitize_bool_property(
-                "mtk_enable_animated_textures",
-                root_container.get("mtk_enable_animated_textures"),
-                True,
-                log=logger,
-            )
-    if anim_tex_enabled is None and world_mesh_obj is not None:
-        props = getattr(world_mesh_obj, "mozi_save", None)
-        if props and hasattr(props, "enable_animated_textures"):
-            anim_tex_enabled = sanitize_bool_property(
-                "enable_animated_textures", props.enable_animated_textures, True, log=logger
-            )
-        elif hasattr(world_mesh_obj, "get") and world_mesh_obj.get("mtk_enable_animated_textures") is not None:
-            anim_tex_enabled = sanitize_bool_property(
-                "mtk_enable_animated_textures",
-                world_mesh_obj.get("mtk_enable_animated_textures"),
-                True,
-                log=logger,
-            )
-
-    if anim_tex_enabled is None:
-        raw_anim = getattr(prefs, "enable_animated_textures", True) if prefs is not None else True
-        anim_tex_enabled = sanitize_bool_property("enable_animated_textures", raw_anim, True, log=logger)
-
-    return {
-        "enable_ao": enable_ao,
-        "mesh_fluids": mesh_fluids,
-        "weld_mode": weld_mode,
-        "origin_centered": origin_centered,
-        "anim_tex_enabled": anim_tex_enabled,
-    }
+    resolved["anim_tex_enabled"] = resolved["enable_animated_textures"]
+    return resolved
 
 
 def prepare_rebuild_asset_context(

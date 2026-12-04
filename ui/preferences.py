@@ -8,6 +8,7 @@ from __future__ import annotations
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, StringProperty
 
+from ..bridge.meshing_options import MESHING_OPTION_DEFAULTS, WELD_MODE_ITEMS
 from ..utils.config import get_config_manager
 from ..utils.materials.biome import BIOME_ENUM_ITEMS
 
@@ -142,7 +143,7 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         description="Select preferences category",
         items=[
             ("RESOURCE_PACKS", "Resource Packs & Base JARs", "Manage prioritized resource packs, Minecraft vanilla JARs, and mod JARs for fallback and texture/model baking"),
-            ("MATERIAL", "Material & Shading", "Configure standard PBR shading and subsurface options"),
+            ("MATERIAL", "Meshing & Shading", "Configure default world meshing options, PBR shading, and subsurface settings"),
             ("CONTEXT_MENU", "Context Menu Presets", "Configure right-click context menu options"),
             ("MISC", "Performance & Storage", "Worker thread concurrency, direct memory acceleration, and cache settings"),
         ],
@@ -202,28 +203,61 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         update=on_material_setting_changed,
     )
 
+    enable_ao: BoolProperty(
+        name="Ambient Occlusion",
+        description="Calculate smooth 4-corner ambient occlusion lighting during world meshing",
+        default=MESHING_OPTION_DEFAULTS["enable_ao"],
+        update=on_material_setting_changed,
+    )
+
+    mesh_fluids: BoolProperty(
+        name="Mesh Fluids",
+        description="Mesh physically accurate fluid surfaces during world meshing",
+        default=MESHING_OPTION_DEFAULTS["mesh_fluids"],
+        update=on_material_setting_changed,
+    )
+
+    weld_mode: EnumProperty(
+        name="Weld Mode",
+        description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
+        items=list(WELD_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["weld_mode"],
+        update=on_material_setting_changed,
+    )
+
+    origin_centered: BoolProperty(
+        name="Origin Centered",
+        description="Center imported world geometry at the scene origin [0, 0, 0]",
+        default=MESHING_OPTION_DEFAULTS["origin_centered"],
+        update=on_material_setting_changed,
+    )
+
     enable_ctm: BoolProperty(
         name="Connected Textures (CTM)",
         description="Enable OptiFine and Continuity connected textures resolution",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_ctm"],
+        update=on_material_setting_changed,
     )
 
     enable_animated_textures: BoolProperty(
         name="Animated Textures",
         description="Enable animated texture frame playback for water, lava, fire, portals, and animated blocks",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_animated_textures"],
+        update=on_material_setting_changed,
     )
 
     smooth_biome_blend: BoolProperty(
-        name="Smooth Biome Blending",
+        name="Smooth Biome Transition",
         description="Enable bilinear interpolation of biome tints across quad corners for film-grade continuous gradients",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["smooth_biome_blend"],
+        update=on_material_setting_changed,
     )
 
     enable_greedy_meshing: BoolProperty(
         name="Greedy Meshing",
         description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
-        default=False,
+        default=MESHING_OPTION_DEFAULTS["enable_greedy_meshing"],
+        update=on_material_setting_changed,
     )
 
     unknown_block_strategy: EnumProperty(
@@ -234,6 +268,7 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
             ('IGNORE_AS_AIR', "Ignore (Air)", "Skip unknown blocks completely without emitting geometry"),
         ],
         default='FALLBACK_CUBE',
+        update=on_material_setting_changed,
     )
 
     material_render_engine: EnumProperty(

@@ -18,10 +18,16 @@ from bpy.props import (
 )
 
 from ...bridge.config_validation import (
-    sanitize_bool_property,
     sanitize_dimension,
     sanitize_int_vec3_property,
-    sanitize_weld_mode,
+)
+from ...bridge.meshing_options import (
+    MESHING_OPTION_DEFAULTS,
+    WELD_MODE_ITEMS,
+    read_meshing_options_from_object,
+    read_meshing_options_from_props,
+    sync_meshing_options_to_target,
+    write_meshing_options_to_object,
 )
 from .utils import resolve_save_container
 
@@ -95,59 +101,57 @@ class MoziSaveProperties(bpy.types.PropertyGroup):
     enable_ao: BoolProperty(
         name="Ambient Occlusion",
         description="Calculate smooth 4-corner ambient occlusion lighting",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_ao"],
         update=_on_save_property_changed,
     )  # type: ignore
 
     mesh_fluids: BoolProperty(
         name="Mesh Fluids",
         description="Mesh physically accurate fluid surfaces",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["mesh_fluids"],
         update=_on_save_property_changed,
     )  # type: ignore
 
     weld_mode: EnumProperty(
         name="Weld Mode",
         description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
-        items=[
-            (
-                "manifold",
-                "Manifold (Blender)",
-                "Weld co-located corners into watertight manifold topology for Blender SSS and modifiers",
-            ),
-            (
-                "per_vertex",
-                "Per-Vertex (Web / glTF)",
-                "Preserve per-face normals while welding shared coplanar corners for WebGPU, Three.js, and glTF export",
-            ),
-            (
-                "none",
-                "None",
-                "Keep every polygon corner unshared without vertex welding",
-            ),
-        ],
-        default="manifold",
+        items=list(WELD_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["weld_mode"],
         update=_on_save_property_changed,
     )  # type: ignore
 
     origin_centered: BoolProperty(
         name="Origin Centered",
         description="Center imported world geometry at the scene origin [0, 0, 0]",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["origin_centered"],
         update=_on_save_property_changed,
     )  # type: ignore
 
     enable_ctm: BoolProperty(
         name="Connected Textures (CTM)",
         description="Enable OptiFine / Continuity connected textures during world meshing",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_ctm"],
         update=_on_save_property_changed,
     )  # type: ignore
 
     enable_animated_textures: BoolProperty(
         name="Animated Textures",
         description="Enable animated texture frame playback for water, lava, and animated blocks",
-        default=True,
+        default=MESHING_OPTION_DEFAULTS["enable_animated_textures"],
+        update=_on_save_property_changed,
+    )  # type: ignore
+
+    smooth_biome_blend: BoolProperty(
+        name="Smooth Biome Transition",
+        description="Enable bilinear interpolation of biome tints across face corners for film-grade continuous gradients",
+        default=MESHING_OPTION_DEFAULTS["smooth_biome_blend"],
+        update=_on_save_property_changed,
+    )  # type: ignore
+
+    enable_greedy_meshing: BoolProperty(
+        name="Greedy Meshing",
+        description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
+        default=MESHING_OPTION_DEFAULTS["enable_greedy_meshing"],
         update=_on_save_property_changed,
     )  # type: ignore
 
@@ -175,33 +179,8 @@ def sync_save_properties_from_object(props: Any, obj: Any) -> None:
                 "mtk_max_coord", max_c, (64, 320, 64), log=logger
             )
 
-        if obj.get("mtk_enable_ao") is not None:
-            props.enable_ao = sanitize_bool_property(
-                "mtk_enable_ao", obj.get("mtk_enable_ao"), True, log=logger
-            )
-        if obj.get("mtk_mesh_fluids") is not None:
-            props.mesh_fluids = sanitize_bool_property(
-                "mtk_mesh_fluids", obj.get("mtk_mesh_fluids"), True, log=logger
-            )
-        if obj.get("mtk_weld_mode") is not None:
-            props.weld_mode = sanitize_weld_mode(
-                obj.get("mtk_weld_mode"), name="mtk_weld_mode", log=logger
-            )
-        if obj.get("mtk_origin_centered") is not None:
-            props.origin_centered = sanitize_bool_property(
-                "mtk_origin_centered", obj.get("mtk_origin_centered"), True, log=logger
-            )
-        if obj.get("mtk_enable_ctm") is not None:
-            props.enable_ctm = sanitize_bool_property(
-                "mtk_enable_ctm", obj.get("mtk_enable_ctm"), True, log=logger
-            )
-        if obj.get("mtk_enable_animated_textures") is not None:
-            props.enable_animated_textures = sanitize_bool_property(
-                "mtk_enable_animated_textures",
-                obj.get("mtk_enable_animated_textures"),
-                True,
-                log=logger,
-            )
+        mesh_opts = read_meshing_options_from_object(obj, log=logger)
+        sync_meshing_options_to_target(props, mesh_opts, log=logger)
     except Exception as exc:
         logger.debug("Failed syncing save properties from object custom properties: %s", exc)
     finally:
@@ -220,17 +199,14 @@ def sync_save_properties_to_custom_props(props: Any, root_obj: Any, mesh_obj: Op
     max_list = list(props.max_coord)
     dim_str = str(props.dimension)
 
+    mesh_opts = read_meshing_options_from_props(props, log=logger)
+
     for target in targets:
         try:
             target["mtk_dimension"] = dim_str
             target["mtk_min_coord"] = min_list
             target["mtk_max_coord"] = max_list
-            target["mtk_enable_ao"] = bool(props.enable_ao)
-            target["mtk_mesh_fluids"] = bool(props.mesh_fluids)
-            target["mtk_weld_mode"] = str(props.weld_mode)
-            target["mtk_origin_centered"] = bool(props.origin_centered)
-            target["mtk_enable_ctm"] = bool(props.enable_ctm)
-            target["mtk_enable_animated_textures"] = bool(props.enable_animated_textures)
+            write_meshing_options_to_object(target, mesh_opts, log=logger)
         except Exception as exc:
             logger.debug("Failed saving property to object %s: %s", getattr(target, "name", ""), exc)
 

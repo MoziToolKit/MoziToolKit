@@ -310,7 +310,25 @@ class ConfigManager:
                         for p_data in data.resource_packs:
                             prefs.resource_packs.append(p_data.to_dict())
 
-                # 2. Sync Material Settings
+                # 2. Sync Meshing & Material Settings
+                if hasattr(prefs, "enable_ao"):
+                    prefs.enable_ao = data.material_settings.enable_ao
+                if hasattr(prefs, "mesh_fluids"):
+                    prefs.mesh_fluids = data.material_settings.mesh_fluids
+                if hasattr(prefs, "weld_mode"):
+                    prefs.weld_mode = data.material_settings.weld_mode
+                if hasattr(prefs, "origin_centered"):
+                    prefs.origin_centered = data.material_settings.origin_centered
+                if hasattr(prefs, "enable_ctm"):
+                    prefs.enable_ctm = data.material_settings.enable_ctm
+                if hasattr(prefs, "enable_animated_textures"):
+                    prefs.enable_animated_textures = data.material_settings.enable_animated_textures
+                if hasattr(prefs, "smooth_biome_blend"):
+                    prefs.smooth_biome_blend = data.material_settings.smooth_biome_blend
+                if hasattr(prefs, "enable_greedy_meshing"):
+                    prefs.enable_greedy_meshing = data.material_settings.enable_greedy_meshing
+                if hasattr(prefs, "unknown_block_strategy"):
+                    prefs.unknown_block_strategy = data.material_settings.unknown_block_strategy
                 if hasattr(prefs, "biome_preset"):
                     prefs.biome_preset = data.material_settings.biome_preset
                 if hasattr(prefs, "pack_textures"):
@@ -440,8 +458,17 @@ class ConfigManager:
                             )
                         )
 
-                # Extract material settings
+                # Extract meshing & material settings
                 mat_settings = MaterialSettings(
+                    enable_ao=getattr(prefs, "enable_ao", True),
+                    mesh_fluids=getattr(prefs, "mesh_fluids", True),
+                    weld_mode=getattr(prefs, "weld_mode", "manifold"),
+                    origin_centered=getattr(prefs, "origin_centered", True),
+                    enable_ctm=getattr(prefs, "enable_ctm", True),
+                    enable_animated_textures=getattr(prefs, "enable_animated_textures", True),
+                    smooth_biome_blend=getattr(prefs, "smooth_biome_blend", True),
+                    enable_greedy_meshing=getattr(prefs, "enable_greedy_meshing", False),
+                    unknown_block_strategy=getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE"),
                     biome_preset=getattr(prefs, "biome_preset", "PLAINS"),
                     pack_textures=getattr(prefs, "pack_textures", True),
                     render_engine=getattr(prefs, "material_render_engine", "AUTO"),

@@ -866,8 +866,8 @@ translations_dict = {
         ('*', 'Custom Biome (Temperature / Humidity & Color Overrides)'): '自定义生物群系 (温度 / 湿度与颜色覆盖)',
         ('*', 'Smooth Biome Blending'): '平滑生物群系混合',
         ('*', 'Smooth Biome Transition'): '平滑生物群系过渡',
-        ('*', 'Greedy Meshing'): '贪婪网格合并 (实验性减面)',
-        ('*', 'Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count'): '合并相邻共面且贴图、生物群系染色与 AO 属性完全一致的立方体面，大幅减少网格面数',
+        ('*', 'Greedy Meshing'): '贪婪网格合并',
+        ('*', 'Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count'): '合并相邻共面且贴图、生物群系染色与 AO 属性完全一致的立方体与平坦流体面，无损减少网格面数',
         ('*', 'Enable bilinear interpolation of biome tints across quad corners for film-grade continuous gradients'): '在四边面角顶点间启用生物群系色彩双线性插值，呈现电影级连续平滑渐变',
         ('*', 'Enable bilinear interpolation of biome tints across face corners for film-grade continuous gradients'): '在面角顶点间启用生物群系色彩双线性插值，呈现电影级连续平滑渐变',
 

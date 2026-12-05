@@ -108,7 +108,7 @@ MESHING_OPTION_DEFAULTS: Dict[str, Any] = {
     "enable_ctm": True,
     "enable_animated_textures": True,
     "smooth_biome_blend": True,
-    "enable_greedy_meshing": False,
+    "enable_greedy_meshing": True,
 }
 
 MESHING_OPTION_KEYS: Tuple[str, ...] = tuple(MESHING_OPTION_DEFAULTS.keys())

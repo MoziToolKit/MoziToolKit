@@ -91,7 +91,7 @@ class MaterialSettings:
     enable_ctm: bool = True
     enable_animated_textures: bool = True
     smooth_biome_blend: bool = True
-    enable_greedy_meshing: bool = False
+    enable_greedy_meshing: bool = True
     unknown_block_strategy: str = "FALLBACK_CUBE"  # FALLBACK_CUBE | IGNORE_AS_AIR
 
     # Material & PBR shading defaults
@@ -155,7 +155,7 @@ class MaterialSettings:
             enable_ctm=bool(data.get("enable_ctm", True)),
             enable_animated_textures=bool(data.get("enable_animated_textures", True)),
             smooth_biome_blend=bool(data.get("smooth_biome_blend", True)),
-            enable_greedy_meshing=bool(data.get("enable_greedy_meshing", False)),
+            enable_greedy_meshing=bool(data.get("enable_greedy_meshing", True)),
             unknown_block_strategy=unknown_strat,
             biome_preset=str(data.get("biome_preset", "PLAINS")),
             pack_textures=bool(data.get("pack_textures", True)),

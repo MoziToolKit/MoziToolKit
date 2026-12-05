@@ -291,7 +291,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                 origin_centered=req.origin_centered,
                 enable_animated_textures=bool(mp.get("mtk_enable_animated_textures", True)),
                 smooth_biome_blend=bool(mp.get("mtk_smooth_biome_blend", True)),
-                enable_greedy_meshing=bool(mp.get("mtk_enable_greedy_meshing", False)),
+                enable_greedy_meshing=bool(mp.get("mtk_enable_greedy_meshing", True)),
                 sections_only=True,
                 resolve_prefs=(req.package_reader is None),
                 resolve_ctm=(req.package_reader is None and bool(mp.get("mtk_enable_ctm", True))),

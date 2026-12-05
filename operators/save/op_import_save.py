@@ -442,7 +442,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     "enable_ctm": self.enable_ctm,
                     "enable_animated_textures": self.enable_animated_textures,
                     "smooth_biome_blend": getattr(self, "smooth_biome_blend", True),
-                    "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", False),
+                    "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", True),
                     "model_db": mesh_context["model_db"],
                     "atlas": mesh_context["atlas"],
                     "biome_resolver": mesh_context["biome_resolver"],

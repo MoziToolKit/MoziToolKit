@@ -57,7 +57,7 @@ def build_mesher_config(
     custom_aliases: Optional[Any] = None,
     enable_animated_textures: bool = True,
     smooth_biome_blend: bool = True,
-    enable_greedy_meshing: bool = False,
+    enable_greedy_meshing: bool = True,
     unknown_block_strategy: Optional[str] = None,
     allow_network: Optional[bool] = None,
 ) -> Any:
@@ -86,7 +86,7 @@ def build_mesher_config(
             "smooth_biome_blend", smooth_biome_blend, True, log=logger
         ),
         "enable_greedy_meshing": sanitize_bool_property(
-            "enable_greedy_meshing", enable_greedy_meshing, False, log=logger
+            "enable_greedy_meshing", enable_greedy_meshing, True, log=logger
         ),
         "allow_network": net_allowed,
     }
@@ -190,10 +190,10 @@ def mesh_voxel_storage(
 
     greedy_mesh = enable_greedy_meshing
     if greedy_mesh is None:
-        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if (resolve_prefs and prefs) else False
-        greedy_mesh = sanitize_bool_property("enable_greedy_meshing", raw_greedy, False, log=logger)
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", True) if (resolve_prefs and prefs) else True
+        greedy_mesh = sanitize_bool_property("enable_greedy_meshing", raw_greedy, True, log=logger)
     else:
-        greedy_mesh = sanitize_bool_property("enable_greedy_meshing", greedy_mesh, False, log=logger)
+        greedy_mesh = sanitize_bool_property("enable_greedy_meshing", greedy_mesh, True, log=logger)
 
     if unknown_block_strategy is None and resolve_prefs and prefs is not None:
         unknown_block_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")

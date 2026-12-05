@@ -41,7 +41,7 @@ def apply_imported_scene_to_blender(
     enable_ctm: bool = True,
     enable_animated_textures: bool = True,
     smooth_biome_blend: bool = True,
-    enable_greedy_meshing: bool = False,
+    enable_greedy_meshing: bool = True,
     region_chunks: Any = "0",
     stream_regions: bool = True,
 ) -> Dict[str, Any]:

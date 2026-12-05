@@ -121,8 +121,8 @@ def load_and_mesh_minecraft_save(
 
     greedy_mesh = enable_greedy_meshing
     if greedy_mesh is None:
-        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if (resolve_prefs and prefs) else False
-        greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else False
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", True) if (resolve_prefs and prefs) else True
+        greedy_mesh = raw_greedy if isinstance(raw_greedy, bool) else True
     else:
         greedy_mesh = bool(greedy_mesh)
 

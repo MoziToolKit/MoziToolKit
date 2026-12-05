@@ -522,7 +522,7 @@ class ConfigManager:
                     enable_ctm=getattr(prefs, "enable_ctm", True),
                     enable_animated_textures=getattr(prefs, "enable_animated_textures", True),
                     smooth_biome_blend=getattr(prefs, "smooth_biome_blend", True),
-                    enable_greedy_meshing=getattr(prefs, "enable_greedy_meshing", False),
+                    enable_greedy_meshing=getattr(prefs, "enable_greedy_meshing", True),
                     unknown_block_strategy=getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE"),
                     biome_preset=getattr(prefs, "biome_preset", "PLAINS"),
                     pack_textures=getattr(prefs, "pack_textures", True),

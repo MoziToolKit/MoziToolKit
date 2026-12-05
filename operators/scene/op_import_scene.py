@@ -103,7 +103,7 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
             origin_centered = getattr(self, "origin_centered", True)
             enable_anim = getattr(self, "enable_animated_textures", True)
             smooth_biome_blend = getattr(self, "smooth_biome_blend", True)
-            enable_greedy_meshing = getattr(self, "enable_greedy_meshing", False)
+            enable_greedy_meshing = getattr(self, "enable_greedy_meshing", True)
             region_chunks = getattr(self, "region_chunks", "4")
             allow_fallback = getattr(self, "allow_host_fallback", False)
             enable_ctm = getattr(self, "enable_ctm", True)

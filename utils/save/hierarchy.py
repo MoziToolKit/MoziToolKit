@@ -109,7 +109,7 @@ def apply_imported_save_to_blender(
     enable_ctm: bool = True,
     enable_animated_textures: bool = True,
     smooth_biome_blend: bool = True,
-    enable_greedy_meshing: bool = False,
+    enable_greedy_meshing: bool = True,
     dynamic_entity_atlases: Optional[Any] = None,
     colormaps: Optional[Any] = None,
     models: Optional[Any] = None,
@@ -347,8 +347,8 @@ def import_save_to_blender(
 
     greedy_enabled = enable_greedy_meshing
     if greedy_enabled is None:
-        raw_greedy = getattr(prefs, "enable_greedy_meshing", False) if prefs else False
-        greedy_enabled = raw_greedy if isinstance(raw_greedy, bool) else False
+        raw_greedy = getattr(prefs, "enable_greedy_meshing", True) if prefs else True
+        greedy_enabled = raw_greedy if isinstance(raw_greedy, bool) else True
     else:
         greedy_enabled = bool(greedy_enabled)
 

@@ -129,52 +129,41 @@ def draw_meshing_options(
     in_box: bool = True,
 ) -> None:
     """
-    Draws the canonical Meshing & Shaders options block for operators or container property groups.
+    Draws the canonical Meshing & Shaders options block vertically for operators,
+    standalone Meshing Settings panel, or Preferences — never cramped horizontally.
     """
     from ..i18n import tr
 
     container = layout.box() if in_box else layout.column(align=True)
     container.label(text=tr("Meshing & Shaders"), icon="MATERIAL")
 
-    if compact:
-        r1 = container.row(align=True)
-        r1.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
-        r1.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
+    # Enum selectors get full-width vertical split rows so labels & values never truncate
+    col_enums = container.column(align=True)
+    col_enums.use_property_split = True
+    col_enums.use_property_decorate = False
+    if hasattr(target, "weld_mode"):
+        col_enums.prop(target, "weld_mode", text=tr("Weld Mode"))
+    if hasattr(target, "region_chunks"):
+        col_enums.prop(target, "region_chunks", text=tr("Mesh Partitioning"))
 
-        r2 = container.row(align=True)
-        r2.prop(target, "weld_mode", text=tr("Weld Mode"))
-        if hasattr(target, "region_chunks"):
-            r2.prop(target, "region_chunks", text=tr("Mesh Partitioning"))
-        if show_origin_centered and hasattr(target, "origin_centered"):
-            r2.prop(target, "origin_centered", text=tr("Origin Centered"))
-
-        r3 = container.row(align=True)
-        if show_ctm and hasattr(target, "enable_ctm"):
-            r3.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
-        r3.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
-
-        r4 = container.row(align=True)
-        if hasattr(target, "smooth_biome_blend"):
-            r4.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
-        if hasattr(target, "enable_greedy_meshing"):
-            r4.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
-    else:
-        container.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
-        container.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
-        container.prop(target, "weld_mode", text=tr("Weld Mode"))
-        if hasattr(target, "region_chunks"):
-            container.prop(target, "region_chunks", text=tr("Mesh Partitioning"))
-        if show_origin_centered and hasattr(target, "origin_centered"):
-            container.prop(target, "origin_centered", text=tr("Origin Centered"))
-        if show_ctm and hasattr(target, "enable_ctm"):
-            container.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
-        container.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
-        if hasattr(target, "smooth_biome_blend"):
-            container.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
-        if hasattr(target, "enable_greedy_meshing"):
-            container.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
+    # Boolean toggles stacked cleanly one per row
+    col_flags = container.column(align=True)
+    if hasattr(target, "enable_ao"):
+        col_flags.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
+    if hasattr(target, "mesh_fluids"):
+        col_flags.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
+    if show_origin_centered and hasattr(target, "origin_centered"):
+        col_flags.prop(target, "origin_centered", text=tr("Origin Centered"))
+    if show_ctm and hasattr(target, "enable_ctm"):
+        col_flags.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
+    if hasattr(target, "enable_animated_textures"):
+        col_flags.prop(target, "enable_animated_textures", text=tr("Animated Textures"))
+    if hasattr(target, "smooth_biome_blend"):
+        col_flags.prop(target, "smooth_biome_blend", text=tr("Smooth Biome Transition"))
+    if hasattr(target, "enable_greedy_meshing"):
+        col_flags.prop(target, "enable_greedy_meshing", text=tr("Greedy Meshing"))
 
     if show_force and hasattr(target, "force"):
-        container.prop(target, "force", text=tr("Force Unknown Blocks"))
+        col_flags.prop(target, "force", text=tr("Force Unknown Blocks"))
     if show_host_fallback and hasattr(target, "allow_host_fallback"):
-        container.prop(target, "allow_host_fallback", text=tr("Allow Host Fallback"))
+        col_flags.prop(target, "allow_host_fallback", text=tr("Allow Host Fallback"))

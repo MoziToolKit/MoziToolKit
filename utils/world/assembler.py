@@ -408,6 +408,19 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
         for k, v in req.metadata_props.items():
             safe_set_custom_prop(target, k, v)
 
+    # Sync unified mozi_meshing SSOT PropertyGroup on root container
+    if root_obj is not None:
+        try:
+            from ...bridge.meshing_options import read_meshing_options_from_object
+            from ...operators.mesh.meshing_props import sync_object_meshing_props
+
+            resolved_opts = read_meshing_options_from_object(root_obj)
+            resolved_opts["origin_centered"] = bool(req.origin_centered)
+            resolved_opts["region_chunks"] = str(int(req.region_chunks))
+            sync_object_meshing_props(root_obj, resolved_opts, clear_dirty=True)
+        except Exception as exc:
+            logger.debug("Failed syncing mozi_meshing on %s: %s", getattr(root_obj, "name", ""), exc)
+
     # 8. Register in-memory caches by immutable container_id and invalidate stale biome cache
     container_id_str = str(container_id)
     if req.storage is not None:

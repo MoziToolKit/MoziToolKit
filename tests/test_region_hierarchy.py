@@ -513,3 +513,49 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
         clear_region_groups(root, clear_meshes=True, clear_clouds=True)
         if root.name in bpy.data.objects:
             bpy.data.objects.remove(root, do_unlink=True)
+
+
+def test_standalone_meshing_options_ssot_across_save_scene_and_sync():
+    """Verifies mozi_meshing SSOT and standalone panel work identically for SAVE, SCENE, and SYNC."""
+    from MoziToolKit.operators.mesh.meshing_props import (
+        ensure_object_meshing_props_initialized,
+        sync_object_meshing_props,
+    )
+    from MoziToolKit.operators.mesh.rebuild_context import resolve_rebuild_flags
+    from MoziToolKit.ui.panel_meshing import _resolve_meshing_target
+
+    roots = []
+    try:
+        for ctype, name in (("SAVE", "Save_MeshOptTest"), ("SCENE", "[Scene] MeshOptTest"), ("SYNC", "Yefira_World_MeshOptTest")):
+            root = bpy.data.objects.new(name, None)
+            root["mtk:is_container"] = True
+            root["mtk:container_type"] = ctype
+            bpy.context.scene.collection.objects.link(root)
+            roots.append(root)
+
+            target, _, resolved_type = _resolve_meshing_target(root)
+            assert target == root
+            assert resolved_type == ctype
+
+            props = ensure_object_meshing_props_initialized(root)
+            assert props is not None and props.is_initialized
+            assert not props.is_dirty
+
+            # Editing mozi_meshing marks dirty, persists to mtk_* custom props, and drives rebuild flags
+            props.enable_greedy_meshing = True
+            props.region_chunks = "2"
+            assert props.is_dirty
+            assert root.get("mtk_enable_greedy_meshing") is True
+            assert root.get("mtk_region_chunks") == "2"
+
+            flags = resolve_rebuild_flags(object(), root, None, None)
+            assert flags["enable_greedy_meshing"] is True
+            assert flags["region_chunks"] == "2"
+
+            # Syncing after rebuild clears dirty flag
+            sync_object_meshing_props(root, flags, clear_dirty=True)
+            assert not props.is_dirty
+    finally:
+        for r in roots:
+            if r.name in bpy.data.objects:
+                bpy.data.objects.remove(r, do_unlink=True)

@@ -386,6 +386,122 @@ def extract_merged_storage_from_root(root: Any) -> Optional[Any]:
     return cloud.to_storage() if cloud is not None and len(cloud) > 0 else None
 
 
+def ingest_single_region(
+    root: Any,
+    rx: int,
+    rz: int,
+    *,
+    mesh_data: Optional[Any] = None,
+    cloud_data: Optional[Any] = None,
+    sync_mesh: bool = True,
+    sync_point_cloud: bool = False,
+    prefs: Optional[Any] = None,
+    atlas: Optional[Any] = None,
+    session: Optional[Any] = None,
+    dynamic_entity_atlases: Optional[Any] = None,
+    collection: Optional[Any] = None,
+    geometry_origin: Optional[str] = None,
+    container_type: str = "SAVE",
+    clean_unused_slots: bool = True,
+    expected_fingerprint: Optional[str] = None,
+    skip_string_attributes: bool = True,
+    initial_cloud_hidden: bool = True,
+    custom_material_binder: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    Canonical SSOT single-region ingestion helper shared by Save import, .mtkscene import,
+    progressive RegionStreamSession, incremental rebuild, and Live Sync.
+    """
+    rx_i, rz_i = int(rx), int(rz)
+    mesh_obj = None
+    cloud_obj = None
+    inject_ms = 0.0
+    materials_ms = 0.0
+    updated_verts = 0
+
+    if sync_mesh:
+        if mesh_data is not None and getattr(mesh_data, "vertex_count", 0) > 0:
+            mesh_obj = get_or_create_region_mesh(
+                root,
+                rx_i,
+                rz_i,
+                collection=collection,
+                geometry_origin=geometry_origin,
+                container_type=container_type,
+            )
+            t_in = time.perf_counter()
+            inject_mesh_data(
+                mesh_data,
+                mesh_obj.data,
+                update_topology=True,
+                update_normals=False,
+                skip_string_attributes=skip_string_attributes,
+            )
+            inject_ms = (time.perf_counter() - t_in) * 1000.0
+            updated_verts = int(getattr(mesh_data, "vertex_count", 0))
+
+            t_mat = time.perf_counter()
+            if custom_material_binder is not None:
+                custom_material_binder(mesh_obj, mesh_data)
+            else:
+                used_chunk_ids = mesh_data.used_materials()
+                dyn_atlases = dynamic_entity_atlases
+                if dyn_atlases is None:
+                    dyn_atlases = resolve_dynamic_entity_atlases(mesh_data, session)
+                materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+                ensure_world_materials(
+                    mesh_obj,
+                    prefs=prefs,
+                    atlas=atlas,
+                    used_chunk_ids=used_chunk_ids,
+                    dynamic_entity_atlases=dyn_atlases,
+                    clean_unused_slots=clean_unused_slots,
+                    material_indices_are_slots=materials_are_slots,
+                    expected_fingerprint=expected_fingerprint,
+                    face_materials_mv=mesh_data.face_materials_memoryview(),
+                    material_indices_are_raw_chunk_ids=not materials_are_slots,
+                )
+            materials_ms = (time.perf_counter() - t_mat) * 1000.0
+        else:
+            mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+            if mesh_group is not None:
+                for ch in list(getattr(mesh_group, "children", [])):
+                    if get_region_coord(ch) == (rx_i, rz_i):
+                        remove_object_and_data(ch)
+
+    if sync_point_cloud:
+        if cloud_data is not None and len(cloud_data) > 0:
+            cloud_obj = get_or_create_region_cloud(
+                root,
+                rx_i,
+                rz_i,
+                collection=collection,
+                geometry_origin=geometry_origin,
+            )
+            with suppress_cloud_dirty_tracking():
+                inject_voxel_point_cloud(cloud_obj, cloud_data)
+                setup_voxel_mask_modifier(
+                    cloud_obj,
+                    initial_hidden=initial_cloud_hidden,
+                    force_update=True,
+                )
+                mark_cloud_clean(cloud_obj)
+        else:
+            cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+            if cloud_group is not None:
+                for ch in list(getattr(cloud_group, "children", [])):
+                    if get_region_coord(ch) == (rx_i, rz_i):
+                        remove_object_and_data(ch)
+
+    return {
+        "mesh_obj": mesh_obj,
+        "cloud_obj": cloud_obj,
+        "inject_ms": inject_ms,
+        "materials_ms": materials_ms,
+        "updated_verts": updated_verts,
+    }
+
+
 def sync_region_clouds_from_session(
     root: Any,
     session_or_world: Any,
@@ -401,23 +517,20 @@ def sync_region_clouds_from_session(
     prune_stale_regions(root, active_set, prune_meshes=False, prune_clouds=True)
 
     cloud_objects: List[Any] = []
-    with suppress_cloud_dirty_tracking():
-        for rx, rz in active_coords:
-            c_data = session_or_world.extract_region_point_cloud(rx, rz, int(region_chunks))
-            if c_data is not None and len(c_data) > 0:
-                c_obj = get_or_create_region_cloud(
-                    root, rx, rz, geometry_origin=geometry_origin
-                )
-                inject_voxel_point_cloud(c_obj, c_data)
-                setup_voxel_mask_modifier(c_obj, initial_hidden=initial_hidden, force_update=True)
-                mark_cloud_clean(c_obj)
-                cloud_objects.append(c_obj)
-            else:
-                cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
-                if cloud_group is not None:
-                    for ch in list(getattr(cloud_group, "children", [])):
-                        if get_region_coord(ch) == (int(rx), int(rz)):
-                            remove_object_and_data(ch)
+    for rx, rz in active_coords:
+        c_data = session_or_world.extract_region_point_cloud(rx, rz, int(region_chunks))
+        res = ingest_single_region(
+            root,
+            rx,
+            rz,
+            cloud_data=c_data,
+            sync_mesh=False,
+            sync_point_cloud=True,
+            geometry_origin=geometry_origin,
+            initial_cloud_hidden=initial_hidden,
+        )
+        if res["cloud_obj"] is not None:
+            cloud_objects.append(res["cloud_obj"])
     return cloud_objects
 
 
@@ -461,74 +574,38 @@ def sync_regions_to_blender(
 
     for rx, rz in active_coords:
         mesh_data = voxel_world.assemble_region(rx, rz, region_chunks)
-        if mesh_data is not None and mesh_data.vertex_count > 0:
-            region_obj = get_or_create_region_mesh(
-                root,
-                rx,
-                rz,
-                collection=collection,
-                geometry_origin=geometry_origin,
-                container_type=container_type,
-            )
-            t_in = time.perf_counter()
-            inject_mesh_data(
-                mesh_data,
-                region_obj.data,
-                update_topology=True,
-                update_normals=False,
-                skip_string_attributes=skip_string_attributes,
-            )
-            inject_ms += (time.perf_counter() - t_in) * 1000.0
-
-            t_mat = time.perf_counter()
-            used_chunk_ids = mesh_data.used_materials()
-            dyn_atlases = dynamic_entity_atlases
-            if dyn_atlases is None:
-                dyn_atlases = resolve_dynamic_entity_atlases(mesh_data)
-            materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
-            ensure_world_materials(
-                region_obj,
-                prefs=prefs,
-                atlas=atlas,
-                used_chunk_ids=used_chunk_ids,
-                dynamic_entity_atlases=dyn_atlases,
-                clean_unused_slots=clean_unused_slots,
-                material_indices_are_slots=materials_are_slots,
-                expected_fingerprint=expected_fingerprint,
-                face_materials_mv=mesh_data.face_materials_memoryview(),
-                material_indices_are_raw_chunk_ids=not materials_are_slots,
-            )
-            materials_ms += (time.perf_counter() - t_mat) * 1000.0
-
-            total_verts += len(region_obj.data.vertices)
-            total_faces += len(region_obj.data.polygons)
-            mesh_objects.append(region_obj)
-        else:
-            # Remove any stale mesh object for a region that now has 0 visible faces
-            if mesh_group is not None:
-                for ch in list(getattr(mesh_group, "children", [])):
-                    if get_region_coord(ch) == (rx, rz):
-                        remove_object_and_data(ch)
-
-        if sync_point_cloud:
-            cloud_data = voxel_world.extract_region_point_cloud(rx, rz, region_chunks)
-            if cloud_data is not None and len(cloud_data) > 0:
-                cloud_obj = get_or_create_region_cloud(
-                    root,
-                    rx,
-                    rz,
-                    collection=collection,
-                    geometry_origin=geometry_origin,
-                )
-                with suppress_cloud_dirty_tracking():
-                    inject_voxel_point_cloud(cloud_obj, cloud_data)
-                    setup_voxel_mask_modifier(
-                        cloud_obj,
-                        initial_hidden=initial_cloud_hidden,
-                        force_update=True,
-                    )
-                    mark_cloud_clean(cloud_obj)
-                cloud_objects.append(cloud_obj)
+        cloud_data = (
+            voxel_world.extract_region_point_cloud(rx, rz, region_chunks)
+            if sync_point_cloud
+            else None
+        )
+        step = ingest_single_region(
+            root,
+            rx,
+            rz,
+            mesh_data=mesh_data,
+            cloud_data=cloud_data,
+            sync_mesh=True,
+            sync_point_cloud=sync_point_cloud,
+            prefs=prefs,
+            atlas=atlas,
+            dynamic_entity_atlases=dynamic_entity_atlases,
+            collection=collection,
+            geometry_origin=geometry_origin,
+            container_type=container_type,
+            clean_unused_slots=clean_unused_slots,
+            expected_fingerprint=expected_fingerprint,
+            skip_string_attributes=skip_string_attributes,
+            initial_cloud_hidden=initial_cloud_hidden,
+        )
+        inject_ms += step["inject_ms"]
+        materials_ms += step["materials_ms"]
+        if step["mesh_obj"] is not None:
+            total_verts += len(step["mesh_obj"].data.vertices)
+            total_faces += len(step["mesh_obj"].data.polygons)
+            mesh_objects.append(step["mesh_obj"])
+        if step["cloud_obj"] is not None:
+            cloud_objects.append(step["cloud_obj"])
 
     total_ms = (time.perf_counter() - t0_inject) * 1000.0
     return {
@@ -583,50 +660,27 @@ def apply_region_meshes_delta(
 
     for raw_coord, mesh_data in regions_dict.items():
         rx, rz = int(raw_coord[0]), int(raw_coord[1])
-        if mesh_data is None or getattr(mesh_data, "vertex_count", 0) == 0:
-            mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
-            if mesh_group is not None:
-                for ch in list(getattr(mesh_group, "children", [])):
-                    if get_region_coord(ch) == (rx, rz):
-                        remove_object_and_data(ch)
-            continue
-
-        region_obj = get_or_create_region_mesh(
+        step = ingest_single_region(
             root,
             rx,
             rz,
-            geometry_origin=geometry_origin,
-            container_type=container_type,
-        )
-        t_in = time.perf_counter()
-        inject_mesh_data(
-            mesh_data,
-            region_obj.data,
-            update_topology=True,
-            update_normals=False,
-            skip_string_attributes=skip_string_attributes,
-        )
-        inject_ms += (time.perf_counter() - t_in) * 1000.0
-        updated_verts += int(getattr(mesh_data, "vertex_count", 0))
-
-        t_mat = time.perf_counter()
-        used_chunk_ids = mesh_data.used_materials()
-        dyn_atlases = resolve_dynamic_entity_atlases(mesh_data, session)
-        materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
-        ensure_world_materials(
-            region_obj,
+            mesh_data=mesh_data,
+            sync_mesh=True,
+            sync_point_cloud=False,
             prefs=prefs,
             atlas=atlas,
-            used_chunk_ids=used_chunk_ids,
-            dynamic_entity_atlases=dyn_atlases,
+            session=session,
+            geometry_origin=geometry_origin,
+            container_type=container_type,
             clean_unused_slots=clean_unused_slots,
-            material_indices_are_slots=materials_are_slots,
             expected_fingerprint=expected_fingerprint,
-            face_materials_mv=mesh_data.face_materials_memoryview(),
-            material_indices_are_raw_chunk_ids=not materials_are_slots,
+            skip_string_attributes=skip_string_attributes,
         )
-        materials_ms += (time.perf_counter() - t_mat) * 1000.0
-        updated_objects.append(region_obj)
+        inject_ms += step["inject_ms"]
+        materials_ms += step["materials_ms"]
+        updated_verts += step["updated_verts"]
+        if step["mesh_obj"] is not None:
+            updated_objects.append(step["mesh_obj"])
 
     all_meshes = iter_world_mesh_children(root)
     total_verts = sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None))
@@ -722,6 +776,7 @@ __all__ = [
     "clear_flat_unified_children",
     "extract_merged_storage_from_root",
     "extract_world_point_cloud",
+    "ingest_single_region",
     "sync_region_clouds_from_session",
     "sync_regions_to_blender",
     "apply_region_meshes_delta",

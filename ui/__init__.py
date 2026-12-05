@@ -62,6 +62,10 @@ from .panel_voxel_storage import (
     register as register_panel_voxel_storage,
     unregister as unregister_panel_voxel_storage,
 )
+from .panel_meshing import (
+    register as register_panel_meshing,
+    unregister as unregister_panel_meshing,
+)
 from .panel_save import (
     register as register_panel_save,
     unregister as unregister_panel_save,
@@ -126,6 +130,7 @@ def register():
     register_panel_biome()
     register_panel_sync()
     register_panel_voxel_storage()
+    register_panel_meshing()
     register_panel_save()
     register_menu_import()
     register_menu_export()
@@ -135,6 +140,7 @@ def unregister():
     unregister_menu_export()
     unregister_menu_import()
     unregister_panel_save()
+    unregister_panel_meshing()
     unregister_panel_voxel_storage()
     unregister_panel_sync()
     unregister_panel_biome()

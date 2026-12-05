@@ -152,6 +152,8 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
             )
             v_count, f_count = res["vertex_count"], res["face_count"]
             write_meshing_options_to_object(target_root, flags, log=logger)
+            from .meshing_props import sync_object_meshing_props
+            sync_object_meshing_props(target_root, flags, clear_dirty=True)
             for m_obj in res["mesh_objects"]:
                 write_meshing_options_to_object(m_obj, flags, log=logger)
             props = getattr(target_root, "mozi_sync", None) or (getattr(context.scene, "mozi_sync", None) if hasattr(context, "scene") else None)
@@ -203,8 +205,12 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
             clean_unused_slots=True,
         )
         write_meshing_options_to_object(world_obj, flags, log=logger)
+        from .meshing_props import sync_object_meshing_props
         if target_root is not None:
             write_meshing_options_to_object(target_root, flags, log=logger)
+            sync_object_meshing_props(target_root, flags, clear_dirty=True)
+        else:
+            sync_object_meshing_props(world_obj, flags, clear_dirty=True)
         root_obj = target_root or world_obj
         props = getattr(root_obj, "mozi_sync", None) or (getattr(context.scene, "mozi_sync", None) if hasattr(context, "scene") else None)
         info_suffix = " (Assets Hot-Reloaded)" if (did_precompile or did_reload) else ""
@@ -308,6 +314,8 @@ def _handle_cloud_success(
         )
 
         write_meshing_options_to_object(root_container, flags, log=logger)
+        from .meshing_props import sync_object_meshing_props
+        sync_object_meshing_props(root_container, flags, clear_dirty=True)
         for m_obj in res["mesh_objects"]:
             write_meshing_options_to_object(m_obj, flags, log=logger)
         for props_attr in ("mozi_save", "mozi_sync"):
@@ -427,8 +435,12 @@ def _handle_cloud_success(
     mat_ms = (time.perf_counter() - t0_mat) * 1000.0
 
     write_meshing_options_to_object(world_mesh_obj, flags, log=logger)
+    from .meshing_props import sync_object_meshing_props
     if root_container is not None:
         write_meshing_options_to_object(root_container, flags, log=logger)
+        sync_object_meshing_props(root_container, flags, clear_dirty=True)
+    else:
+        sync_object_meshing_props(world_mesh_obj, flags, clear_dirty=True)
         for props_attr in ("mozi_save", "mozi_sync"):
             props = getattr(root_container, props_attr, None)
             if props is not None and hasattr(props, "weld_mode"):

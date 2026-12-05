@@ -22,15 +22,10 @@ from ..point_cloud.dirty_tracker import mark_cloud_clean, suppress_cloud_dirty_t
 from ..point_cloud.hierarchy import setup_voxel_mask_modifier
 from ..progress import BlenderProgressReporter
 from .regions import (
-    ROLE_CLOUD_GROUP,
-    ROLE_MESH_GROUP,
     clear_flat_unified_children,
-    find_group_empty,
-    get_or_create_region_cloud,
-    get_or_create_region_mesh,
-    get_region_coord,
+    ingest_single_region,
     iter_world_mesh_children,
-    remove_object_and_data,
+    prune_stale_regions,
 )
 
 logger = logging.getLogger("MoziToolKit.World.Streamer")
@@ -101,66 +96,32 @@ class RegionStreamSession:
         rx, rz = int(coord[0]), int(coord[1])
         self.seen_coords.add((rx, rz))
 
-        if mesh_data is not None and getattr(mesh_data, "vertex_count", 0) > 0:
-            region_obj = get_or_create_region_mesh(
-                self.root,
-                rx,
-                rz,
-                collection=self.collection,
-                geometry_origin=self.geometry_origin,
-                container_type=self.container_type,
-            )
-            t_in = time.perf_counter()
-            inject_mesh_data(
-                mesh_data,
-                region_obj.data,
-                update_topology=True,
-                update_normals=False,
-                skip_string_attributes=self.skip_string_attributes,
-            )
-            self.inject_ms += (time.perf_counter() - t_in) * 1000.0
-
-            t_mat = time.perf_counter()
-            if self.custom_material_binder is not None:
-                self.custom_material_binder(region_obj, mesh_data)
-            else:
-                used_chunk_ids = mesh_data.used_materials()
-                dyn_atlases = self.dynamic_entity_atlases
-                if dyn_atlases is None:
-                    dyn_atlases = resolve_dynamic_entity_atlases(mesh_data)
-                materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
-                ensure_world_materials(
-                    region_obj,
-                    prefs=self.prefs,
-                    atlas=self.atlas,
-                    used_chunk_ids=used_chunk_ids,
-                    dynamic_entity_atlases=dyn_atlases,
-                    clean_unused_slots=self.clean_unused_slots,
-                    material_indices_are_slots=materials_are_slots,
-                    expected_fingerprint=self.expected_fingerprint,
-                    face_materials_mv=mesh_data.face_materials_memoryview(),
-                    material_indices_are_raw_chunk_ids=not materials_are_slots,
-                )
-            self.materials_ms += (time.perf_counter() - t_mat) * 1000.0
-            self.mesh_objects.append(region_obj)
-
-        if self.sync_point_cloud and cloud_data is not None and len(cloud_data) > 0:
-            cloud_obj = get_or_create_region_cloud(
-                self.root,
-                rx,
-                rz,
-                collection=self.collection,
-                geometry_origin=self.geometry_origin,
-            )
-            with suppress_cloud_dirty_tracking():
-                inject_voxel_point_cloud(cloud_obj, cloud_data)
-                setup_voxel_mask_modifier(
-                    cloud_obj,
-                    initial_hidden=self.initial_cloud_hidden,
-                    force_update=True,
-                )
-                mark_cloud_clean(cloud_obj)
-            self.cloud_objects.append(cloud_obj)
+        step = ingest_single_region(
+            self.root,
+            rx,
+            rz,
+            mesh_data=mesh_data,
+            cloud_data=cloud_data,
+            sync_mesh=True,
+            sync_point_cloud=self.sync_point_cloud,
+            prefs=self.prefs,
+            atlas=self.atlas,
+            dynamic_entity_atlases=self.dynamic_entity_atlases,
+            collection=self.collection,
+            geometry_origin=self.geometry_origin,
+            container_type=self.container_type,
+            clean_unused_slots=self.clean_unused_slots,
+            expected_fingerprint=self.expected_fingerprint,
+            skip_string_attributes=self.skip_string_attributes,
+            initial_cloud_hidden=self.initial_cloud_hidden,
+            custom_material_binder=self.custom_material_binder,
+        )
+        self.inject_ms += step["inject_ms"]
+        self.materials_ms += step["materials_ms"]
+        if step["mesh_obj"] is not None:
+            self.mesh_objects.append(step["mesh_obj"])
+        if step["cloud_obj"] is not None:
+            self.cloud_objects.append(step["cloud_obj"])
 
     def _finalize(self) -> Dict[str, Any]:
         self.finished = True
@@ -175,19 +136,12 @@ class RegionStreamSession:
 
         # Prune stale regions not present in the completed stream
         if not self.cancelled:
-            mg = find_group_empty(self.root, ROLE_MESH_GROUP)
-            if mg is not None:
-                for ch in list(getattr(mg, "children", [])):
-                    c = get_region_coord(ch)
-                    if c is not None and c not in self.seen_coords:
-                        remove_object_and_data(ch)
-            if self.sync_point_cloud:
-                cg = find_group_empty(self.root, ROLE_CLOUD_GROUP)
-                if cg is not None:
-                    for ch in list(getattr(cg, "children", [])):
-                        c = get_region_coord(ch)
-                        if c is not None and c not in self.seen_coords:
-                            remove_object_and_data(ch)
+            prune_stale_regions(
+                self.root,
+                self.seen_coords,
+                prune_meshes=True,
+                prune_clouds=self.sync_point_cloud,
+            )
 
         all_meshes = iter_world_mesh_children(self.root)
         total_verts = sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None))

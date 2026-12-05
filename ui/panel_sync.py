@@ -16,7 +16,6 @@ from ..utils.world.sync_container import (
     find_world_mesh_child,
     find_voxel_cloud_child,
 )
-from ..operators.common import draw_meshing_options
 from ..operators.sync.properties import (
     NO_IPC_INSTANCE_ID,
     get_active_sync_container,
@@ -242,48 +241,12 @@ def _draw_live_sync_content(layout: bpy.types.UILayout, context: bpy.types.Conte
             col_m.label(text=_format_sync_info(props.last_update_info), icon='INFO')
 
         row_reb = box_geo.row(align=True)
-        if getattr(props, "meshing_dirty", False):
+        meshing_p = getattr(root_obj, "mozi_meshing", None)
+        if getattr(props, "meshing_dirty", False) or (meshing_p is not None and getattr(meshing_p, "is_dirty", False)):
             row_reb.alert = True
         row_reb.context_pointer_set("active_object", root_obj)
         op_reb = row_reb.operator("mozi.rebuild_mesh", text=tr("Rebuild Mesh"), icon='FILE_REFRESH')
         op_reb.target_container = root_obj.name
-
-    # 4.5. Per-Container Meshing Settings (Collapsible, SSOT)
-    if hasattr(props, "show_meshing_settings"):
-        box_mesh_cfg = layout.box()
-        row_m_toggle = box_mesh_cfg.row(align=True)
-        icon_fold = 'DISCLOSURE_TRI_DOWN' if props.show_meshing_settings else 'DISCLOSURE_TRI_RIGHT'
-        row_m_toggle.prop(
-            props,
-            "show_meshing_settings",
-            text=tr("Meshing Settings"),
-            icon=icon_fold,
-            toggle=True,
-        )
-        if getattr(props, "meshing_dirty", False):
-            row_m_toggle.label(text=tr("Modified"), icon='COLOR')
-
-        if props.show_meshing_settings:
-            col_m_cfg = box_mesh_cfg.column(align=True)
-            draw_meshing_options(
-                col_m_cfg,
-                props,
-                compact=True,
-                in_box=False,
-                show_force=False,
-            )
-            if getattr(props, "meshing_dirty", False):
-                box_m_notice = col_m_cfg.box()
-                box_m_notice.alert = True
-                box_m_notice.label(
-                    text=tr("Settings modified. Rebuild Mesh to apply changes."),
-                    icon='INFO',
-                )
-                if props.has_selection:
-                    row_m_reb = box_m_notice.row(align=True)
-                    row_m_reb.context_pointer_set("active_object", root_obj)
-                    op_m_reb = row_m_reb.operator("mozi.rebuild_mesh", text=tr("Rebuild Mesh"), icon='FILE_REFRESH')
-                    op_m_reb.target_container = root_obj.name
 
     # 5. Delta Update Log
     if len(props.delta_history) > 0:

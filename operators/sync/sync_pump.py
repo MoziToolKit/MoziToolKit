@@ -94,6 +94,7 @@ def stop_sync_timer() -> None:
             except Exception as e:
                 logger.debug("Failed to unregister sync timer: %s", e)
     _PENDING_REGION_QUEUE.clear()
+    _PENDING_CLOUD_QUEUE.clear()
     _PENDING_REGION_RC = 0
     _PENDING_REGION_GEN = 0
     _PENDING_REGION_FULL_SYNC_SEEN = None
@@ -178,10 +179,22 @@ def _get_active_props(context: Optional[bpy.types.Context] = None, root_containe
 
 
 _PENDING_REGION_QUEUE: dict[Any, Any] = {}
+_PENDING_CLOUD_QUEUE: list[tuple[int, int]] = []
 _PENDING_REGION_RC: int = 0
 _PENDING_REGION_GEN: int = 0
 _PENDING_REGION_FULL_SYNC_SEEN: Optional[set[Any]] = None
 _PENDING_REGION_NEEDS_PRUNE: bool = False
+
+
+def _enqueue_region_cloud_sync(active_container: Any, session: Any, rc: int) -> None:
+    """Prunes stale region clouds immediately and queues active coords for frame-budgeted ingestion."""
+    from ...utils.world.regions import clear_flat_unified_children, prune_stale_regions
+
+    clear_flat_unified_children(active_container, clear_meshes=False, clear_clouds=True)
+    active_coords = [(int(c[0]), int(c[1])) for c in session.active_regions(int(rc))]
+    prune_stale_regions(active_container, active_coords, prune_meshes=False, prune_clouds=True)
+    _PENDING_CLOUD_QUEUE.clear()
+    _PENDING_CLOUD_QUEUE.extend(active_coords)
 
 
 def _sync_timer_tick() -> Optional[float]:
@@ -543,15 +556,12 @@ def _sync_timer_tick() -> Optional[float]:
 
             if needs_voxel_sync:
                 try:
-                    from ...utils.world.regions import sync_region_clouds_from_session
-                    sync_region_clouds_from_session(
-                        active_container, session, rc, geometry_origin=ORIGIN_SYNC_WORLD, initial_hidden=True
-                    )
+                    _enqueue_region_cloud_sync(active_container, session, rc)
                     storage = session.get_storage()
                     if storage is not None:
                         _register_sync_biome_storage(active_container, storage, "stream finished")
                 except Exception as exc:
-                    logger.debug("Failed syncing Live Sync region point clouds: %s", exc)
+                    logger.debug("Failed queuing Live Sync region point clouds: %s", exc)
         except Exception as e:
             logger.error("Failed to inject RegionMeshes into Blender for container '%s': %s", active_container.name, e)
             _PENDING_REGION_QUEUE.clear()
@@ -609,11 +619,7 @@ def _sync_timer_tick() -> Optional[float]:
         try:
             rc = getattr(session, "region_chunks", 0) or 0
             if rc >= 1:
-                from ...utils.world.regions import sync_region_clouds_from_session
-                from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
-                sync_region_clouds_from_session(
-                    active_container, session, rc, geometry_origin=ORIGIN_SYNC_WORLD, initial_hidden=True
-                )
+                _enqueue_region_cloud_sync(active_container, session, rc)
             storage = session.get_storage()
             if storage is not None:
                 if rc < 1:
@@ -694,6 +700,34 @@ def _sync_timer_tick() -> Optional[float]:
         _PENDING_REGION_FULL_SYNC_SEEN = None
         _PENDING_REGION_NEEDS_PRUNE = False
 
+    # Frame-budgeted progressive point cloud ingestion for Live Sync (prevents freezing
+    # Blender when syncing 35+ region point clouds on STREAM_FINISHED or delta updates).
+    if not _PENDING_REGION_QUEUE and _PENDING_CLOUD_QUEUE and active_container is not None and session is not None:
+        try:
+            from ...utils.world.regions import ingest_single_region
+            from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
+
+            rc_cloud = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 4) or 4)
+            t_cloud_budget = time.perf_counter()
+            while _PENDING_CLOUD_QUEUE:
+                rx, rz = _PENDING_CLOUD_QUEUE.pop(0)
+                c_data = session.extract_region_point_cloud(rx, rz, rc_cloud)
+                ingest_single_region(
+                    active_container,
+                    rx,
+                    rz,
+                    cloud_data=c_data,
+                    sync_mesh=False,
+                    sync_point_cloud=True,
+                    geometry_origin=ORIGIN_SYNC_WORLD,
+                    initial_cloud_hidden=True,
+                )
+                if (time.perf_counter() - t_cloud_budget) >= 0.012:
+                    break
+        except Exception as exc:
+            logger.debug("Failed progressive Live Sync region cloud tick: %s", exc)
+            _PENDING_CLOUD_QUEUE.clear()
+
     if needs_voxel_sync and active_container is not None and session is not None:
         try:
             s_uuid = getattr(session, "server_uuid", "") or ""
@@ -737,11 +771,7 @@ def _sync_timer_tick() -> Optional[float]:
                 if storage_non_empty > 0 and (non_empty_count == 0 or storage_non_empty >= non_empty_count):
                     rc = getattr(session, "region_chunks", 0) or 0
                     if rc >= 1:
-                        from ...utils.world.regions import sync_region_clouds_from_session
-                        from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
-                        sync_region_clouds_from_session(
-                            active_container, session, rc, geometry_origin=ORIGIN_SYNC_WORLD, initial_hidden=True
-                        )
+                        _enqueue_region_cloud_sync(active_container, session, rc)
                     else:
                         from ...utils.point_cloud import ensure_voxel_child_cloud
                         ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)

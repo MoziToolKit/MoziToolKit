@@ -366,16 +366,25 @@ class TestSaveProperties(unittest.TestCase):
         self.assertIn("dimension", prop_names2)
         self.assertIn("min_coord", prop_names2)
         self.assertIn("max_coord", prop_names2)
-        self.assertIn("enable_ao", prop_names2)
-        self.assertIn("mesh_fluids", prop_names2)
-        self.assertIn("weld_mode", prop_names2)
-        self.assertIn("origin_centered", prop_names2)
-        self.assertIn("enable_ctm", prop_names2)
-        self.assertIn("enable_animated_textures", prop_names2)
 
         op_ids = [op[0] for op in layout2.all_operators()]
         self.assertIn("mozi.save_reset_settings", op_ids)
         self.assertIn("mozi.refresh_save_mesh", op_ids)
+
+        # 3. Meshing options live in the standalone SSOT Meshing Settings panel
+        from MoziToolKit.ui.panel_meshing import MOZI_PT_view3d_meshing_options
+
+        layout3 = _DummyLayout()
+        panel_stub = types.SimpleNamespace(layout=layout3)
+        MOZI_PT_view3d_meshing_options.draw(panel_stub, ctx)
+        mesh_prop_names = [p[1] for p in layout3.all_props()]
+        self.assertIn("enable_ao", mesh_prop_names)
+        self.assertIn("mesh_fluids", mesh_prop_names)
+        self.assertIn("weld_mode", mesh_prop_names)
+        self.assertIn("region_chunks", mesh_prop_names)
+        self.assertIn("origin_centered", mesh_prop_names)
+        self.assertIn("enable_ctm", mesh_prop_names)
+        self.assertIn("enable_animated_textures", mesh_prop_names)
 
 
 if __name__ == "__main__":

@@ -1184,6 +1184,10 @@ translations_dict = {
         ('*', 'Click OK to execute Adaptive Pixel Split.'): '再次点击“确定”以正式执行自适应像素切分。',
         ('*', 'Last warning before modifying mesh topology.'): '修改网格拓扑前的最后一次安全提示。',
         ('*', 'Adaptive Pixel Split requires 3-step confirmation for UV pixel span'): '当前 UV 像素跨度需要三次确认后才可执行自适应像素切分',
+
+        # --- Startup Session Sync State ---
+        ('*', 'Session Initialized'): '会话已初始化',
+        ('*', 'Tracks whether preferences were synced from ConfigManager in this Blender session'): '跟踪当前 Blender 会话是否已从 ConfigManager 同步偏好设置',
     }
 }
 

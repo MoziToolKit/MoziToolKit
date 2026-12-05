@@ -440,6 +440,19 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
     try:
         sync_pump.stop_sync_timer()
 
+        def _drain_sync_ticks(max_ticks: int = 64) -> None:
+            pump = sync_pump._REGION_PUMP
+            for _ in range(max_ticks):
+                sync_pump._sync_timer_tick()
+                session = active_session[0]
+                has_events = bool(getattr(session, "events_per_tick", None))
+                if not pump.mesh_queue and not pump.cloud_queue and not has_events:
+                    return
+            raise AssertionError(
+                f"Sync pump did not drain within {max_ticks} ticks "
+                f"(meshes={len(pump.mesh_queue)}, clouds={len(pump.cloud_queue)})"
+            )
+
         # Phase 1: Large selection (3 regions)
         large_regions = {c: w_large.assemble_region(c[0], c[1], 4) for c in w_large.active_regions(4)}
         active_session[0] = _StubSyncSession(
@@ -458,7 +471,7 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
                 ],
             ],
         )
-        sync_pump._sync_timer_tick()
+        _drain_sync_ticks()
         assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0)}
         assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0), (1, 0), (2, 0)}
 
@@ -483,8 +496,7 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
                 ],
             ],
         )
-        sync_pump._sync_timer_tick()
-        sync_pump._sync_timer_tick()
+        _drain_sync_ticks()
         assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0)}
         assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0)}
 
@@ -505,7 +517,7 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
                 ],
             ],
         )
-        sync_pump._sync_timer_tick()
+        _drain_sync_ticks()
         assert iter_world_mesh_children(root) == []
         assert iter_world_cloud_children(root) == []
     finally:

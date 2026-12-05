@@ -10,6 +10,7 @@ import bpy
 
 from MoziToolKit.operators.op_pixel_split import MOZI_OT_adaptive_pixel_split
 from MoziToolKit.operators.op_uv import MOZI_OT_repair_fluid_uv
+from MoziToolKit.utils.compat import ensure_material_node_tree
 from MoziToolKit.utils.mesh.ownership import (
     ORIGIN_POINT_CLOUD,
     ORIGIN_SAVE,
@@ -47,7 +48,8 @@ def _create_quad_object(name: str, uv_bounds=(0.0, 0.0, 1.0, 1.0), tex_size=None
         w, h = tex_size
         img = bpy.data.images.new(f"{name}_Img", width=w, height=h)
         mat = bpy.data.materials.new(f"{name}_Mat")
-        nodes = mat.node_tree.nodes
+        node_tree = ensure_material_node_tree(mat)
+        nodes = node_tree.nodes
         tex_node = nodes.new("ShaderNodeTexImage")
         tex_node.image = img
         nodes.active = tex_node

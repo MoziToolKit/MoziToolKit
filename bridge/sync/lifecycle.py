@@ -11,7 +11,7 @@ import logging
 import sys
 from typing import Any, Dict, Optional, Tuple
 
-from ..meshing_options import MESHING_OPTION_KEYS, resolve_meshing_options
+from ..meshing_options import MESHING_OPTION_KEYS, parse_region_chunks, resolve_meshing_options
 from ..network import ONLINE_ACCESS_DENIED_MESSAGE, is_online_access_allowed
 from ..world.mesher import build_mesher_config
 
@@ -208,6 +208,8 @@ class SyncLifecycleMixin:
                 unknown_block_strategy=unknown_strategy,
             )
             self._session.hot_reload(new_config, self._model_db)
+            rc = parse_region_chunks(resolved.get("region_chunks", "4"), default=0)
+            self.set_region_chunks(rc)
             return True
         except Exception as e:
             logger.warning("Failed hot-reloading Live Sync meshing config: %s", e)
@@ -234,6 +236,7 @@ class SyncLifecycleMixin:
         origin_centered: Optional[bool] = None,
         enable_ctm: Optional[bool] = None,
         enable_greedy_meshing: Optional[bool] = None,
+        region_chunks: Optional[Any] = None,
     ) -> bool:
         """Starts the background LiveSync client thread connecting to `url` (`ws://` or `ipc://`)."""
         is_ipc = isinstance(url, str) and url.strip().lower().startswith("ipc://")
@@ -274,6 +277,11 @@ class SyncLifecycleMixin:
             if self._session is not None:
                 try:
                     self._session.hot_reload(config, model_db)
+                    rc = parse_region_chunks(
+                        region_chunks if region_chunks is not None else self._config_params.get("region_chunks", "4"),
+                        default=0,
+                    )
+                    self.set_region_chunks(rc)
                     if self._skin_cache_dir:
                         try:
                             self._session.set_skin_cache_dir(self._skin_cache_dir)
@@ -295,6 +303,11 @@ class SyncLifecycleMixin:
                 culler=culler,
                 model_db=model_db,
             )
+            rc = parse_region_chunks(
+                region_chunks if region_chunks is not None else self._config_params.get("region_chunks", "4"),
+                default=0,
+            )
+            self.set_region_chunks(rc)
             if self._skin_cache_dir:
                 try:
                     self._session.set_skin_cache_dir(self._skin_cache_dir)
@@ -345,6 +358,7 @@ class SyncLifecycleMixin:
         origin_centered: Optional[bool] = None,
         enable_ctm: Optional[bool] = None,
         enable_greedy_meshing: Optional[bool] = None,
+        region_chunks: Optional[Any] = None,
     ) -> bool:
         """
         Starts the LiveSync client using cached handshake parameters for 0ms zero-rebuild reconnect.
@@ -399,6 +413,11 @@ class SyncLifecycleMixin:
             if self._session is not None:
                 try:
                     self._session.hot_reload(config, model_db)
+                    rc = parse_region_chunks(
+                        region_chunks if region_chunks is not None else self._config_params.get("region_chunks", "4"),
+                        default=0,
+                    )
+                    self.set_region_chunks(rc)
                     if self._skin_cache_dir:
                         try:
                             self._session.set_skin_cache_dir(self._skin_cache_dir)
@@ -420,6 +439,11 @@ class SyncLifecycleMixin:
                 culler=culler,
                 model_db=model_db,
             )
+            rc = parse_region_chunks(
+                region_chunks if region_chunks is not None else self._config_params.get("region_chunks", "4"),
+                default=0,
+            )
+            self.set_region_chunks(rc)
             if self._skin_cache_dir:
                 try:
                     self._session.set_skin_cache_dir(self._skin_cache_dir)

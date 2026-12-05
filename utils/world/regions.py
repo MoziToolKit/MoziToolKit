@@ -29,6 +29,10 @@ from ...bridge.point_cloud import extract_voxel_point_cloud, inject_voxel_point_
 from ...bridge.world import resolve_dynamic_entity_atlases
 from ..materials.builder.world_binding import ensure_world_materials
 from ..mesh.ownership import stamp_geometry_origin
+from ..point_cloud.dirty_tracker import (
+    mark_cloud_clean,
+    suppress_cloud_dirty_tracking,
+)
 from ..point_cloud.hierarchy import setup_voxel_mask_modifier
 
 logger = logging.getLogger("MoziToolKit.World.Regions")
@@ -235,6 +239,8 @@ def get_or_create_region_cloud(
 
     obj_name = f"{root.name}_Cloud_R_{rx}_{rz}"
     b_mesh = bpy.data.meshes.new(obj_name)
+    _safe_set(b_mesh, "mtk_is_voxel_cloud", True)
+    _safe_set(b_mesh, "mtk:is_voxel_cloud", True)
     obj = bpy.data.objects.new(obj_name, b_mesh)
     obj.parent = cloud_group
     obj.location = (0.0, 0.0, 0.0)
@@ -478,12 +484,14 @@ def sync_regions_to_blender(
                     collection=collection,
                     geometry_origin=geometry_origin,
                 )
-                inject_voxel_point_cloud(cloud_obj, cloud_data)
-                setup_voxel_mask_modifier(
-                    cloud_obj,
-                    initial_hidden=initial_cloud_hidden,
-                    force_update=True,
-                )
+                with suppress_cloud_dirty_tracking():
+                    inject_voxel_point_cloud(cloud_obj, cloud_data)
+                    setup_voxel_mask_modifier(
+                        cloud_obj,
+                        initial_hidden=initial_cloud_hidden,
+                        force_update=True,
+                    )
+                    mark_cloud_clean(cloud_obj)
                 cloud_objects.append(cloud_obj)
 
     total_ms = (time.perf_counter() - t0_inject) * 1000.0
@@ -498,6 +506,169 @@ def sync_regions_to_blender(
         "materials_ms": materials_ms,
         "total_ms": total_ms,
     }
+
+
+def apply_region_meshes_delta(
+    root: Any,
+    regions_dict: Dict[Tuple[int, int], Optional[Any]],
+    region_chunks: int,
+    *,
+    is_full_sync: bool = False,
+    prefs: Optional[Any] = None,
+    atlas: Optional[Any] = None,
+    session: Optional[Any] = None,
+    geometry_origin: Optional[str] = None,
+    container_type: str = "SYNC",
+    clean_unused_slots: bool = False,
+    expected_fingerprint: Optional[str] = None,
+    skip_string_attributes: bool = True,
+) -> Dict[str, Any]:
+    """
+    Incrementally applies a `(rx, rz) -> Optional[MeshData]` delta batch to `root`'s MESH_GROUP.
+
+    - When `is_full_sync=True`: clears any old flat unified mesh and prunes stale region objects
+      not present in `regions_dict`.
+    - When `is_full_sync=False` (in-game 1-block Live Sync edit): ONLY injects/updates the
+      1~2 affected region objects listed in `regions_dict`, leaving all other regions untouched.
+    """
+    if is_full_sync:
+        clear_flat_unified_children(root, clear_meshes=True, clear_clouds=False)
+        mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+        if mesh_group is not None:
+            active_set = {
+                (int(c[0]), int(c[1]))
+                for c, m in regions_dict.items()
+                if m is not None and getattr(m, "vertex_count", 0) > 0
+            }
+            for ch in list(getattr(mesh_group, "children", [])):
+                coord = get_region_coord(ch)
+                if coord is not None and coord not in active_set:
+                    remove_object_and_data(ch)
+
+    inject_ms = 0.0
+    materials_ms = 0.0
+    updated_objects: List[Any] = []
+    updated_verts = 0
+
+    for raw_coord, mesh_data in regions_dict.items():
+        rx, rz = int(raw_coord[0]), int(raw_coord[1])
+        if mesh_data is None or getattr(mesh_data, "vertex_count", 0) == 0:
+            mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+            if mesh_group is not None:
+                for ch in list(getattr(mesh_group, "children", [])):
+                    if get_region_coord(ch) == (rx, rz):
+                        remove_object_and_data(ch)
+            continue
+
+        region_obj = get_or_create_region_mesh(
+            root,
+            rx,
+            rz,
+            geometry_origin=geometry_origin,
+            container_type=container_type,
+        )
+        t_in = time.perf_counter()
+        inject_mesh_data(
+            mesh_data,
+            region_obj.data,
+            update_topology=True,
+            update_normals=False,
+            skip_string_attributes=skip_string_attributes,
+        )
+        inject_ms += (time.perf_counter() - t_in) * 1000.0
+        updated_verts += int(getattr(mesh_data, "vertex_count", 0))
+
+        t_mat = time.perf_counter()
+        used_chunk_ids = mesh_data.used_materials()
+        dyn_atlases = resolve_dynamic_entity_atlases(mesh_data, session)
+        materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+        ensure_world_materials(
+            region_obj,
+            prefs=prefs,
+            atlas=atlas,
+            used_chunk_ids=used_chunk_ids,
+            dynamic_entity_atlases=dyn_atlases,
+            clean_unused_slots=clean_unused_slots,
+            material_indices_are_slots=materials_are_slots,
+            expected_fingerprint=expected_fingerprint,
+            face_materials_mv=mesh_data.face_materials_memoryview(),
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
+        )
+        materials_ms += (time.perf_counter() - t_mat) * 1000.0
+        updated_objects.append(region_obj)
+
+    all_meshes = iter_world_mesh_children(root)
+    total_verts = sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None))
+    total_faces = sum(len(m.data.polygons) for m in all_meshes if getattr(m, "data", None))
+    return {
+        "updated_objects": updated_objects,
+        "updated_count": len(updated_objects),
+        "updated_verts": updated_verts,
+        "region_count": len(all_meshes),
+        "vertex_count": total_verts,
+        "face_count": total_faces,
+        "inject_ms": inject_ms,
+        "materials_ms": materials_ms,
+    }
+
+
+def try_incremental_region_cloud_rebuild(
+    root: Any,
+    session_key: str,
+    region_chunks: int,
+    *,
+    context: Optional[Any] = None,
+    prefs: Optional[Any] = None,
+    atlas: Optional[Any] = None,
+    expected_fingerprint: Optional[str] = None,
+    geometry_origin: Optional[str] = None,
+    container_type: str = "SAVE",
+) -> Optional[Dict[str, Any]]:
+    """
+    Fast path for offline Region rebuild when a warm `VoxelWorld` already resides in
+    `_WORLD_SESSIONS[session_key]` and only a subset of region point clouds were edited.
+
+    Returns a stats dict when incremental rebuild succeeded, or `None` to fall back to
+    full cold-start extraction (e.g. after reopening a `.blend` file or changing options).
+    """
+    from ...bridge.world.session import _WORLD_SESSIONS
+    from ..point_cloud.dirty_tracker import collect_dirty_region_clouds
+
+    cached_world = _WORLD_SESSIONS.get(session_key)
+    if cached_world is None or not hasattr(cached_world, "replace_region_from_point_cloud"):
+        return None
+
+    dirty_clouds = collect_dirty_region_clouds(root, context=context)
+    if not dirty_clouds:
+        return None
+
+    t0 = time.perf_counter()
+    for (rx, rz), c_obj in dirty_clouds:
+        cloud_data = extract_voxel_point_cloud(c_obj)
+        if cloud_data is None:
+            return None
+        cached_world.replace_region_from_point_cloud(rx, rz, region_chunks, cloud_data)
+
+    updated_regions = cached_world.rebuild_dirty_regions(region_chunks)
+    core_ms = (time.perf_counter() - t0) * 1000.0
+
+    res = apply_region_meshes_delta(
+        root,
+        updated_regions,
+        region_chunks,
+        is_full_sync=False,
+        prefs=prefs,
+        atlas=atlas,
+        geometry_origin=geometry_origin,
+        container_type=container_type,
+        clean_unused_slots=True,
+        expected_fingerprint=expected_fingerprint,
+    )
+    for _, c_obj in dirty_clouds:
+        mark_cloud_clean(c_obj)
+    res["core_ms"] = core_ms
+    res["dirty_clouds_count"] = len(dirty_clouds)
+    return res
 
 
 __all__ = [
@@ -519,4 +690,6 @@ __all__ = [
     "clear_flat_unified_children",
     "extract_merged_storage_from_root",
     "sync_regions_to_blender",
+    "apply_region_meshes_delta",
+    "try_incremental_region_cloud_rebuild",
 ]

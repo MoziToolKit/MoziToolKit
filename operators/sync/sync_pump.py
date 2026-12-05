@@ -244,6 +244,7 @@ def _sync_timer_tick() -> Optional[float]:
 
     latest_world_mesh = None
     latest_generation = 0
+    latest_region_batch = None
     needs_voxel_sync = False
     terminal_status: Optional[str] = None
 
@@ -256,6 +257,27 @@ def _sync_timer_tick() -> Optional[float]:
             # Coalesce: only keep newest mesh to prevent Blender event queue choke and OOM
             latest_world_mesh = ev.get("mesh")
             latest_generation = ev.get("generation", 0)
+            continue
+
+        if ev_type == "REGION_MESHES_READY":
+            ev_rc = int(ev.get("region_chunks", 0) or 0)
+            ev_full = bool(ev.get("is_full_sync", False))
+            ev_gen = int(ev.get("generation", 0) or 0)
+            ev_regions = ev.get("regions") or {}
+            if latest_region_batch is None or latest_region_batch["region_chunks"] != ev_rc:
+                latest_region_batch = {
+                    "region_chunks": ev_rc,
+                    "is_full_sync": ev_full,
+                    "generation": ev_gen,
+                    "regions": dict(ev_regions),
+                }
+            else:
+                if ev_full:
+                    latest_region_batch["regions"] = dict(ev_regions)
+                    latest_region_batch["is_full_sync"] = True
+                else:
+                    latest_region_batch["regions"].update(ev_regions)
+                latest_region_batch["generation"] = max(latest_region_batch["generation"], ev_gen)
             continue
 
         if ev_type == "STATUS_CHANGE":
@@ -381,7 +403,99 @@ def _sync_timer_tick() -> Optional[float]:
             _sync_prop("connection_status", native_status)
         _sync_prop("is_connected", bool(getattr(session, "is_connected", False)))
 
-    if latest_world_mesh is not None:
+    if latest_region_batch is not None:
+        try:
+            curr_gen_raw = _safe_get_custom_prop(active_container, "mtk:client_generation", 0)
+            curr_gen = int(curr_gen_raw) if isinstance(curr_gen_raw, (int, float)) else 0
+            batch_gen = int(latest_region_batch["generation"])
+            if batch_gen >= curr_gen:
+                regions_dict = latest_region_batch["regions"]
+                rc = int(latest_region_batch["region_chunks"])
+                is_full = bool(latest_region_batch["is_full_sync"])
+
+                # Record Rust profile from the first non-None region mesh if present
+                for m in regions_dict.values():
+                    if m is not None and getattr(m, "profile", None) is not None:
+                        try:
+                            from ...bridge.diagnostics import record_operation_profile
+                            record_operation_profile("Live Sync Region", m.profile)
+                        except Exception:
+                            pass
+                        break
+
+                from ...utils.world.regions import apply_region_meshes_delta
+                from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
+
+                expected_fp = getattr(session, "manifest_fingerprint", None)
+                res = apply_region_meshes_delta(
+                    active_container,
+                    regions_dict,
+                    rc,
+                    is_full_sync=is_full,
+                    atlas=getattr(session, "atlas", None),
+                    session=session,
+                    geometry_origin=ORIGIN_SYNC_WORLD,
+                    container_type="SYNC",
+                    clean_unused_slots=False,
+                    expected_fingerprint=expected_fp,
+                )
+
+                try:
+                    from ...bridge.diagnostics import append_stage_to_last_profile
+                    from ...bridge.mesh import get_last_injection_sub_stages
+                    append_stage_to_last_profile(
+                        "blender_mesh_injection",
+                        res["inject_ms"],
+                        res["updated_verts"],
+                        sub_stages=get_last_injection_sub_stages(),
+                    )
+                    append_stage_to_last_profile(
+                        "blender_material_binding",
+                        res["materials_ms"],
+                        res["updated_count"],
+                    )
+                except Exception:
+                    pass
+
+                if needs_voxel_sync:
+                    try:
+                        from ...utils.world.regions import get_or_create_region_cloud
+                        from ...bridge.point_cloud import inject_voxel_point_cloud
+                        from ...utils.point_cloud.dirty_tracker import (
+                            mark_cloud_clean,
+                            suppress_cloud_dirty_tracking,
+                        )
+                        from ...utils.point_cloud.hierarchy import setup_voxel_mask_modifier
+                        with suppress_cloud_dirty_tracking():
+                            for rx, rz in session.active_regions(rc):
+                                c_data = session.extract_region_point_cloud(rx, rz, rc)
+                                if c_data is not None and len(c_data) > 0:
+                                    c_obj = get_or_create_region_cloud(
+                                        active_container, rx, rz, geometry_origin=ORIGIN_SYNC_WORLD
+                                    )
+                                    inject_voxel_point_cloud(c_obj, c_data)
+                                    setup_voxel_mask_modifier(c_obj, initial_hidden=True, force_update=True)
+                                    mark_cloud_clean(c_obj)
+                    except Exception as exc:
+                        logger.debug("Failed syncing Live Sync region point clouds: %s", exc)
+
+                _safe_set_custom_prop(active_container, "mtk:client_generation", batch_gen)
+                _safe_set_custom_prop(active_container, "mtk_region_chunks", str(rc))
+                v_count = res["vertex_count"]
+                f_count = res["face_count"]
+                _sync_prop("point_count", v_count)
+                _sync_prop("faces_count", f_count)
+                _sync_prop(
+                    "last_update_info",
+                    f"Updated {res['updated_count']}/{res['region_count']} region(s): {v_count:,} v, {f_count:,} f",
+                )
+                _sync_prop("is_streaming", False)
+                finish_progress_message(f"Regions ready ({res['region_count']} regions, {f_count:,} f)")
+        except Exception as e:
+            logger.error("Failed to inject RegionMeshes into Blender for container '%s': %s", active_container.name, e)
+        finally:
+            close_progress_reporter(delay_sec=1.5)
+    elif latest_world_mesh is not None:
         try:
             curr_gen_raw = _safe_get_custom_prop(active_container, "mtk:client_generation", 0)
             if isinstance(curr_gen_raw, (int, float)):

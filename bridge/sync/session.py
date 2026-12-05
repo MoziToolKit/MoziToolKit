@@ -121,6 +121,45 @@ class SyncBridgeSession(SyncLifecycleMixin):
         return 0
 
     @property
+    def region_chunks(self) -> int:
+        """Active macro-chunk region granularity (0 = Unified single mesh)."""
+        if self._session is not None and hasattr(self._session, "region_chunks"):
+            return int(self._session.region_chunks)
+        return int(self._config_params.get("_region_chunks_int", 0))
+
+    def set_region_chunks(self, region_chunks: int) -> None:
+        """Sets active macro-chunk region granularity on the native LiveSyncSession."""
+        rc = max(0, int(region_chunks))
+        self._config_params["_region_chunks_int"] = rc
+        if self._session is not None and hasattr(self._session, "set_region_chunks"):
+            self._session.set_region_chunks(rc)
+
+    def rebuild_sections_only(self) -> int:
+        """Re-meshes all non-empty sections into the native cache without unified assembly."""
+        if self._session is not None and hasattr(self._session, "rebuild_sections_only"):
+            return int(self._session.rebuild_sections_only())
+        return 0
+
+    def active_regions(self, region_chunks: int, center_chunk=None):
+        """Lists active `(rx, rz)` region coordinates from the native LiveSyncSession."""
+        if self._session is not None and hasattr(self._session, "active_regions"):
+            return self._session.active_regions(int(region_chunks), center_chunk)
+        return []
+
+    def assemble_region(self, rx: int, rz: int, region_chunks: int):
+        """Assembles a single `(rx, rz)` region mesh from the native LiveSyncSession."""
+        if self._session is not None and hasattr(self._session, "assemble_region"):
+            return self._session.assemble_region(int(rx), int(rz), int(region_chunks))
+        return None
+
+    def extract_region_point_cloud(self, rx: int, rz: int, region_chunks: int):
+        """Extracts a single `(rx, rz)` region point cloud from the native LiveSyncSession."""
+        if self._session is not None and hasattr(self._session, "extract_region_point_cloud"):
+            return self._session.extract_region_point_cloud(int(rx), int(rz), int(region_chunks))
+        return None
+        return 0
+
+    @property
     def server_uuid(self) -> str:
         """Server UUID in hex format."""
         if self._session is not None:

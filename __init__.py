@@ -40,6 +40,8 @@ def register():
     try:
         from .utils.materials.builder.atlas_refresh import register_undo_handlers
         register_undo_handlers()
+        from .utils.point_cloud.dirty_tracker import register_dirty_tracker
+        register_dirty_tracker()
     except Exception:
         pass
 
@@ -57,6 +59,8 @@ def unregister():
     try:
         from .utils.materials.builder.atlas_refresh import unregister_undo_handlers
         unregister_undo_handlers()
+        from .utils.point_cloud.dirty_tracker import unregister_dirty_tracker
+        unregister_dirty_tracker()
     except Exception:
         pass
 

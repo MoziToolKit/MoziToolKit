@@ -92,3 +92,69 @@ def test_region_hierarchy_sync_resolution_and_cloud_merge(monkeypatch):
         clear_region_groups(root, clear_meshes=True, clear_clouds=True)
         if root.name in bpy.data.objects:
             bpy.data.objects.remove(root, do_unlink=True)
+
+
+def test_incremental_region_delta_and_dirty_cloud_rebuild(monkeypatch):
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    import MoziToolKit.utils.world.regions as regions_mod
+    from MoziToolKit.bridge.world.session import _WORLD_SESSIONS
+    from MoziToolKit.utils.point_cloud.dirty_tracker import (
+        collect_dirty_region_clouds,
+        is_cloud_dirty,
+        mark_cloud_dirty,
+    )
+    from MoziToolKit.utils.world.regions import (
+        apply_region_meshes_delta,
+        get_region_coord,
+        try_incremental_region_cloud_rebuild,
+    )
+
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    storage = mtk.VoxelStorage()
+    storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
+    storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
+    cfg = mtk.MesherConfig(origin_centered=False)
+    world = mtk.VoxelWorld.from_storage(storage, config=cfg)
+    world.rebuild_sections_only()
+
+    root = _make_root("TestIncRegionWorld")
+    session_key = "test_inc_region_session"
+    _WORLD_SESSIONS[session_key] = world
+    try:
+        sync_regions_to_blender(
+            root, world, region_chunks=4, sync_point_cloud=True, container_type="SYNC"
+        )
+        clouds = iter_world_cloud_children(root)
+        assert len(clouds) == 2
+        # Plugin injection must leave all clouds clean!
+        assert all(not is_cloud_dirty(c) for c in clouds)
+        assert collect_dirty_region_clouds(root) == []
+
+        # 1. Live Sync 1-region delta: remove region (1, 0), leave region (0, 0) untouched
+        delta_res = apply_region_meshes_delta(
+            root, {(1, 0): None}, 4, is_full_sync=False, container_type="SYNC"
+        )
+        assert delta_res["region_count"] == 1
+        remaining = iter_world_mesh_children(root)
+        assert len(remaining) == 1
+        assert get_region_coord(remaining[0]) == (0, 0)
+
+        # 2. Mark region (1, 0) cloud dirty and run incremental dirty-cloud rebuild
+        c_r1 = next(c for c in clouds if get_region_coord(c) == (1, 0))
+        mark_cloud_dirty(c_r1)
+        assert is_cloud_dirty(c_r1)
+        inc_res = try_incremental_region_cloud_rebuild(
+            root, session_key, 4, container_type="SAVE"
+        )
+        assert inc_res is not None
+        assert inc_res["dirty_clouds_count"] == 1
+        assert not is_cloud_dirty(c_r1)
+    finally:
+        _WORLD_SESSIONS.pop(session_key, None)
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)

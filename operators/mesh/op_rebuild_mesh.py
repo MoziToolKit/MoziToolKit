@@ -55,6 +55,7 @@ from ...utils.world.regions import (
     find_group_empty,
     iter_world_cloud_children,
     sync_regions_to_blender,
+    try_incremental_region_cloud_rebuild,
 )
 from ..common import CommonMeshingOptionsMixin
 from .rebuild_targets import (
@@ -98,15 +99,22 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
             logger.warning("Failed dirty cache check during live rebuild: %s", exc)
             return False
 
+    region_chunks = parse_region_chunks(flags.get("region_chunks", "4"), default=0)
+
     def do_live_rebuild(progress_callback=None):
         need_force = needs_precompile or (getattr(session, "atlas", None) is None)
         did_reload = _reload_session_if_needed(prefs_snapshot, force_reload=need_force)
+        if hasattr(session, "set_region_chunks"):
+            session.set_region_chunks(region_chunks)
         if hasattr(session, "update_meshing_config"):
             try:
                 if session.update_meshing_config(flags, prefs=prefs_snapshot):
                     did_reload = True
             except Exception as exc:
                 logger.warning("Failed updating Live Sync meshing config during rebuild: %s", exc)
+        if region_chunks >= 1 and hasattr(session, "rebuild_sections_only"):
+            session.rebuild_sections_only()
+            return session, did_reload
         mesh_data = session.get_world_mesh()
         return mesh_data, did_reload
 
@@ -127,6 +135,43 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
             except Exception:
                 pass
 
+        target_root = root_container
+        if region_chunks >= 1 and target_root is not None and hasattr(mesh_data, "active_regions"):
+            from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
+            res = sync_regions_to_blender(
+                target_root,
+                mesh_data,
+                region_chunks,
+                prefs=prefs,
+                atlas=getattr(session, "atlas", None),
+                geometry_origin=ORIGIN_SYNC_WORLD,
+                container_type="SYNC",
+                sync_point_cloud=True,
+                clean_unused_slots=True,
+                expected_fingerprint=getattr(session, "manifest_fingerprint", None),
+            )
+            v_count, f_count = res["vertex_count"], res["face_count"]
+            write_meshing_options_to_object(target_root, flags, log=logger)
+            for m_obj in res["mesh_objects"]:
+                write_meshing_options_to_object(m_obj, flags, log=logger)
+            props = getattr(target_root, "mozi_sync", None) or (getattr(context.scene, "mozi_sync", None) if hasattr(context, "scene") else None)
+            info_suffix = " (Assets Hot-Reloaded)" if (did_precompile or did_reload) else ""
+            if props:
+                if hasattr(props, "suppress_meshing_dirty"):
+                    props.suppress_meshing_dirty = True
+                try:
+                    sync_meshing_options_to_target(props, flags, log=logger)
+                    if hasattr(props, "meshing_dirty"):
+                        props.meshing_dirty = False
+                finally:
+                    if hasattr(props, "suppress_meshing_dirty"):
+                        props.suppress_meshing_dirty = False
+                props.point_count = v_count
+                props.faces_count = f_count
+                props.last_update_info = f"Rebuilt {res['region_count']} regions: {v_count:,} v, {f_count:,} f{info_suffix}"
+            operator.report({"INFO"}, f"Live Sync rebuilt {res['region_count']} regions{info_suffix}: {v_count:,} vertices, {f_count:,} faces")
+            return
+
         if not mesh_data or mesh_data.vertex_count == 0:
             operator.report({"WARNING"}, "Voxel storage is empty or no geometry generated.")
             return
@@ -138,8 +183,14 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
             except Exception:
                 pass
 
-        target_root = root_container
-        world_obj = world_mesh_obj or get_or_create_world_mesh_object(context, root_container=target_root)
+        if target_root is not None and (
+            find_group_empty(target_root, ROLE_MESH_GROUP) is not None
+            or find_group_empty(target_root, ROLE_CLOUD_GROUP) is not None
+        ):
+            clear_region_groups(target_root, clear_meshes=True, clear_clouds=True)
+            world_obj = get_or_create_world_mesh_object(context, root_container=target_root)
+        else:
+            world_obj = world_mesh_obj or get_or_create_world_mesh_object(context, root_container=target_root)
         storage = session.get_storage()
         v_count, f_count = update_world_mesh(
             world_obj,
@@ -660,6 +711,44 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
             self.report({"WARNING"}, "Associated Voxel Point Cloud is required for offline mesh reconstruction.")
             return {"CANCELLED"}
 
+        # Fast path: incremental dirty-region rebuild when granularity is unchanged and a warm
+        # Rust VoxelWorld session already exists (avoids re-extracting untouched region clouds).
+        flags = resolve_rebuild_flags(self, root_container, world_mesh_obj, prefs)
+        target_rc = parse_region_chunks(flags.get("region_chunks", "4"), default=0)
+        if (
+            target_rc >= 1
+            and root_container is not None
+            and status == "READY"
+            and source_type != "SCENE"
+        ):
+            prev_rc = parse_region_chunks(
+                root_container.get("mtk_region_chunks") if hasattr(root_container, "get") else None,
+                default=0,
+            )
+            if prev_rc == target_rc:
+                inc_session_key = (
+                    getattr(root_container, "name", None)
+                    or (root_container.get("mozi_save_uuid") if hasattr(root_container, "get") else None)
+                )
+                if inc_session_key:
+                    inc_res = try_incremental_region_cloud_rebuild(
+                        root_container,
+                        inc_session_key,
+                        target_rc,
+                        context=context,
+                        prefs=prefs,
+                        geometry_origin=ORIGIN_VOXEL,
+                        container_type=source_type,
+                    )
+                    if inc_res is not None:
+                        self.report(
+                            {"INFO"},
+                            f"Incrementally rebuilt {inc_res['updated_count']} dirty region(s) "
+                            f"({inc_res['face_count']:,} total faces) in "
+                            f"{inc_res['core_ms'] + inc_res['inject_ms'] + inc_res['materials_ms']:.1f}ms",
+                        )
+                        return {"FINISHED"}
+
         # Support multi-region companion point clouds under root_container
         region_clouds = iter_world_cloud_children(root_container) if root_container is not None else []
         if len(region_clouds) > 1:
@@ -679,7 +768,6 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
                 self.report({"INFO"}, "Voxel cloud is empty; cleared mesh geometry.")
                 return {"FINISHED"}
 
-        flags = resolve_rebuild_flags(self, root_container, world_mesh_obj, prefs)
         prep = prepare_rebuild_asset_context(
             root_container=root_container,
             source_type=source_type,

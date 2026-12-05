@@ -43,7 +43,7 @@ build_from_source() {
   fi
   "$PYTHON" -m pip install --upgrade maturin >/dev/null
   (cd "$src" && "$PYTHON" -m maturin build --release --out "$out_dir" -m bindings/mtk-py/Cargo.toml)
-  (cd "$src" && "$PYTHON" -m maturin build --release --out "$out_dir" -m bindings/mtk-blender-dna-py/Cargo.toml)
+  (cd "$src" && "$PYTHON" -m maturin build --release --out "$out_dir" -m adapters/blender/mtk-blender-dna-py/Cargo.toml)
 }
 
 # Try fetching via fetch_wheels.py first

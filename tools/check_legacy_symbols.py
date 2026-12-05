@@ -82,6 +82,8 @@ def _skip(path: Path) -> bool:
 def _allowed(name: str, rel: str) -> bool:
     if name == "SectionMesher" and rel.startswith(SECTION_MESHER_ALLOWED):
         return True
+    if name in ("DIM-1", "DIM1") and rel.startswith("libmozitoolkit/crates/mtk-save/src/"):
+        return True
     if name in ("process_mesh_extrude_repair", "process_random_extrude_mesh") and rel.startswith(
         "libmozitoolkit/crates/mtk-core/"
     ):

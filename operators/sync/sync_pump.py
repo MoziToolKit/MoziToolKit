@@ -459,23 +459,10 @@ def _sync_timer_tick() -> Optional[float]:
 
                 if needs_voxel_sync:
                     try:
-                        from ...utils.world.regions import get_or_create_region_cloud
-                        from ...bridge.point_cloud import inject_voxel_point_cloud
-                        from ...utils.point_cloud.dirty_tracker import (
-                            mark_cloud_clean,
-                            suppress_cloud_dirty_tracking,
+                        from ...utils.world.regions import sync_region_clouds_from_session
+                        sync_region_clouds_from_session(
+                            active_container, session, rc, geometry_origin=ORIGIN_SYNC_WORLD, initial_hidden=True
                         )
-                        from ...utils.point_cloud.hierarchy import setup_voxel_mask_modifier
-                        with suppress_cloud_dirty_tracking():
-                            for rx, rz in session.active_regions(rc):
-                                c_data = session.extract_region_point_cloud(rx, rz, rc)
-                                if c_data is not None and len(c_data) > 0:
-                                    c_obj = get_or_create_region_cloud(
-                                        active_container, rx, rz, geometry_origin=ORIGIN_SYNC_WORLD
-                                    )
-                                    inject_voxel_point_cloud(c_obj, c_data)
-                                    setup_voxel_mask_modifier(c_obj, initial_hidden=True, force_update=True)
-                                    mark_cloud_clean(c_obj)
                     except Exception as exc:
                         logger.debug("Failed syncing Live Sync region point clouds: %s", exc)
 
@@ -544,13 +531,21 @@ def _sync_timer_tick() -> Optional[float]:
             close_progress_reporter(delay_sec=1.5)
     elif needs_voxel_sync:
         try:
+            rc = getattr(session, "region_chunks", 0) or 0
+            if rc >= 1:
+                from ...utils.world.regions import sync_region_clouds_from_session
+                from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
+                sync_region_clouds_from_session(
+                    active_container, session, rc, geometry_origin=ORIGIN_SYNC_WORLD, initial_hidden=True
+                )
             storage = session.get_storage()
             if storage is not None:
-                try:
-                    from ...utils.point_cloud import ensure_voxel_child_cloud
-                    ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)
-                except Exception as e:
-                    logger.debug("Failed ensuring voxel child cloud on stream finished: %s", e)
+                if rc < 1:
+                    try:
+                        from ...utils.point_cloud import ensure_voxel_child_cloud
+                        ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)
+                    except Exception as e:
+                        logger.debug("Failed ensuring voxel child cloud on stream finished: %s", e)
 
                 # Cache the storage under the container/mesh names so the biome
                 # panel can restore WORLD even if the initial mesh event arrived
@@ -604,9 +599,20 @@ def _sync_timer_tick() -> Optional[float]:
                 storage_non_empty = len(storage.get_all_non_empty_sections())
                 # Safety barrier: Do NOT overwrite an existing large point cloud if in-memory storage is sparse/unpopulated
                 if storage_non_empty > 0 and (non_empty_count == 0 or storage_non_empty >= non_empty_count):
-                    from ...utils.point_cloud import ensure_voxel_child_cloud
-                    ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)
+                    rc = getattr(session, "region_chunks", 0) or 0
+                    if rc >= 1:
+                        from ...utils.world.regions import sync_region_clouds_from_session
+                        from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
+                        sync_region_clouds_from_session(
+                            active_container, session, rc, geometry_origin=ORIGIN_SYNC_WORLD, initial_hidden=True
+                        )
+                    else:
+                        from ...utils.point_cloud import ensure_voxel_child_cloud
+                        ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)
                     _safe_set_custom_prop(active_container, "mtk_sync_sequence", int(getattr(session, "current_sequence", 0)))
+                    s_hash = getattr(session, "state_hash", 0) or 0
+                    if s_hash != 0:
+                        _safe_set_custom_prop(active_container, "mtk_sync_state_hash", f"0x{s_hash:016x}")
                     logger.debug("Debounced voxel child cloud updated successfully")
                 else:
                     logger.debug("Skipping point cloud sync: sparse storage (%s/%s sections)", storage_non_empty, non_empty_count)

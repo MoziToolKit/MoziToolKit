@@ -198,6 +198,20 @@ def test_ssot_assembler_region_stream_end_to_end(monkeypatch):
         assert len(iter_world_mesh_children(root)) == 2
         assert len(iter_world_cloud_children(root)) == 2
         assert root.get("mtk_region_chunks") == "4"
+
+        # 0ms Instant Reconnect parity: merged multi-region cloud hash MUST match full storage hash!
+        from MoziToolKit.utils.world.regions import extract_world_point_cloud
+        from MoziToolKit.utils.mesh.ownership import find_voxel_cloud
+        from MoziToolKit.utils.point_cloud import get_associated_voxel_cloud
+
+        assert find_voxel_cloud(root) is not None
+        assert get_associated_voxel_cloud(root) is not None
+        merged_pc = extract_world_point_cloud(root)
+        assert merged_pc is not None and len(merged_pc) == 2
+        orig_pc = storage.to_point_cloud()
+        assert merged_pc.compute_sparse_state_hash((0, 0, 0), (65, 1, 1), "minecraft:overworld") == (
+            orig_pc.compute_sparse_state_hash((0, 0, 0), (65, 1, 1), "minecraft:overworld")
+        )
     finally:
         clear_region_groups(root, clear_meshes=True, clear_clouds=True)
         if root.name in bpy.data.objects:

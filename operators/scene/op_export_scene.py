@@ -184,7 +184,9 @@ class MOZI_OT_export_scene(bpy.types.Operator, ExportHelper):
             self.report({"ERROR"}, "No companion Voxel Point Cloud found on active object.")
             return {"CANCELLED"}
 
-        point_cloud = extract_voxel_point_cloud(cloud_obj)
+        from ...utils.world.regions import extract_world_point_cloud
+
+        point_cloud = extract_world_point_cloud(active)
         if point_cloud is None or point_cloud.is_empty():
             self.report({"ERROR"}, "Companion Voxel Point Cloud is empty or unavailable.")
             return {"CANCELLED"}

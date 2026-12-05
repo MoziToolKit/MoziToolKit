@@ -121,20 +121,25 @@ def iter_world_mesh_children(root: Optional[Any]) -> List[Any]:
 
 
 def iter_world_cloud_children(root: Optional[Any]) -> List[Any]:
-    """Returns all Voxel Point Cloud Mesh objects owned by `root` (both Unified and Region modes)."""
+    """Returns all Voxel Point Cloud Mesh objects owned by `root` (both Unified and Region modes).
+
+    When `CLOUD_GROUP` exists and contains region clouds, returns those authoritatively without
+    mixing in any stale flat `_VoxelCloud` sibling.
+    """
     if root is None:
         return []
-    result: List[Any] = []
     cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
     if cloud_group is not None:
-        for ch in getattr(cloud_group, "children", []):
-            if getattr(ch, "type", "") == "MESH" and _is_cloud_object(ch):
-                result.append(ch)
-    for ch in getattr(root, "children", []):
-        if getattr(ch, "type", "") == "MESH" and _is_cloud_object(ch):
-            if ch not in result:
-                result.append(ch)
-    return result
+        region_clouds = [
+            ch for ch in getattr(cloud_group, "children", [])
+            if getattr(ch, "type", "") == "MESH" and _is_cloud_object(ch)
+        ]
+        if region_clouds:
+            return region_clouds
+    return [
+        ch for ch in getattr(root, "children", [])
+        if getattr(ch, "type", "") == "MESH" and _is_cloud_object(ch)
+    ]
 
 
 def get_region_coord(obj: Optional[Any]) -> Optional[Tuple[int, int]]:
@@ -302,75 +307,86 @@ def clear_flat_unified_children(
             remove_object_and_data(ch)
 
 
+def extract_world_point_cloud(obj: Any) -> Optional[Any]:
+    """
+    Canonical SSOT extractor returning a single unified Rust `VoxelPointCloud` for any
+    MTK container, sub-container, region mesh, region cloud, or standalone cloud.
+
+    Merging and union-bounds computation are performed natively in Rust via
+    `VoxelPointCloud.merge(...)` — zero Python spatial math.
+    """
+    if obj is None:
+        return None
+    root = resolve_root_from_object(obj)
+    if root is None or getattr(root, "type", "") != "EMPTY":
+        parent = getattr(obj, "parent", None)
+        root = resolve_root_from_object(parent) if parent is not None else None
+
+    if root is not None and getattr(root, "type", "") == "EMPTY":
+        clouds = iter_world_cloud_children(root)
+        if not clouds:
+            return None
+        extracted = []
+        for c_obj in clouds:
+            c_data = extract_voxel_point_cloud(c_obj)
+            if c_data is not None and len(c_data) > 0:
+                extracted.append(c_data)
+        if not extracted:
+            return None
+        if len(extracted) == 1:
+            return extracted[0]
+        from ...bridge.engine import get_libmtk
+
+        mtk = get_libmtk()
+        return mtk.VoxelPointCloud.merge(extracted) if mtk is not None else None
+
+    from ..point_cloud import get_associated_voxel_cloud
+
+    c_obj = get_associated_voxel_cloud(obj)
+    if c_obj is None:
+        return None
+    return extract_voxel_point_cloud(c_obj)
+
+
 def extract_merged_storage_from_root(root: Any) -> Optional[Any]:
     """Extracts and merges all VoxelPointCloud children under `root` into one VoxelStorage in Rust."""
-    clouds = iter_world_cloud_children(root)
-    if not clouds:
-        return None
-    if len(clouds) == 1:
-        cloud = extract_voxel_point_cloud(clouds[0])
-        return cloud.to_storage() if cloud is not None and len(cloud) > 0 else None
+    cloud = extract_world_point_cloud(root)
+    return cloud.to_storage() if cloud is not None and len(cloud) > 0 else None
 
-    from ...bridge.engine import get_libmtk
 
-    mtk = get_libmtk()
-    if mtk is None:
-        return None
+def sync_region_clouds_from_session(
+    root: Any,
+    session_or_world: Any,
+    region_chunks: int,
+    *,
+    geometry_origin: Optional[str] = None,
+    initial_hidden: bool = True,
+) -> List[Any]:
+    """Syncs all active region VoxelPointCloud objects under `root`'s CLOUD_GROUP from a Rust world/session."""
+    clear_flat_unified_children(root, clear_meshes=False, clear_clouds=True)
+    active_coords = session_or_world.active_regions(int(region_chunks))
+    active_set = {(int(rx), int(rz)) for rx, rz in active_coords}
 
-    extracted_clouds = []
-    for c_obj in clouds:
-        cloud = extract_voxel_point_cloud(c_obj)
-        if cloud is not None and len(cloud) > 0:
-            extracted_clouds.append(cloud)
-    if not extracted_clouds:
-        return None
-    if len(extracted_clouds) == 1:
-        return extracted_clouds[0].to_storage()
+    cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+    if cloud_group is not None:
+        for ch in list(getattr(cloud_group, "children", [])):
+            c = get_region_coord(ch)
+            if c is not None and c not in active_set:
+                remove_object_and_data(ch)
 
-    first_storage = extracted_clouds[0].to_storage()
-    world = mtk.VoxelWorld.from_storage(first_storage)
-    for cloud in extracted_clouds[1:]:
-        # Dummy region coordinate outside any real world triggers Rust's non-destructive overlay!
-        world.replace_region_from_point_cloud(1_000_000, 1_000_000, 1, cloud)
-
-    merged = world.get_storage()
-    # Expand storage bounds to cover the union of all merged region clouds so no cross-region
-    # blocks are clipped by the first cloud's tight bounding box.
-    import numpy as np
-
-    min_x = min_y = min_z = None
-    max_x = max_y = max_z = None
-    for cloud in extracted_clouds:
-        b = getattr(cloud, "bounds", None)
-        if b is not None and len(b) == 6 and b[3] > 0 and b[4] > 0 and b[5] > 0:
-            c_min_x, c_min_y, c_min_z = int(b[0]), int(b[1]), int(b[2])
-            c_max_x, c_max_y, c_max_z = c_min_x + int(b[3]) - 1, c_min_y + int(b[4]) - 1, c_min_z + int(b[5]) - 1
-        else:
-            bx = np.asarray(cloud.block_x_memoryview(), dtype=np.int32)
-            by = np.asarray(cloud.block_y_memoryview(), dtype=np.int32)
-            bz = np.asarray(cloud.block_z_memoryview(), dtype=np.int32)
-            if bx.size == 0:
-                continue
-            c_min_x, c_max_x = int(bx.min()), int(bx.max())
-            c_min_y, c_max_y = int(by.min()), int(by.max())
-            c_min_z, c_max_z = int(bz.min()), int(bz.max())
-        min_x = c_min_x if min_x is None else min(min_x, c_min_x)
-        min_y = c_min_y if min_y is None else min(min_y, c_min_y)
-        min_z = c_min_z if min_z is None else min(min_z, c_min_z)
-        max_x = c_max_x if max_x is None else max(max_x, c_max_x)
-        max_y = c_max_y if max_y is None else max(max_y, c_max_y)
-        max_z = c_max_z if max_z is None else max(max_z, c_max_z)
-
-    if min_x is not None and hasattr(merged, "set_bounds"):
-        merged.set_bounds(
-            min_x,
-            min_y,
-            min_z,
-            max_x - min_x + 1,
-            max_y - min_y + 1,
-            max_z - min_z + 1,
-        )
-    return merged
+    cloud_objects: List[Any] = []
+    with suppress_cloud_dirty_tracking():
+        for rx, rz in active_coords:
+            c_data = session_or_world.extract_region_point_cloud(rx, rz, int(region_chunks))
+            if c_data is not None and len(c_data) > 0:
+                c_obj = get_or_create_region_cloud(
+                    root, rx, rz, geometry_origin=geometry_origin
+                )
+                inject_voxel_point_cloud(c_obj, c_data)
+                setup_voxel_mask_modifier(c_obj, initial_hidden=initial_hidden, force_update=True)
+                mark_cloud_clean(c_obj)
+                cloud_objects.append(c_obj)
+    return cloud_objects
 
 
 def sync_regions_to_blender(
@@ -689,6 +705,8 @@ __all__ = [
     "clear_region_groups",
     "clear_flat_unified_children",
     "extract_merged_storage_from_root",
+    "extract_world_point_cloud",
+    "sync_region_clouds_from_session",
     "sync_regions_to_blender",
     "apply_region_meshes_delta",
     "try_incremental_region_cloud_rebuild",

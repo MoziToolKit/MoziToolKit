@@ -75,12 +75,24 @@ class MOZI_PT_view3d_voxel_tools(bpy.types.Panel):
                 icon="ERROR",
             )
 
-        if cloud_obj is not None:
-            v_count = len(cloud_obj.data.vertices)
-            visible = is_voxel_cloud_visible(cloud_obj)
+        from ..utils.world.hierarchy import resolve_hierarchy
+        from ..utils.world.regions import iter_world_cloud_children
+
+        hctx = resolve_hierarchy(context)
+        cloud_objs = iter_world_cloud_children(hctx.root) if hctx.root is not None else []
+        if not cloud_objs and cloud_obj is not None:
+            cloud_objs = [cloud_obj]
+
+        if cloud_objs:
+            v_count = sum(
+                len(c.data.vertices)
+                for c in cloud_objs
+                if getattr(c, "data", None) is not None and hasattr(c.data, "vertices")
+            )
+            visible = any(is_voxel_cloud_visible(c) for c in cloud_objs)
             is_carving = (
                 getattr(context, "mode", "OBJECT") == "EDIT_MESH"
-                and getattr(context, "active_object", None) == cloud_obj
+                and getattr(context, "active_object", None) in cloud_objs
             )
 
             col_cloud = box_voxel.column(align=True)

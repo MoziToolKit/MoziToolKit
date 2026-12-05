@@ -285,6 +285,21 @@ def find_voxel_cloud(obj: Any) -> Optional[Any]:
         if is_point_cloud(child):
             return child
 
+    # 5. Region-partitioned dual sub-container layout (`Root -> MESH_GROUP / CLOUD_GROUP`).
+    try:
+        from ..world.regions import iter_world_cloud_children, resolve_root_from_object
+
+        cand_root = resolve_root_from_object(obj)
+        if cand_root is not None and getattr(cand_root, "type", "") != "EMPTY":
+            parent_obj = getattr(cand_root, "parent", None)
+            cand_root = resolve_root_from_object(parent_obj) if parent_obj is not None else None
+        if cand_root is not None and getattr(cand_root, "type", "") == "EMPTY":
+            clouds = iter_world_cloud_children(cand_root)
+            if clouds:
+                return clouds[0]
+    except Exception:
+        pass
+
     return None
 
 

@@ -169,6 +169,21 @@ def get_associated_voxel_cloud(mesh_or_obj: Any) -> Optional[Any]:
         if child.get("mtk_is_voxel_cloud") or child.name.endswith("_VoxelCloud"):
             return child
 
+    # Region-partitioned dual sub-container layout
+    try:
+        from ..world.regions import iter_world_cloud_children, resolve_root_from_object
+
+        cand_root = resolve_root_from_object(obj)
+        if cand_root is not None and getattr(cand_root, "type", "") != "EMPTY":
+            parent_obj = getattr(cand_root, "parent", None)
+            cand_root = resolve_root_from_object(parent_obj) if parent_obj is not None else None
+        if cand_root is not None and getattr(cand_root, "type", "") == "EMPTY":
+            clouds = iter_world_cloud_children(cand_root)
+            if clouds:
+                return clouds[0]
+    except Exception:
+        pass
+
     return None
 
 

@@ -301,14 +301,12 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
             min_pos = (int(cached_bounds[0]), int(cached_bounds[1]), int(cached_bounds[2]))
             size = (int(cached_bounds[3]), int(cached_bounds[4]), int(cached_bounds[5]))
 
-        from ...utils.point_cloud import get_associated_voxel_cloud
-        from ...bridge.point_cloud.extract import extract_voxel_point_cloud
+        from ...utils.world.regions import extract_world_point_cloud
 
-        cloud_obj = get_associated_voxel_cloud(target_obj)
         point_cloud = None
-        if cloud_obj is not None and cached_uuid and cached_hash != 0 and size[0] > 0 and size[1] > 0 and size[2] > 0:
+        if cached_uuid and cached_hash != 0 and size[0] > 0 and size[1] > 0 and size[2] > 0:
             try:
-                point_cloud = extract_voxel_point_cloud(cloud_obj)
+                point_cloud = extract_world_point_cloud(target_obj)
                 if point_cloud is not None and hasattr(point_cloud, "compute_sparse_state_hash"):
                     computed_hash = point_cloud.compute_sparse_state_hash(min_pos, size, cached_dim)
                     if computed_hash == cached_hash:

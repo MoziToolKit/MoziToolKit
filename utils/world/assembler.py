@@ -267,6 +267,16 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
             }
 
     # 2. Acquire or create Child Mesh Object (Unified Single-Mesh Mode)
+    # If switching from Region mode -> Unified mode, tear down dual sub-containers cleanly.
+    if root_obj is not None and req.region_chunks == 0:
+        from .regions import ROLE_CLOUD_GROUP, ROLE_MESH_GROUP, clear_region_groups, find_group_empty
+
+        if (
+            find_group_empty(root_obj, ROLE_MESH_GROUP) is not None
+            or find_group_empty(root_obj, ROLE_CLOUD_GROUP) is not None
+        ):
+            clear_region_groups(root_obj, clear_meshes=True, clear_clouds=req.sync_point_cloud)
+        safe_set_custom_prop(root_obj, "mtk_region_chunks", "0")
     mesh_obj = req.target_mesh
     mesh_child_name = f"{actual_root_name}_Mesh" if req.container_type != "SYNC" else actual_root_name
 

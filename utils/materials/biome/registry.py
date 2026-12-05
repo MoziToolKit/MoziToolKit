@@ -202,7 +202,9 @@ def _rehydrate_storage_from_point_cloud(obj: Any, target_mesh: Any = None) -> An
         if not has_biomes:
             return None
 
-        cloud_data = extract_voxel_point_cloud(cloud)
+        from ....utils.world.regions import extract_world_point_cloud
+
+        cloud_data = extract_world_point_cloud(obj)
         if cloud_data is None:
             return None
         storage = cloud_data.to_storage()

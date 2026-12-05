@@ -65,7 +65,7 @@ def extract_voxel_point_cloud_dna(cloud_obj_or_mesh: Any) -> Optional[Any]:
     point_domain = _get_point_domain(mesh)
     v_count = len(point_domain) if point_domain is not None else 0
     if v_count == 0:
-        return mtk.VoxelPointCloud.new()
+        return mtk.VoxelPointCloud()
 
     if not hasattr(mesh, "attributes"):
         return None
@@ -203,7 +203,7 @@ def extract_voxel_point_cloud_standard(
     point_domain = _get_point_domain(mesh)
     v_count = len(point_domain) if point_domain is not None else 0
     if v_count == 0:
-        return mtk.VoxelPointCloud.new()
+        return mtk.VoxelPointCloud()
 
     if not hasattr(mesh, "attributes"):
         return None

@@ -141,7 +141,7 @@ find_root_container = resolve_world_root_object
 
 
 def find_world_mesh_child(root_container: Optional[Any]) -> Optional[Any]:
-    """Finds the primary world mesh child under the given root container."""
+    """Finds the primary world mesh child under the given root container (Unified or Region)."""
     if not root_container:
         return None
     root_name = getattr(root_container, "name", "")
@@ -158,11 +158,13 @@ def find_world_mesh_child(root_container: Optional[Any]) -> Optional[Any]:
             return child
         if child.name == f"{root_name}_Mesh" or child.name.endswith("_Mesh"):
             return child
-    return None
+    from .regions import iter_world_mesh_children
+    meshes = iter_world_mesh_children(root_container)
+    return meshes[0] if meshes else None
 
 
 def find_voxel_cloud_child(root_container: Optional[Any]) -> Optional[Any]:
-    """Finds the companion point cloud child under the given root container."""
+    """Finds the companion point cloud child under the given root container (Unified or Region)."""
     if not root_container:
         return None
     for child in getattr(root_container, "children", []):
@@ -172,7 +174,9 @@ def find_voxel_cloud_child(root_container: Optional[Any]) -> Optional[Any]:
             or getattr(child, "name", "").endswith("_VoxelCloud")
         ):
             return child
-    return None
+    from .regions import iter_world_cloud_children
+    clouds = iter_world_cloud_children(root_container)
+    return clouds[0] if clouds else None
 
 
 def get_or_create_world_container(

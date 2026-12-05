@@ -15,6 +15,12 @@ from ...utils.mesh.ownership import (
     classify_origin,
     stamp_geometry_origin,
 )
+from ...utils.world.regions import (
+    is_sub_container,
+    iter_world_cloud_children,
+    iter_world_mesh_children,
+    resolve_root_from_object,
+)
 
 
 def _safe_set_custom_prop(obj: Any, key: str, val: Any) -> None:
@@ -55,27 +61,18 @@ def _resolve_mesh_rebuild_targets_from_root(
     elif root_container.name.startswith("Yefira_World"):
         container_type = "SYNC"
 
+    mesh_children = iter_world_mesh_children(root_container)
+    cloud_children = iter_world_cloud_children(root_container)
     mesh_child = None
-    cloud_child = None
-    children = getattr(root_container, "children", [])
-    for ch in children:
-        if getattr(ch, "type", "") == "MESH":
-            is_cloud = False
-            if hasattr(ch, "get"):
-                is_cloud = bool(ch.get("mtk_is_voxel_cloud"))
-            if not is_cloud and getattr(ch, "name", "").endswith("_VoxelCloud"):
-                is_cloud = True
-
-            if is_cloud:
-                cloud_child = ch
-            else:
-                if mesh_child is None:
-                    mesh_child = ch
-                elif (
-                    classify_origin(mesh_child) == ORIGIN_EXTERNAL
-                    and classify_origin(ch) != ORIGIN_EXTERNAL
-                ):
-                    mesh_child = ch
+    for ch in mesh_children:
+        if mesh_child is None:
+            mesh_child = ch
+        elif (
+            classify_origin(mesh_child) == ORIGIN_EXTERNAL
+            and classify_origin(ch) != ORIGIN_EXTERNAL
+        ):
+            mesh_child = ch
+    cloud_child = cloud_children[0] if cloud_children else None
 
     if mesh_child is None and hasattr(bpy, "data") and hasattr(bpy.data, "objects"):
         cand = bpy.data.objects.get(f"{root_container.name}_Mesh")
@@ -111,13 +108,20 @@ def resolve_mesh_rebuild_targets(
     if not active:
         return None, None, None, "NONE"
 
-    # 1. Target is an Empty container root (SYNC or SAVE)
+    # 1. Target is an Empty container root (or MESH_GROUP / CLOUD_GROUP sub-container)
     if getattr(active, "type", "") == 'EMPTY':
+        if is_sub_container(active):
+            true_root = resolve_root_from_object(active)
+            if true_root is not None:
+                return _resolve_mesh_rebuild_targets_from_root(true_root)
         return _resolve_mesh_rebuild_targets_from_root(active)
 
     # 2. Target is a Mesh object
     if getattr(active, "type", "") == "MESH":
         parent = getattr(active, "parent", None)
+        if parent and getattr(parent, "type", "") == 'EMPTY':
+            if is_sub_container(parent):
+                parent = resolve_root_from_object(parent)
         if parent and getattr(parent, "type", "") == 'EMPTY':
             is_cont = False
             if hasattr(parent, "get"):

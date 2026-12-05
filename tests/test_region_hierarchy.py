@@ -1,0 +1,94 @@
+"""End-to-end Blender tests for Phase 2 dual sub-container Region hierarchy and mode switching."""
+
+from __future__ import annotations
+
+import bpy
+import pytest
+
+from MoziToolKit.bridge.engine import get_libmtk
+from MoziToolKit.operators.mesh.rebuild_targets import resolve_mesh_rebuild_targets
+from MoziToolKit.utils.world.hierarchy import is_mtk_container, resolve_hierarchy
+from MoziToolKit.utils.world.regions import (
+    ROLE_CLOUD_GROUP,
+    ROLE_MESH_GROUP,
+    clear_region_groups,
+    extract_merged_storage_from_root,
+    find_group_empty,
+    iter_world_cloud_children,
+    iter_world_mesh_children,
+    sync_regions_to_blender,
+)
+
+
+def _make_root(name: str) -> bpy.types.Object:
+    root = bpy.data.objects.new(name, None)
+    root["mtk:is_container"] = True
+    root["mtk:container_type"] = "SAVE"
+    bpy.context.scene.collection.objects.link(root)
+    return root
+
+
+def test_region_hierarchy_sync_resolution_and_cloud_merge(monkeypatch):
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    # Stub ensure_world_materials so the test doesn't require a precompiled asset cache on disk
+    import MoziToolKit.utils.world.regions as regions_mod
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    storage = mtk.VoxelStorage()
+    storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
+    storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
+    cfg = mtk.MesherConfig(origin_centered=False)
+    world = mtk.VoxelWorld.from_storage(storage, config=cfg)
+    assert world.rebuild_sections_only() == 2
+
+    root = _make_root("TestRegionWorld")
+    try:
+        res = sync_regions_to_blender(
+            root,
+            world,
+            region_chunks=4,
+            sync_point_cloud=True,
+            container_type="SAVE",
+        )
+        assert res["region_count"] == 2
+        assert res["face_count"] == 12
+
+        mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+        cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+        assert mesh_group is not None
+        assert cloud_group is not None
+        assert not is_mtk_container(mesh_group)
+        assert not is_mtk_container(cloud_group)
+
+        meshes = iter_world_mesh_children(root)
+        clouds = iter_world_cloud_children(root)
+        assert len(meshes) == 2
+        assert len(clouds) == 2
+
+        # Every node in the tree resolves back to the same Root Container!
+        for target in (root, mesh_group, cloud_group, meshes[0], clouds[0]):
+            hctx = resolve_hierarchy(target)
+            assert hctx.root == root
+            assert len(hctx.child_meshes) == 2
+            assert hctx.point_cloud is not None
+            assert hctx.has_voxel_data
+
+        # extract_merged_storage_from_root merges both region clouds back into 1 storage in Rust
+        merged_storage = extract_merged_storage_from_root(root)
+        assert merged_storage is not None
+        merged_cloud = merged_storage.to_point_cloud()
+        assert len(merged_cloud) == 2
+
+        # Switching to Unified clears dual sub-containers cleanly
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        assert find_group_empty(root, ROLE_MESH_GROUP) is None
+        assert find_group_empty(root, ROLE_CLOUD_GROUP) is None
+        assert iter_world_mesh_children(root) == []
+        assert iter_world_cloud_children(root) == []
+    finally:
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)

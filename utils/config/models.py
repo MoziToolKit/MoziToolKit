@@ -86,6 +86,7 @@ class MaterialSettings:
     enable_ao: bool = True
     mesh_fluids: bool = True
     weld_mode: str = "manifold"  # manifold | per_vertex | none
+    region_chunks: str = "4"  # "0" (Unified) | "1" | "2" | "4" | "8" | "16"
     origin_centered: bool = True
     enable_ctm: bool = True
     enable_animated_textures: bool = True
@@ -106,6 +107,7 @@ class MaterialSettings:
             "enable_ao": self.enable_ao,
             "mesh_fluids": self.mesh_fluids,
             "weld_mode": self.weld_mode,
+            "region_chunks": self.region_chunks,
             "origin_centered": self.origin_centered,
             "enable_ctm": self.enable_ctm,
             "enable_animated_textures": self.enable_animated_textures,
@@ -136,7 +138,10 @@ class MaterialSettings:
         if sss_method not in {"BURLEY", "RANDOM_WALK"}:
             sss_method = "BURLEY"
 
+        from ...bridge.meshing_options import sanitize_region_chunks
+
         weld_mode = sanitize_weld_mode(data.get("weld_mode", "manifold"))
+        region_chunks = sanitize_region_chunks(data.get("region_chunks", "4"))
         unknown_strat = sanitize_unknown_block_strategy(
             data.get("unknown_block_strategy", "FALLBACK_CUBE")
         )
@@ -145,6 +150,7 @@ class MaterialSettings:
             enable_ao=bool(data.get("enable_ao", True)),
             mesh_fluids=bool(data.get("mesh_fluids", True)),
             weld_mode=weld_mode,
+            region_chunks=region_chunks,
             origin_centered=bool(data.get("origin_centered", True)),
             enable_ctm=bool(data.get("enable_ctm", True)),
             enable_animated_textures=bool(data.get("enable_animated_textures", True)),

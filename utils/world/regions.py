@@ -1,0 +1,522 @@
+"""
+Region-Partitioned World Hierarchy & Dual Sub-Container Management (SSOT).
+
+Supports two clean, mutually-exclusive scene layouts under a Root Container Empty:
+- Unified mode (`region_chunks == 0`):
+    Root Empty
+    ├── {Root}_Mesh
+    └── {Root}_VoxelCloud
+- Region mode (`region_chunks >= 1`):
+    Root Empty
+    ├── {Root}_Meshes       (Empty, mtk:role="MESH_GROUP")
+    │   ├── {Root}_Mesh_R_0_0   (mtk:region_coord=[0, 0])
+    │   └── ...
+    └── {Root}_VoxelClouds  (Empty, mtk:role="CLOUD_GROUP")
+        ├── {Root}_Cloud_R_0_0  (mtk:region_coord=[0, 0], mtk_is_voxel_cloud=True)
+        └── ...
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+
+import bpy
+
+from ...bridge.mesh import inject_mesh_data
+from ...bridge.point_cloud import extract_voxel_point_cloud, inject_voxel_point_cloud
+from ...bridge.world import resolve_dynamic_entity_atlases
+from ..materials.builder.world_binding import ensure_world_materials
+from ..mesh.ownership import stamp_geometry_origin
+from ..point_cloud.hierarchy import setup_voxel_mask_modifier
+
+logger = logging.getLogger("MoziToolKit.World.Regions")
+
+PROP_ROLE = "mtk:role"
+PROP_REGION_COORD = "mtk:region_coord"
+ROLE_MESH_GROUP = "MESH_GROUP"
+ROLE_CLOUD_GROUP = "CLOUD_GROUP"
+
+
+def _safe_get(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    try:
+        getter = getattr(obj, "get", None)
+        if callable(getter):
+            return getter(key, default)
+    except Exception:
+        pass
+    return default
+
+
+def _safe_set(obj: Any, key: str, val: Any) -> None:
+    if obj is None:
+        return
+    try:
+        obj[key] = val
+    except Exception:
+        pass
+
+
+def is_sub_container(obj: Optional[Any]) -> bool:
+    """Returns True if `obj` is a MESH_GROUP or CLOUD_GROUP Empty sub-container."""
+    if obj is None or getattr(obj, "type", "") != "EMPTY":
+        return False
+    return _safe_get(obj, PROP_ROLE) in (ROLE_MESH_GROUP, ROLE_CLOUD_GROUP)
+
+
+def resolve_root_from_object(obj: Optional[Any]) -> Optional[Any]:
+    """Walks up through MESH_GROUP/CLOUD_GROUP sub-containers to the Root Container Empty."""
+    cur = obj
+    seen: Set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if is_sub_container(cur):
+            cur = getattr(cur, "parent", None)
+            continue
+        return cur
+    return None
+
+
+def _is_cloud_object(obj: Any) -> bool:
+    if obj is None or getattr(obj, "type", "") != "MESH":
+        return False
+    if _safe_get(obj, "mtk_is_voxel_cloud") or _safe_get(obj, "mtk:is_voxel_cloud"):
+        return True
+    name = getattr(obj, "name", "")
+    return name.endswith("_VoxelCloud") or "_Cloud_R_" in name
+
+
+def find_group_empty(root: Optional[Any], role: str) -> Optional[Any]:
+    """Finds the MESH_GROUP or CLOUD_GROUP child Empty under `root`, if present."""
+    if root is None:
+        return None
+    for child in getattr(root, "children", []):
+        if getattr(child, "type", "") == "EMPTY" and _safe_get(child, PROP_ROLE) == role:
+            return child
+    return None
+
+
+def iter_world_mesh_children(root: Optional[Any]) -> List[Any]:
+    """Returns all surface Mesh objects owned by `root` (both Unified and Region modes)."""
+    if root is None:
+        return []
+    result: List[Any] = []
+    mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+    if mesh_group is not None:
+        for ch in getattr(mesh_group, "children", []):
+            if getattr(ch, "type", "") == "MESH" and not _is_cloud_object(ch):
+                result.append(ch)
+    for ch in getattr(root, "children", []):
+        if getattr(ch, "type", "") == "MESH" and not _is_cloud_object(ch):
+            if ch not in result:
+                result.append(ch)
+    return result
+
+
+def iter_world_cloud_children(root: Optional[Any]) -> List[Any]:
+    """Returns all Voxel Point Cloud Mesh objects owned by `root` (both Unified and Region modes)."""
+    if root is None:
+        return []
+    result: List[Any] = []
+    cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+    if cloud_group is not None:
+        for ch in getattr(cloud_group, "children", []):
+            if getattr(ch, "type", "") == "MESH" and _is_cloud_object(ch):
+                result.append(ch)
+    for ch in getattr(root, "children", []):
+        if getattr(ch, "type", "") == "MESH" and _is_cloud_object(ch):
+            if ch not in result:
+                result.append(ch)
+    return result
+
+
+def get_region_coord(obj: Optional[Any]) -> Optional[Tuple[int, int]]:
+    """Extracts `(rx, rz)` from an object's `mtk:region_coord` property if present."""
+    raw = _safe_get(obj, PROP_REGION_COORD)
+    if raw is None:
+        return None
+    try:
+        if len(raw) == 2:
+            return (int(raw[0]), int(raw[1]))
+    except Exception:
+        pass
+    return None
+
+
+def _target_collection_for_root(root: Any, fallback: Optional[Any] = None) -> Optional[Any]:
+    if fallback is not None:
+        return fallback
+    colls = getattr(root, "users_collection", None)
+    if colls:
+        return colls[0]
+    scene = getattr(bpy.context, "scene", None)
+    return getattr(scene, "collection", None) if scene is not None else None
+
+
+def _link_to_collection(obj: Any, coll: Optional[Any]) -> None:
+    if coll is None or not hasattr(coll, "objects"):
+        return
+    try:
+        if obj.name not in coll.objects:
+            coll.objects.link(obj)
+    except Exception:
+        pass
+
+
+def get_or_create_group_empty(root: Any, role: str, collection: Optional[Any] = None) -> Any:
+    """Gets or creates the MESH_GROUP or CLOUD_GROUP Empty child under `root`."""
+    existing = find_group_empty(root, role)
+    if existing is not None:
+        return existing
+    suffix = "Meshes" if role == ROLE_MESH_GROUP else "VoxelClouds"
+    group_name = f"{root.name}_{suffix}"
+    group_obj = bpy.data.objects.new(group_name, None)
+    if hasattr(group_obj, "empty_display_type"):
+        group_obj.empty_display_type = "PLAIN_AXES"
+    if hasattr(group_obj, "empty_display_size"):
+        group_obj.empty_display_size = 0.5
+    group_obj.parent = root
+    group_obj.location = (0.0, 0.0, 0.0)
+    _safe_set(group_obj, PROP_ROLE, role)
+    _link_to_collection(group_obj, _target_collection_for_root(root, collection))
+    return group_obj
+
+
+def get_or_create_region_mesh(
+    root: Any,
+    rx: int,
+    rz: int,
+    *,
+    collection: Optional[Any] = None,
+    geometry_origin: Optional[str] = None,
+    container_type: Optional[str] = None,
+) -> Any:
+    """Gets or creates a region surface Mesh object `{root}_Mesh_R_{rx}_{rz}` under MESH_GROUP."""
+    mesh_group = get_or_create_group_empty(root, ROLE_MESH_GROUP, collection=collection)
+    for ch in getattr(mesh_group, "children", []):
+        if getattr(ch, "type", "") == "MESH" and get_region_coord(ch) == (rx, rz):
+            return ch
+
+    obj_name = f"{root.name}_Mesh_R_{rx}_{rz}"
+    b_mesh = bpy.data.meshes.new(obj_name)
+    obj = bpy.data.objects.new(obj_name, b_mesh)
+    obj.parent = mesh_group
+    obj.location = (0.0, 0.0, 0.0)
+    _safe_set(obj, PROP_REGION_COORD, [int(rx), int(rz)])
+    if container_type == "SAVE":
+        _safe_set(obj, "mtk:is_save_mesh", True)
+    elif container_type == "SCENE":
+        _safe_set(obj, "mtk:is_scene_mesh", True)
+    elif container_type == "SYNC":
+        _safe_set(obj, "mtk:is_yefira_world", True)
+        _safe_set(obj, "mtk:is_yefira_mesh", True)
+    if geometry_origin:
+        stamp_geometry_origin(obj, geometry_origin, overwrite=True)
+    _link_to_collection(obj, _target_collection_for_root(root, collection))
+    return obj
+
+
+def get_or_create_region_cloud(
+    root: Any,
+    rx: int,
+    rz: int,
+    *,
+    collection: Optional[Any] = None,
+    geometry_origin: Optional[str] = None,
+) -> Any:
+    """Gets or creates a region VoxelPointCloud object `{root}_Cloud_R_{rx}_{rz}` under CLOUD_GROUP."""
+    cloud_group = get_or_create_group_empty(root, ROLE_CLOUD_GROUP, collection=collection)
+    for ch in getattr(cloud_group, "children", []):
+        if getattr(ch, "type", "") == "MESH" and get_region_coord(ch) == (rx, rz):
+            return ch
+
+    obj_name = f"{root.name}_Cloud_R_{rx}_{rz}"
+    b_mesh = bpy.data.meshes.new(obj_name)
+    obj = bpy.data.objects.new(obj_name, b_mesh)
+    obj.parent = cloud_group
+    obj.location = (0.0, 0.0, 0.0)
+    _safe_set(obj, PROP_REGION_COORD, [int(rx), int(rz)])
+    _safe_set(obj, "mtk_is_voxel_cloud", True)
+    _safe_set(obj, "mtk:is_voxel_cloud", True)
+    if hasattr(obj, "hide_render"):
+        obj.hide_render = True
+    if geometry_origin:
+        stamp_geometry_origin(obj, geometry_origin, overwrite=True)
+    _link_to_collection(obj, _target_collection_for_root(root, collection))
+    return obj
+
+
+def remove_object_and_data(obj: Any) -> None:
+    """Safely removes a Blender object and its Mesh datablock if unreferenced."""
+    if obj is None:
+        return
+    data = getattr(obj, "data", None)
+    is_mesh = getattr(obj, "type", "") == "MESH"
+    try:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    except Exception:
+        pass
+    if is_mesh and data is not None and getattr(data, "users", 1) == 0:
+        try:
+            bpy.data.meshes.remove(data)
+        except Exception:
+            pass
+
+
+def clear_region_groups(root: Any, *, clear_meshes: bool = True, clear_clouds: bool = True) -> None:
+    """Removes MESH_GROUP and/or CLOUD_GROUP sub-containers and all their region children."""
+    if clear_meshes:
+        mg = find_group_empty(root, ROLE_MESH_GROUP)
+        if mg is not None:
+            for ch in list(getattr(mg, "children", [])):
+                remove_object_and_data(ch)
+            remove_object_and_data(mg)
+    if clear_clouds:
+        cg = find_group_empty(root, ROLE_CLOUD_GROUP)
+        if cg is not None:
+            for ch in list(getattr(cg, "children", [])):
+                remove_object_and_data(ch)
+            remove_object_and_data(cg)
+
+
+def clear_flat_unified_children(
+    root: Any, *, clear_meshes: bool = True, clear_clouds: bool = True
+) -> None:
+    """Removes direct flat Mesh / VoxelCloud children under `root` when switching to Region mode."""
+    for ch in list(getattr(root, "children", [])):
+        if getattr(ch, "type", "") != "MESH":
+            continue
+        is_cloud = _is_cloud_object(ch)
+        if is_cloud and clear_clouds:
+            remove_object_and_data(ch)
+        elif not is_cloud and clear_meshes:
+            remove_object_and_data(ch)
+
+
+def extract_merged_storage_from_root(root: Any) -> Optional[Any]:
+    """Extracts and merges all VoxelPointCloud children under `root` into one VoxelStorage in Rust."""
+    clouds = iter_world_cloud_children(root)
+    if not clouds:
+        return None
+    if len(clouds) == 1:
+        cloud = extract_voxel_point_cloud(clouds[0])
+        return cloud.to_storage() if cloud is not None and len(cloud) > 0 else None
+
+    from ...bridge.engine import get_libmtk
+
+    mtk = get_libmtk()
+    if mtk is None:
+        return None
+
+    extracted_clouds = []
+    for c_obj in clouds:
+        cloud = extract_voxel_point_cloud(c_obj)
+        if cloud is not None and len(cloud) > 0:
+            extracted_clouds.append(cloud)
+    if not extracted_clouds:
+        return None
+    if len(extracted_clouds) == 1:
+        return extracted_clouds[0].to_storage()
+
+    first_storage = extracted_clouds[0].to_storage()
+    world = mtk.VoxelWorld.from_storage(first_storage)
+    for cloud in extracted_clouds[1:]:
+        # Dummy region coordinate outside any real world triggers Rust's non-destructive overlay!
+        world.replace_region_from_point_cloud(1_000_000, 1_000_000, 1, cloud)
+
+    merged = world.get_storage()
+    # Expand storage bounds to cover the union of all merged region clouds so no cross-region
+    # blocks are clipped by the first cloud's tight bounding box.
+    import numpy as np
+
+    min_x = min_y = min_z = None
+    max_x = max_y = max_z = None
+    for cloud in extracted_clouds:
+        b = getattr(cloud, "bounds", None)
+        if b is not None and len(b) == 6 and b[3] > 0 and b[4] > 0 and b[5] > 0:
+            c_min_x, c_min_y, c_min_z = int(b[0]), int(b[1]), int(b[2])
+            c_max_x, c_max_y, c_max_z = c_min_x + int(b[3]) - 1, c_min_y + int(b[4]) - 1, c_min_z + int(b[5]) - 1
+        else:
+            bx = np.asarray(cloud.block_x_memoryview(), dtype=np.int32)
+            by = np.asarray(cloud.block_y_memoryview(), dtype=np.int32)
+            bz = np.asarray(cloud.block_z_memoryview(), dtype=np.int32)
+            if bx.size == 0:
+                continue
+            c_min_x, c_max_x = int(bx.min()), int(bx.max())
+            c_min_y, c_max_y = int(by.min()), int(by.max())
+            c_min_z, c_max_z = int(bz.min()), int(bz.max())
+        min_x = c_min_x if min_x is None else min(min_x, c_min_x)
+        min_y = c_min_y if min_y is None else min(min_y, c_min_y)
+        min_z = c_min_z if min_z is None else min(min_z, c_min_z)
+        max_x = c_max_x if max_x is None else max(max_x, c_max_x)
+        max_y = c_max_y if max_y is None else max(max_y, c_max_y)
+        max_z = c_max_z if max_z is None else max(max_z, c_max_z)
+
+    if min_x is not None and hasattr(merged, "set_bounds"):
+        merged.set_bounds(
+            min_x,
+            min_y,
+            min_z,
+            max_x - min_x + 1,
+            max_y - min_y + 1,
+            max_z - min_z + 1,
+        )
+    return merged
+
+
+def sync_regions_to_blender(
+    root: Any,
+    voxel_world: Any,
+    region_chunks: int,
+    *,
+    prefs: Optional[Any] = None,
+    atlas: Optional[Any] = None,
+    dynamic_entity_atlases: Optional[Any] = None,
+    collection: Optional[Any] = None,
+    geometry_origin: Optional[str] = None,
+    container_type: str = "SAVE",
+    sync_point_cloud: bool = True,
+    clean_unused_slots: bool = True,
+    expected_fingerprint: Optional[str] = None,
+    skip_string_attributes: bool = True,
+    initial_cloud_hidden: bool = True,
+) -> Dict[str, Any]:
+    """
+    Populates or updates all `(rx, rz)` region Mesh & VoxelPointCloud objects under `root`'s
+    dual sub-containers from a `VoxelWorld` whose section cache is already built.
+    """
+    t0_inject = time.perf_counter()
+    clear_flat_unified_children(root, clear_meshes=True, clear_clouds=sync_point_cloud)
+
+    active_coords = voxel_world.active_regions(region_chunks)
+    active_set = set(active_coords)
+
+    # Remove obsolete region objects no longer in active_coords
+    mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+    if mesh_group is not None:
+        for ch in list(getattr(mesh_group, "children", [])):
+            coord = get_region_coord(ch)
+            if coord is not None and coord not in active_set:
+                remove_object_and_data(ch)
+
+    if sync_point_cloud:
+        cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+        if cloud_group is not None:
+            for ch in list(getattr(cloud_group, "children", [])):
+                coord = get_region_coord(ch)
+                if coord is not None and coord not in active_set:
+                    remove_object_and_data(ch)
+
+    total_verts = 0
+    total_faces = 0
+    mesh_objects: List[Any] = []
+    cloud_objects: List[Any] = []
+    inject_ms = 0.0
+    materials_ms = 0.0
+
+    for rx, rz in active_coords:
+        mesh_data = voxel_world.assemble_region(rx, rz, region_chunks)
+        if mesh_data is not None and mesh_data.vertex_count > 0:
+            region_obj = get_or_create_region_mesh(
+                root,
+                rx,
+                rz,
+                collection=collection,
+                geometry_origin=geometry_origin,
+                container_type=container_type,
+            )
+            t_in = time.perf_counter()
+            inject_mesh_data(
+                mesh_data,
+                region_obj.data,
+                update_topology=True,
+                update_normals=False,
+                skip_string_attributes=skip_string_attributes,
+            )
+            inject_ms += (time.perf_counter() - t_in) * 1000.0
+
+            t_mat = time.perf_counter()
+            used_chunk_ids = mesh_data.used_materials()
+            dyn_atlases = dynamic_entity_atlases
+            if dyn_atlases is None:
+                dyn_atlases = resolve_dynamic_entity_atlases(mesh_data)
+            materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+            ensure_world_materials(
+                region_obj,
+                prefs=prefs,
+                atlas=atlas,
+                used_chunk_ids=used_chunk_ids,
+                dynamic_entity_atlases=dyn_atlases,
+                clean_unused_slots=clean_unused_slots,
+                material_indices_are_slots=materials_are_slots,
+                expected_fingerprint=expected_fingerprint,
+                face_materials_mv=mesh_data.face_materials_memoryview(),
+                material_indices_are_raw_chunk_ids=not materials_are_slots,
+            )
+            materials_ms += (time.perf_counter() - t_mat) * 1000.0
+
+            total_verts += len(region_obj.data.vertices)
+            total_faces += len(region_obj.data.polygons)
+            mesh_objects.append(region_obj)
+        else:
+            # Remove any stale mesh object for a region that now has 0 visible faces
+            if mesh_group is not None:
+                for ch in list(getattr(mesh_group, "children", [])):
+                    if get_region_coord(ch) == (rx, rz):
+                        remove_object_and_data(ch)
+
+        if sync_point_cloud:
+            cloud_data = voxel_world.extract_region_point_cloud(rx, rz, region_chunks)
+            if cloud_data is not None and len(cloud_data) > 0:
+                cloud_obj = get_or_create_region_cloud(
+                    root,
+                    rx,
+                    rz,
+                    collection=collection,
+                    geometry_origin=geometry_origin,
+                )
+                inject_voxel_point_cloud(cloud_obj, cloud_data)
+                setup_voxel_mask_modifier(
+                    cloud_obj,
+                    initial_hidden=initial_cloud_hidden,
+                    force_update=True,
+                )
+                cloud_objects.append(cloud_obj)
+
+    total_ms = (time.perf_counter() - t0_inject) * 1000.0
+    return {
+        "root": root,
+        "mesh_objects": mesh_objects,
+        "cloud_objects": cloud_objects,
+        "region_count": len(mesh_objects),
+        "vertex_count": total_verts,
+        "face_count": total_faces,
+        "inject_ms": inject_ms,
+        "materials_ms": materials_ms,
+        "total_ms": total_ms,
+    }
+
+
+__all__ = [
+    "PROP_ROLE",
+    "PROP_REGION_COORD",
+    "ROLE_MESH_GROUP",
+    "ROLE_CLOUD_GROUP",
+    "is_sub_container",
+    "resolve_root_from_object",
+    "find_group_empty",
+    "iter_world_mesh_children",
+    "iter_world_cloud_children",
+    "get_region_coord",
+    "get_or_create_group_empty",
+    "get_or_create_region_mesh",
+    "get_or_create_region_cloud",
+    "remove_object_and_data",
+    "clear_region_groups",
+    "clear_flat_unified_children",
+    "extract_merged_storage_from_root",
+    "sync_regions_to_blender",
+]

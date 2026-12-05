@@ -9,6 +9,7 @@ from bpy.props import BoolProperty, EnumProperty
 
 from ..bridge.meshing_options import (
     MESHING_OPTION_DEFAULTS,
+    REGION_CHUNKS_ITEMS,
     WELD_MODE_ITEMS,
     read_meshing_options_from_prefs,
     sync_meshing_options_to_target,
@@ -38,6 +39,13 @@ class CommonMeshingOptionsMixin:
         description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
         items=list(WELD_MODE_ITEMS),
         default=MESHING_OPTION_DEFAULTS["weld_mode"],
+    )
+
+    region_chunks: EnumProperty(  # type: ignore
+        name="Mesh Partitioning",
+        description="Partition world geometry into macro-chunk region objects or a single unified mesh",
+        items=list(REGION_CHUNKS_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["region_chunks"],
     )
 
     origin_centered: BoolProperty(  # type: ignore
@@ -135,6 +143,8 @@ def draw_meshing_options(
 
         r2 = container.row(align=True)
         r2.prop(target, "weld_mode", text=tr("Weld Mode"))
+        if hasattr(target, "region_chunks"):
+            r2.prop(target, "region_chunks", text=tr("Mesh Partitioning"))
         if show_origin_centered and hasattr(target, "origin_centered"):
             r2.prop(target, "origin_centered", text=tr("Origin Centered"))
 
@@ -152,6 +162,8 @@ def draw_meshing_options(
         container.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
         container.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
         container.prop(target, "weld_mode", text=tr("Weld Mode"))
+        if hasattr(target, "region_chunks"):
+            container.prop(target, "region_chunks", text=tr("Mesh Partitioning"))
         if show_origin_centered and hasattr(target, "origin_centered"):
             container.prop(target, "origin_centered", text=tr("Origin Centered"))
         if show_ctm and hasattr(target, "enable_ctm"):

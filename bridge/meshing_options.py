@@ -35,10 +35,75 @@ WELD_MODE_ITEMS: Tuple[Tuple[str, str, str], ...] = (
     ),
 )
 
+REGION_CHUNKS_ITEMS: Tuple[Tuple[str, str, str], ...] = (
+    (
+        "0",
+        "Unified (Single Mesh)",
+        "Single unified mesh object — best for final Cycles/SSS rendering without region seams",
+    ),
+    (
+        "1",
+        "1x1 Chunks (16x16 Blocks)",
+        "One mesh object per Minecraft chunk column",
+    ),
+    (
+        "2",
+        "2x2 Chunks (32x32 Blocks)",
+        "Group 2x2 Minecraft chunks per region object",
+    ),
+    (
+        "4",
+        "4x4 Chunks (64x64 Blocks)",
+        "Default balanced macro-chunk region size for interactive animation and Live Sync",
+    ),
+    (
+        "8",
+        "8x8 Chunks (128x128 Blocks)",
+        "Coarser region grouping for large worlds",
+    ),
+    (
+        "16",
+        "16x16 Chunks (256x256 Blocks)",
+        "Very large macro-regions for distant terrain",
+    ),
+)
+
+_VALID_REGION_CHUNKS = frozenset(item[0] for item in REGION_CHUNKS_ITEMS)
+
+
+def sanitize_region_chunks(
+    value: Any,
+    *,
+    name: str = "region_chunks",
+    default: str = "4",
+    log: Optional[logging.Logger] = None,
+) -> str:
+    """Normalizes region_chunks (int or str) to a canonical EnumProperty identifier."""
+    if value is None:
+        return default
+    raw = str(int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value).strip()
+    if raw in _VALID_REGION_CHUNKS:
+        return raw
+    (log or logger).warning("Invalid %s=%r; falling back to %r", name, value, default)
+    return default
+
+
+def parse_region_chunks(value: Any, default: int = 0) -> int:
+    """Parses a region_chunks option into an integer (0 = Unified, >=1 = Region chunks)."""
+    if value is None:
+        return default
+    try:
+        parsed = int(str(value).strip())
+        return parsed if parsed >= 0 else default
+    except (ValueError, TypeError):
+        return default
+
+
 MESHING_OPTION_DEFAULTS: Dict[str, Any] = {
     "enable_ao": True,
     "mesh_fluids": True,
     "weld_mode": "manifold",
+    "region_chunks": "4",
     "origin_centered": True,
     "enable_ctm": True,
     "enable_animated_textures": True,
@@ -74,6 +139,8 @@ def sanitize_meshing_option(
     display_name = log_name or name
     if name == "weld_mode":
         return sanitize_weld_mode(value, name=display_name, default=default, log=log or logger)
+    if name == "region_chunks":
+        return sanitize_region_chunks(value, name=display_name, default=str(default), log=log or logger)
     return sanitize_bool_property(display_name, value, bool(default), log=log or logger)
 
 
@@ -138,7 +205,7 @@ def write_meshing_options_to_object(
             continue
         val = sanitize_meshing_option(key, options[key], log=log)
         try:
-            obj[custom_prop_key(key)] = str(val) if key == "weld_mode" else bool(val)
+            obj[custom_prop_key(key)] = str(val) if key in ("weld_mode", "region_chunks") else bool(val)
         except Exception as exc:
             (log or logger).debug("Failed writing %s to object %s: %s", key, getattr(obj, "name", ""), exc)
 
@@ -220,9 +287,12 @@ def sync_meshing_options_to_target(
 
 __all__ = [
     "WELD_MODE_ITEMS",
+    "REGION_CHUNKS_ITEMS",
     "MESHING_OPTION_DEFAULTS",
     "MESHING_OPTION_KEYS",
     "custom_prop_key",
+    "sanitize_region_chunks",
+    "parse_region_chunks",
     "sanitize_meshing_option",
     "read_meshing_options_from_prefs",
     "read_meshing_options_from_object",

@@ -34,6 +34,13 @@ from ..mesh.ownership import (
     is_point_cloud,
 )
 
+from .regions import (
+    is_sub_container,
+    iter_world_cloud_children,
+    iter_world_mesh_children,
+    resolve_root_from_object,
+)
+
 logger = logging.getLogger("MoziToolKit.World.Hierarchy")
 
 KNOWN_CONTAINER_TYPES = frozenset({"SYNC", "SAVE", "SCENE"})
@@ -69,6 +76,8 @@ def is_mtk_container(obj: Optional[Any]) -> bool:
     if obj is None:
         return False
     if getattr(obj, "type", "") != "EMPTY":
+        return False
+    if is_sub_container(obj):
         return False
 
     name = getattr(obj, "name", "")
@@ -177,20 +186,19 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
 
     obj_type = getattr(obj, "type", "")
 
-    # 2. Case A: Active object is an Empty Root Container
+    # 2. Case A: Active object is an Empty Root Container (or MESH_GROUP/CLOUD_GROUP sub-container)
+    if obj_type == "EMPTY" and is_sub_container(obj):
+        resolved_root = resolve_root_from_object(obj)
+        if resolved_root is not None and resolved_root is not obj:
+            obj = resolved_root
+            obj_type = getattr(obj, "type", "")
+
     if obj_type == "EMPTY" and is_mtk_container(obj):
         c_type = get_container_type(obj)
         root = obj
-        child_meshes: List[bpy.types.Object] = []
-        point_cloud: Optional[bpy.types.Object] = None
-
-        for ch in getattr(root, "children", []):
-            if getattr(ch, "type", "") == "MESH":
-                if is_point_cloud(ch):
-                    if point_cloud is None:
-                        point_cloud = ch
-                else:
-                    child_meshes.append(ch)
+        child_meshes: List[bpy.types.Object] = iter_world_mesh_children(root)
+        clouds = iter_world_cloud_children(root)
+        point_cloud: Optional[bpy.types.Object] = clouds[0] if clouds else None
 
         # Fallback sibling lookups if children are temporarily unparented
         if not child_meshes and hasattr(bpy, "data") and hasattr(bpy.data, "objects"):
@@ -227,7 +235,8 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
     # 3. Case B: Active object is a Companion Voxel Point Cloud
     if is_point_cloud(obj):
         point_cloud = obj
-        root = getattr(obj, "parent", None)
+        parent = getattr(obj, "parent", None)
+        root = resolve_root_from_object(parent) if parent is not None else None
         if root is not None and not is_mtk_container(root):
             root = None
 
@@ -235,9 +244,7 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
         child_meshes: List[bpy.types.Object] = []
 
         if root is not None:
-            for ch in getattr(root, "children", []):
-                if getattr(ch, "type", "") == "MESH" and not is_point_cloud(ch):
-                    child_meshes.append(ch)
+            child_meshes = iter_world_mesh_children(root)
             if child_meshes:
                 primary_mesh = child_meshes[0]
         else:
@@ -272,17 +279,17 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
     if obj_type == "MESH":
 
         parent = getattr(obj, "parent", None)
-        root = parent if is_mtk_container(parent) else None
+        cand_root = resolve_root_from_object(parent) if parent is not None else None
+        root = cand_root if is_mtk_container(cand_root) else None
 
         child_meshes: List[bpy.types.Object] = []
         point_cloud = find_voxel_cloud(obj)
 
         if root is not None:
-            for ch in getattr(root, "children", []):
-                if getattr(ch, "type", "") == "MESH" and not is_point_cloud(ch) and True:
-                    child_meshes.append(ch)
+            child_meshes = iter_world_mesh_children(root)
             if point_cloud is None:
-                point_cloud = find_voxel_cloud(root)
+                clouds = iter_world_cloud_children(root)
+                point_cloud = clouds[0] if clouds else find_voxel_cloud(root)
         else:
             child_meshes = [obj]
 

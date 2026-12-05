@@ -130,11 +130,13 @@ def mesh_voxel_storage(
     z_up: bool = True,
     smooth_biome_blend: Optional[bool] = None,
     enable_greedy_meshing: Optional[bool] = None,
+    sections_only: bool = False,
 ) -> Tuple[Any, float]:
     """
     Meshes a VoxelStorage volume with full model resolution, atlas UV remapping,
     culling, and biome tinting. Supports incremental dirty sync when world_session_key is provided.
-    Returns (mesh_data, elapsed_ms).
+    Returns `(mesh_data, elapsed_ms)` by default, or `(voxel_world, elapsed_ms)` when
+    `sections_only=True` (skipping monolithic world mesh assembly for region-partitioned hosts).
     """
     mtk = require_libmtk("mesh_voxel_storage")
 
@@ -285,13 +287,27 @@ def mesh_voxel_storage(
             # Refresh LRU position
             _WORLD_SESSIONS[world_session_key] = _WORLD_SESSIONS.pop(world_session_key)
             dirty_count = cached_world.sync_from_storage(storage)
-            if dirty_count == 0:
+            if sections_only:
+                if dirty_count > 0:
+                    if progress_callback is not None:
+                        from ..progress import wrap_progress_callback
+                        cached_world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
+                    else:
+                        cached_world.rebuild_sections_only()
+                world_result = cached_world
+                mesh_data = None
+            elif dirty_count == 0:
                 mesh_data = cached_world.get_world_mesh()
+                if mesh_data is None or mesh_data.vertex_count == 0:
+                    mesh_data = cached_world.rebuild_all()
+                world_result = cached_world
             elif dirty_count <= DIRTY_SECTION_REBUILD_THRESHOLD:
                 cached_world.rebuild_dirty()
                 mesh_data = cached_world.get_world_mesh()
+                world_result = cached_world
             else:
                 mesh_data = cached_world.rebuild_all()
+                world_result = cached_world
         else:
             if cached_world is not None:
                 cached_world.clear_cache()
@@ -325,12 +341,20 @@ def mesh_voxel_storage(
                 "timestamp": current_ts,
                 "config_signature": config_signature,
             }
-            if progress_callback is not None:
+            if sections_only:
+                if progress_callback is not None:
+                    from ..progress import wrap_progress_callback
+                    cached_world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
+                else:
+                    cached_world.rebuild_sections_only()
+                mesh_data = None
+            elif progress_callback is not None:
                 from ..progress import wrap_progress_callback
                 wrapped_cb = wrap_progress_callback(progress_callback)
                 mesh_data = cached_world.rebuild_all(callback=wrapped_cb)
             else:
                 mesh_data = cached_world.rebuild_all()
+            world_result = cached_world
     else:
         world = mtk.VoxelWorld.from_storage(
             storage=storage,
@@ -344,20 +368,30 @@ def mesh_voxel_storage(
                 world.set_skin_cache_dir(skin_cache_dir)
             except Exception:
                 pass
-        if progress_callback is not None:
+        if sections_only:
+            if progress_callback is not None:
+                from ..progress import wrap_progress_callback
+                world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
+            else:
+                world.rebuild_sections_only()
+            mesh_data = None
+        elif progress_callback is not None:
             from ..progress import wrap_progress_callback
             wrapped_cb = wrap_progress_callback(progress_callback)
             mesh_data = world.rebuild_all(callback=wrapped_cb)
         else:
             mesh_data = world.rebuild_all()
+        world_result = world
     t1 = time.perf_counter()
 
-    if mesh_data.profile is not None:
+    if mesh_data is not None and getattr(mesh_data, "profile", None) is not None:
         from ..diagnostics import record_operation_profile
 
         record_operation_profile("Mesh Voxel Storage", mesh_data.profile)
 
     elapsed_ms = (t1 - t0) * 1000.0
+    if sections_only:
+        return world_result, elapsed_ms
     return mesh_data, elapsed_ms
 
 

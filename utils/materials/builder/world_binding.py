@@ -445,22 +445,27 @@ def ensure_world_materials(
 
                 # 2. Reconstruct mesh.materials only if slots actually changed
                 curr_mats = list(mesh.materials)
-                if curr_mats != compact_materials:
+                slots_changed = curr_mats != compact_materials
+                if slots_changed:
                     mesh.materials.clear()
                     for mat in compact_materials:
                         mesh.materials.append(mat)
 
-                # 3. Remap polygon material_index AFTER materials are populated
+                # 3. Remap polygon material_index AFTER materials are populated.
+                # Note: `mesh.materials.clear()` zeroes every polygon's `material_index` to 0 in
+                # Blender, so we MUST re-write `material_index` whenever `slots_changed` is True!
                 if num_polys > 0 and raw_cids is not None:
                     is_identity_compact = all(
                         chunk_to_compact_slot[cid] == cid for cid in sorted_chunks
                     )
                     if len(sorted_chunks) == 1:
-                        if not (material_indices_are_raw_chunk_ids and sorted_chunks[0] == 0):
+                        if slots_changed or not (material_indices_are_raw_chunk_ids and sorted_chunks[0] == 0):
                             import numpy as np
                             _set_material_indices_fast(mesh, np.zeros(num_polys, dtype=np.int32))
-                    elif is_identity_compact and material_indices_are_raw_chunk_ids:
-                        pass
+                    elif is_identity_compact:
+                        if slots_changed or not material_indices_are_raw_chunk_ids:
+                            import numpy as np
+                            _set_material_indices_fast(mesh, np.asarray(raw_cids, dtype=np.int32))
                     else:
                         import numpy as np
                         if remap_indices_lut is not None:

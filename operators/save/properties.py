@@ -23,6 +23,7 @@ from ...bridge.config_validation import (
 )
 from ...bridge.meshing_options import (
     MESHING_OPTION_DEFAULTS,
+    REGION_CHUNKS_ITEMS,
     WELD_MODE_ITEMS,
     read_meshing_options_from_object,
     read_meshing_options_from_props,
@@ -117,6 +118,14 @@ class MoziSaveProperties(bpy.types.PropertyGroup):
         description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
         items=list(WELD_MODE_ITEMS),
         default=MESHING_OPTION_DEFAULTS["weld_mode"],
+        update=_on_save_property_changed,
+    )  # type: ignore
+
+    region_chunks: EnumProperty(
+        name="Mesh Partitioning",
+        description="Partition world geometry into macro-chunk region objects or a single unified mesh",
+        items=list(REGION_CHUNKS_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["region_chunks"],
         update=_on_save_property_changed,
     )  # type: ignore
 

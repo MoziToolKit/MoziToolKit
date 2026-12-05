@@ -43,8 +43,18 @@ from ...utils.mesh.ownership import (
     stamp_geometry_origin,
 )
 from ...bridge.meshing_options import (
+    parse_region_chunks,
     sync_meshing_options_to_target,
     write_meshing_options_to_object,
+)
+from ...utils.world.regions import (
+    ROLE_CLOUD_GROUP,
+    ROLE_MESH_GROUP,
+    clear_region_groups,
+    extract_merged_storage_from_root,
+    find_group_empty,
+    iter_world_cloud_children,
+    sync_regions_to_blender,
 )
 from ..common import CommonMeshingOptionsMixin
 from .rebuild_targets import (
@@ -208,14 +218,109 @@ def _handle_cloud_success(
     flags,
     session_key,
 ):
-    mesh_data, elapsed_ms, storage = unpack_cloud_rebuild_result(result_tuple, prefs)
+    mesh_or_world, elapsed_ms, storage = unpack_cloud_rebuild_result(result_tuple, prefs)
+    region_chunks = parse_region_chunks(flags.get("region_chunks", "4"), default=0)
 
+    # Region-partitioned rebuild path (dual sub-containers under root_container)
+    if (
+        region_chunks >= 1
+        and root_container is not None
+        and mesh_or_world is not None
+        and hasattr(mesh_or_world, "active_regions")
+    ):
+        prev_rc = parse_region_chunks(
+            root_container.get("mtk_region_chunks") if hasattr(root_container, "get") else None,
+            default=0,
+        )
+        granularity_changed = (
+            prev_rc != region_chunks
+            or find_group_empty(root_container, ROLE_CLOUD_GROUP) is None
+        )
+        c_type = (
+            str(root_container.get("mtk:container_type", "SAVE"))
+            if hasattr(root_container, "get")
+            else "SAVE"
+        )
+        dyn_entities = get_world_session_dynamic_entity_atlases(session_key) if session_key else None
+        res = sync_regions_to_blender(
+            root_container,
+            mesh_or_world,
+            region_chunks,
+            prefs=prefs,
+            atlas=ctx_data["atlas"],
+            dynamic_entity_atlases=dyn_entities,
+            geometry_origin=ORIGIN_VOXEL,
+            container_type=c_type,
+            sync_point_cloud=granularity_changed,
+            clean_unused_slots=True,
+            expected_fingerprint=ctx_data.get("cache_fingerprint"),
+        )
+
+        write_meshing_options_to_object(root_container, flags, log=logger)
+        for m_obj in res["mesh_objects"]:
+            write_meshing_options_to_object(m_obj, flags, log=logger)
+        for props_attr in ("mozi_save", "mozi_sync"):
+            props = getattr(root_container, props_attr, None)
+            if props is not None and hasattr(props, "weld_mode"):
+                try:
+                    if hasattr(props, "suppress_dirty"):
+                        props.suppress_dirty = True
+                    sync_meshing_options_to_target(props, flags, log=logger)
+                    if hasattr(props, "is_dirty"):
+                        props.is_dirty = False
+                except Exception:
+                    pass
+                finally:
+                    if hasattr(props, "suppress_dirty"):
+                        props.suppress_dirty = False
+
+        try:
+            from ...bridge.diagnostics import append_stage_to_last_profile
+            append_stage_to_last_profile("blender_mesh_injection", res["inject_ms"], res["vertex_count"])
+            append_stage_to_last_profile("blender_material_binding", res["materials_ms"], res["region_count"])
+        except Exception:
+            pass
+
+        for m_obj in res["mesh_objects"]:
+            apply_rebuilt_mesh_biomes(m_obj, root_container, storage)
+
+        operator.report(
+            {"INFO"},
+            f"Rebuilt {res['region_count']} regions ({res['face_count']:,} faces) in "
+            f"{format_timing(elapsed_ms, operation='Rebuild World Mesh')}",
+        )
+        return
+
+    mesh_data = mesh_or_world
     if mesh_data is not None and getattr(mesh_data, "profile", None) is not None:
         try:
             from ...bridge.diagnostics import record_operation_profile
             record_operation_profile("Rebuild World Mesh", mesh_data.profile)
         except Exception:
             pass
+
+    # Switching from Region mode -> Unified mode: tear down sub-containers and restore flat layout
+    switched_from_regions = (
+        root_container is not None
+        and (
+            find_group_empty(root_container, ROLE_MESH_GROUP) is not None
+            or find_group_empty(root_container, ROLE_CLOUD_GROUP) is not None
+        )
+    )
+    if switched_from_regions:
+        clear_region_groups(root_container, clear_meshes=True, clear_clouds=True)
+        world_mesh_obj = get_or_create_container_mesh(context, root_container)
+        if storage is not None:
+            try:
+                from ...utils.point_cloud.hierarchy import ensure_voxel_child_cloud
+                ensure_voxel_child_cloud(
+                    parent_obj=root_container,
+                    storage=storage,
+                    origin_centered=flags.get("origin_centered", True),
+                    initial_hidden=True,
+                )
+            except Exception as exc:
+                logger.warning("Failed restoring flat voxel cloud when switching to Unified mode: %s", exc)
 
     if world_mesh_obj is None and root_container is not None:
         world_mesh_obj = get_or_create_container_mesh(context, root_container)
@@ -347,11 +452,16 @@ def _launch_cloud_rebuild(
             ctx_data["cache_timestamp"] = fresh_mesh_ctx["cache_timestamp"]
             did_deferred_precompile = True
 
-        storage = cloud_data.to_storage()
+        storage = cloud_data if not hasattr(cloud_data, "to_storage") else cloud_data.to_storage()
         worker_prefs = ctx_data.get("prefs_snapshot") or prefs
         unknown_strat = getattr(worker_prefs, "unknown_block_strategy", "FALLBACK_CUBE") if worker_prefs is not None else "FALLBACK_CUBE"
         ctm_solver = ctx_data["ctm_solver"] if flags.get("enable_ctm", True) else None
-        mesh_data, elapsed_ms = mesh_voxel_storage(
+        use_regions = (
+            parse_region_chunks(flags.get("region_chunks", "4"), default=0) >= 1
+            and root_container is not None
+            and ctx_data.get("package_reader") is None
+        )
+        mesh_or_world, elapsed_ms = mesh_voxel_storage(
             storage=storage,
             model_db=ctx_data["model_db"],
             atlas=ctx_data["atlas"],
@@ -376,8 +486,9 @@ def _launch_cloud_rebuild(
             resolve_prefs=False,
             resolve_ctm=False,
             unknown_block_strategy=unknown_strat,
+            sections_only=use_regions,
         )
-        return mesh_data, elapsed_ms, storage
+        return mesh_or_world, elapsed_ms, storage
 
     def on_cloud_success(result_tuple):
         _handle_cloud_success(
@@ -549,16 +660,24 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
             self.report({"WARNING"}, "Associated Voxel Point Cloud is required for offline mesh reconstruction.")
             return {"CANCELLED"}
 
-        cloud_data = extract_voxel_point_cloud(cloud_obj)
-        if cloud_data is None:
-            self.report({"ERROR"}, "Failed to extract voxel point cloud data from companion object.")
-            return {"CANCELLED"}
+        # Support multi-region companion point clouds under root_container
+        region_clouds = iter_world_cloud_children(root_container) if root_container is not None else []
+        if len(region_clouds) > 1:
+            cloud_data = extract_merged_storage_from_root(root_container)
+            if cloud_data is None:
+                self.report({"ERROR"}, "Failed to extract merged voxel storage from region point clouds.")
+                return {"CANCELLED"}
+        else:
+            cloud_data = extract_voxel_point_cloud(cloud_obj)
+            if cloud_data is None:
+                self.report({"ERROR"}, "Failed to extract voxel point cloud data from companion object.")
+                return {"CANCELLED"}
 
-        if len(cloud_data) == 0:
-            if world_mesh_obj and hasattr(world_mesh_obj, "data") and hasattr(world_mesh_obj.data, "clear_geometry"):
-                world_mesh_obj.data.clear_geometry()
-            self.report({"INFO"}, "Voxel cloud is empty; cleared mesh geometry.")
-            return {"FINISHED"}
+            if len(cloud_data) == 0:
+                if world_mesh_obj and hasattr(world_mesh_obj, "data") and hasattr(world_mesh_obj.data, "clear_geometry"):
+                    world_mesh_obj.data.clear_geometry()
+                self.report({"INFO"}, "Voxel cloud is empty; cleared mesh geometry.")
+                return {"FINISHED"}
 
         flags = resolve_rebuild_flags(self, root_container, world_mesh_obj, prefs)
         prep = prepare_rebuild_asset_context(

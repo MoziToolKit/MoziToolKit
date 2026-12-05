@@ -8,7 +8,7 @@ from __future__ import annotations
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, StringProperty
 
-from ..bridge.meshing_options import MESHING_OPTION_DEFAULTS, WELD_MODE_ITEMS
+from ..bridge.meshing_options import MESHING_OPTION_DEFAULTS, REGION_CHUNKS_ITEMS, WELD_MODE_ITEMS
 from ..utils.config import get_config_manager
 from ..utils.materials.biome import BIOME_ENUM_ITEMS
 
@@ -224,6 +224,14 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
         items=list(WELD_MODE_ITEMS),
         default=MESHING_OPTION_DEFAULTS["weld_mode"],
+        update=on_material_setting_changed,
+    )
+
+    region_chunks: EnumProperty(
+        name="Mesh Partitioning",
+        description="Default macro-chunk region granularity (or Unified Single Mesh for final rendering)",
+        items=list(REGION_CHUNKS_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["region_chunks"],
         update=on_material_setting_changed,
     )
 

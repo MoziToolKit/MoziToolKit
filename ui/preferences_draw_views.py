@@ -45,6 +45,7 @@ def draw_material_tab(prefs: Any, layout: Any, context: Any) -> None:
     row_geom.prop(prefs, "enable_ao", text=tr("Ambient Occlusion"))
     row_geom.prop(prefs, "mesh_fluids", text=tr("Mesh Fluids"))
     col_mesh.prop(prefs, "weld_mode", text=tr("Weld Mode"))
+    col_mesh.prop(prefs, "region_chunks", text=tr("Mesh Partitioning"))
     col_mesh.prop(prefs, "origin_centered", text=tr("Origin Centered"))
     row_tex = col_mesh.row(align=True)
     row_tex.prop(prefs, "enable_ctm", text=tr("Connected Textures (CTM)"))

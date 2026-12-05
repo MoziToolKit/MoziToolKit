@@ -23,7 +23,7 @@ from ..dna import (
     resolve_positions_ptr,
 )
 from ..engine import get_libmtk_dna
-from .standard import clean_zombie_attributes
+from .standard import _set_flat_shading_fast, clean_zombie_attributes
 
 logger = logging.getLogger("MoziToolKit.Bridge.Mesh.DNA")
 
@@ -126,7 +126,7 @@ def inject_topology_dna(
 
     # 3. Direct setup polygons
     if not shade_smooth:
-        mesh.polygons.foreach_set("use_smooth", b"\x00" * poly_count)
+        _set_flat_shading_fast(mesh, poly_count)
 
     offset_ptr = resolve_polygons_offset_ptr(mesh, expected_count=poly_count)
     offset_copied = False

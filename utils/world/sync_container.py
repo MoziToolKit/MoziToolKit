@@ -368,6 +368,12 @@ def update_world_mesh(
 
     def mat_binder(m_obj: Any) -> Any:
         used_chunk_ids = mesh_data.used_materials() if hasattr(mesh_data, "used_materials") else None
+        materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+        face_mats_mv = (
+            mesh_data.face_materials_memoryview()
+            if hasattr(mesh_data, "face_materials_memoryview")
+            else None
+        )
         ensure_world_materials(
             m_obj,
             prefs=prefs,
@@ -375,8 +381,10 @@ def update_world_mesh(
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dynamic_entity_atlases,
             clean_unused_slots=clean_unused_slots,
-            material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False),
+            material_indices_are_slots=materials_are_slots,
             expected_fingerprint=expected_fp,
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
 
     req = VoxelWorldAssemblyRequest(
@@ -415,8 +423,14 @@ def update_world_mesh(
 
     try:
         from ...bridge.diagnostics import append_stage_to_last_profile
+        from ...bridge.mesh import get_last_injection_sub_stages
         used_chunk_ids = mesh_data.used_materials() if hasattr(mesh_data, "used_materials") else None
-        append_stage_to_last_profile("blender_mesh_injection", res.get("inject_ms", 0.0), getattr(mesh_data, "vertex_count", None))
+        append_stage_to_last_profile(
+            "blender_mesh_injection",
+            res.get("inject_ms", 0.0),
+            getattr(mesh_data, "vertex_count", None),
+            sub_stages=get_last_injection_sub_stages(),
+        )
         append_stage_to_last_profile("blender_material_binding", res.get("materials_ms", 0.0), len(used_chunk_ids) if used_chunk_ids else None)
     except Exception:
         pass

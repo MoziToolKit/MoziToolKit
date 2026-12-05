@@ -229,7 +229,7 @@ def _handle_cloud_success(
         mesh_data,
         world_mesh_obj.data,
         update_topology=True,
-        update_normals=True,
+        update_normals=False,
     )
     inj_ms = (time.perf_counter() - t0_inj) * 1000.0
 
@@ -250,6 +250,12 @@ def _handle_cloud_success(
             dynamic_entity_atlases=dyn_entities,
         )
     else:
+        materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+        face_mats_mv = (
+            mesh_data.face_materials_memoryview()
+            if hasattr(mesh_data, "face_materials_memoryview")
+            else None
+        )
         ensure_world_materials(
             world_mesh_obj,
             prefs=prefs,
@@ -257,8 +263,10 @@ def _handle_cloud_success(
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dyn_entities,
             clean_unused_slots=True,
-            material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False),
+            material_indices_are_slots=materials_are_slots,
             expected_fingerprint=ctx_data.get("cache_fingerprint"),
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
     mat_ms = (time.perf_counter() - t0_mat) * 1000.0
 
@@ -282,7 +290,13 @@ def _handle_cloud_success(
 
     try:
         from ...bridge.diagnostics import append_stage_to_last_profile
-        append_stage_to_last_profile("blender_mesh_injection", inj_ms, getattr(mesh_data, "vertex_count", None))
+        from ...bridge.mesh import get_last_injection_sub_stages
+        append_stage_to_last_profile(
+            "blender_mesh_injection",
+            inj_ms,
+            getattr(mesh_data, "vertex_count", None),
+            sub_stages=get_last_injection_sub_stages(),
+        )
         append_stage_to_last_profile("blender_material_binding", mat_ms, len(used_chunk_ids) if used_chunk_ids else None)
     except Exception:
         pass

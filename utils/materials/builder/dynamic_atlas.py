@@ -8,6 +8,7 @@ Handles both dedicated runtime dynamic atlas families:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -15,7 +16,7 @@ from typing import Any, Optional
 import bpy
 
 from ...compat import ensure_material_node_tree, set_material_alpha_mode
-from .image_utils import get_or_create_image_from_rgba
+from .image_utils import _is_valid_image, get_or_create_image_from_rgba
 
 logger = logging.getLogger("MoziToolKit.Materials.DynamicAtlas")
 
@@ -164,7 +165,15 @@ def update_dynamic_atlas_image(
         )
         return None
 
-    return get_or_create_image_from_rgba(
+    digest = hashlib.blake2b(rgba_bytes_or_memview, digest_size=16).hexdigest()
+    existing = bpy.data.images.get(image_name)
+    if (
+        _is_valid_image(existing, width, height)
+        and existing.get("mtk_rgba_digest") == digest
+    ):
+        return existing
+
+    img = get_or_create_image_from_rgba(
         image_name=image_name,
         width=width,
         height=height,
@@ -174,6 +183,12 @@ def update_dynamic_atlas_image(
         flip_y=True,
         pack=True,
     )
+    if img is not None:
+        try:
+            img["mtk_rgba_digest"] = digest
+        except Exception:
+            pass
+    return img
 
 
 def build_dynamic_atlas_material(

@@ -223,7 +223,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
             req.mesh_data,
             b_mesh,
             update_topology=True,
-            update_normals=True,
+            update_normals=False,
             skip_string_attributes=req.skip_string_attributes,
         )
     inject_ms = (time.perf_counter() - t_inject) * 1000.0
@@ -238,6 +238,12 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
         dyn_atlases = req.dynamic_entity_atlases
         if dyn_atlases is None:
             dyn_atlases = resolve_dynamic_entity_atlases(req.mesh_data)
+        materials_are_slots = getattr(req.mesh_data, "materials_are_slots", False)
+        face_mats_mv = (
+            req.mesh_data.face_materials_memoryview()
+            if hasattr(req.mesh_data, "face_materials_memoryview")
+            else None
+        )
         ensure_world_materials(
             mesh_obj,
             prefs=req.prefs,
@@ -245,7 +251,9 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dyn_atlases,
             clean_unused_slots=req.clean_unused_material_slots,
-            material_indices_are_slots=getattr(req.mesh_data, "materials_are_slots", False),
+            material_indices_are_slots=materials_are_slots,
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
     materials_ms = (time.perf_counter() - t_mat) * 1000.0
 

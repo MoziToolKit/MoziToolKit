@@ -158,8 +158,10 @@ def append_stage_to_last_profile(
     duration_ms: float,
     items_count: Optional[int] = None,
     category: str = "host",
+    depth: int = 0,
+    sub_stages: Optional[List[Tuple[str, float, Optional[int]]]] = None,
 ) -> None:
-    """Appends a host-side stage to the currently active profile (e.g. Blender injection)."""
+    """Appends a host-side stage (and optional depth+1 child stages) to the active profile."""
     global _LAST_PROFILE
     with _LOCK:
         if _LAST_PROFILE is None:
@@ -172,10 +174,23 @@ def append_stage_to_last_profile(
                 items_count=items_count,
                 source="host",
                 category=category,
-                depth=0,
+                depth=depth,
             )
         )
-        _LAST_PROFILE["host_ms"] = float(_LAST_PROFILE.get("host_ms", 0.0) or 0.0) + duration
+        if sub_stages:
+            for sub_name, sub_ms, sub_count in sub_stages:
+                _LAST_PROFILE["stages"].append(
+                    _make_stage(
+                        name=sub_name,
+                        duration_ms=float(sub_ms or 0.0),
+                        items_count=sub_count,
+                        source="host",
+                        category=category,
+                        depth=depth + 1,
+                    )
+                )
+        if depth == 0:
+            _LAST_PROFILE["host_ms"] = float(_LAST_PROFILE.get("host_ms", 0.0) or 0.0) + duration
         _recalculate(_LAST_PROFILE)
 
 

@@ -9,6 +9,7 @@ and hardware-accelerated direct DNA raw memory writes.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..dna import is_dna_enabled
@@ -51,6 +52,13 @@ from .standard import (
 )
 
 logger = logging.getLogger("MoziToolKit.Bridge.Mesh")
+
+_LAST_INJECTION_SUB_STAGES: List[Tuple[str, float, Optional[int]]] = []
+
+
+def get_last_injection_sub_stages() -> List[Tuple[str, float, Optional[int]]]:
+    """Returns the sub-stage timing breakdown of the most recent inject_mesh_data call."""
+    return list(_LAST_INJECTION_SUB_STAGES)
 
 
 def __getattr__(name: str) -> Any:
@@ -95,6 +103,7 @@ def inject_mesh_data(
         logger.debug("inject_mesh_data: mesh_data has 0 vertices; skipping injection")
         return False
 
+    sub_stages: List[Tuple[str, float, Optional[int]]] = []
     topology_updated = False
     needs_topology = update_topology or len(getattr(mesh, "vertices", [])) != v_count
     # Blender 4.2+/5.x shares mesh attribute buffers via implicit sharing (CoW). Raw DNA
@@ -103,6 +112,7 @@ def inject_mesh_data(
     # RNA `foreach_set` so Blender unshares CoW buffers first.
     allow_dna = use_dna and is_dna_enabled() and needs_topology
 
+    t_stage = time.perf_counter()
     if needs_topology:
         face_count = mesh_data.face_count
         tri_count = mesh_data.triangle_count
@@ -136,9 +146,11 @@ def inject_mesh_data(
             if not topology_updated:
                 logger.error("Failed to inject mesh topology into mesh %s", getattr(mesh, "name", "<unnamed>"))
                 return False
+        sub_stages.append(("inject_topology", (time.perf_counter() - t_stage) * 1000.0, v_count))
 
     # Vertex positions injection if topology was not recreated
     if not topology_updated:
+        t_stage = time.perf_counter()
         pos_injected = False
         if allow_dna:
             try:
@@ -149,9 +161,11 @@ def inject_mesh_data(
             if not inject_vertex_positions_standard(mesh, mesh_data):
                 logger.error("Failed to inject vertex positions into mesh %s", getattr(mesh, "name", "<unnamed>"))
                 return False
+        sub_stages.append(("inject_positions", (time.perf_counter() - t_stage) * 1000.0, v_count))
 
     # Normals injection
     if update_normals:
+        t_stage = time.perf_counter()
         norm_injected = False
         if allow_dna:
             try:
@@ -162,8 +176,10 @@ def inject_mesh_data(
             if not inject_vertex_normals_standard(mesh, mesh_data):
                 logger.error("Failed to inject vertex normals into mesh %s", getattr(mesh, "name", "<unnamed>"))
                 return False
+        sub_stages.append(("inject_normals", (time.perf_counter() - t_stage) * 1000.0, v_count))
 
     # UVs injection
+    t_stage = time.perf_counter()
     uv_injected = False
     if allow_dna:
         try:
@@ -172,8 +188,10 @@ def inject_mesh_data(
             logger.debug("DNA direct UV injection fallback: %s", e)
     if not uv_injected:
         inject_uvs_standard(mesh, mesh_data, uv_layer_name=uv_layer_name)
+    sub_stages.append(("inject_uvs", (time.perf_counter() - t_stage) * 1000.0, len(getattr(mesh, "loops", []))))
 
     # Color attributes injection
+    t_stage = time.perf_counter()
     col_injected = False
     if allow_dna:
         try:
@@ -182,8 +200,10 @@ def inject_mesh_data(
             logger.debug("DNA direct color injection fallback: %s", e)
     if not col_injected:
         inject_color_attributes_standard(mesh, mesh_data)
+    sub_stages.append(("inject_colors", (time.perf_counter() - t_stage) * 1000.0, len(getattr(mesh, "loops", []))))
 
     # Face materials injection (Fast-Path DNA direct write, Safe-Path fallback)
+    t_stage = time.perf_counter()
     mat_injected = False
     if allow_dna:
         try:
@@ -192,17 +212,25 @@ def inject_mesh_data(
             logger.debug("DNA direct material injection fallback: %s", e)
     if not mat_injected:
         inject_face_materials_standard(mesh, mesh_data)
+    sub_stages.append(("inject_materials", (time.perf_counter() - t_stage) * 1000.0, len(getattr(mesh, "polygons", []))))
 
     # Extra custom attributes
     if inject_attributes:
+        t_stage = time.perf_counter()
         inject_custom_attributes(
             mesh,
             mesh_data,
             skip_string_attributes=skip_string_attributes,
             use_dna=allow_dna,
         )
+        sub_stages.append(("inject_custom_attrs", (time.perf_counter() - t_stage) * 1000.0, len(mesh_data.attribute_names())))
 
+    t_stage = time.perf_counter()
     mesh.update(calc_edges=topology_updated)
+    sub_stages.append(("mesh_update_edges", (time.perf_counter() - t_stage) * 1000.0, len(getattr(mesh, "edges", []))))
+
+    global _LAST_INJECTION_SUB_STAGES
+    _LAST_INJECTION_SUB_STAGES = sub_stages
     return True
 
 
@@ -215,6 +243,7 @@ __all__ = [
     "analyze_mesh_hard_edges",
     "extract_mesh_data",
     "extract_mesh_data_dna",
+    "get_last_injection_sub_stages",
     "inject_custom_attributes",
     "inject_face_attribute_float",
     "inject_face_attribute_float4",

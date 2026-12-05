@@ -39,6 +39,64 @@ def _material_slot_chunk_ids(mesh: Any) -> list[int]:
     return result
 
 
+def _get_material_indices_fast(mesh: Any, num_polys: int) -> Any:
+    """Reads polygon material_index via the generic Attribute memcpy fast path."""
+    import numpy as np
+
+    attr = mesh.attributes.get("material_index") if hasattr(mesh, "attributes") else None
+    if attr is not None and len(attr.data) == num_polys and hasattr(attr.data, "foreach_get"):
+        out = np.empty(num_polys, dtype=np.int32)
+        attr.data.foreach_get("value", out)
+        return out
+
+    if hasattr(mesh.polygons, "foreach_get"):
+        out = np.empty(num_polys, dtype=np.int32)
+        mesh.polygons.foreach_get("material_index", out)
+        return out
+    return np.array([getattr(p, "material_index", 0) for p in mesh.polygons], dtype=np.int32)
+
+
+def _set_material_indices_fast(mesh: Any, indices_i32: Any) -> None:
+    """Writes polygon material_index via the generic Attribute memcpy fast path."""
+    import numpy as np
+
+    arr = np.asarray(indices_i32, dtype=np.int32)
+    num_polys = len(getattr(mesh, "polygons", []))
+    if num_polys == 0 or len(arr) != num_polys:
+        return
+
+    if hasattr(mesh, "attributes"):
+        attr = mesh.attributes.get("material_index")
+        if attr is None and hasattr(mesh.attributes, "new"):
+            try:
+                attr = mesh.attributes.new(name="material_index", type="INT", domain="FACE")
+            except Exception:
+                attr = None
+        if attr is not None and len(attr.data) == num_polys and hasattr(attr.data, "foreach_set"):
+            attr.data.foreach_set("value", arr)
+            return
+
+    if hasattr(mesh.polygons, "foreach_set"):
+        mesh.polygons.foreach_set("material_index", arr)
+    else:
+        for idx, val in enumerate(arr):
+            mesh.polygons[idx].material_index = int(val)
+
+
+def _raw_cids_from_memoryview(face_materials_mv: Any, num_polys: int) -> Optional[Any]:
+    """Converts a Rust face_materials memoryview to an int32 array aligned to num_polys."""
+    if face_materials_mv is None or num_polys == 0:
+        return None
+    import numpy as np
+
+    mats_arr = np.asarray(face_materials_mv, dtype=np.int32)
+    if len(mats_arr) == num_polys:
+        return mats_arr
+    if len(mats_arr) * 2 == num_polys:
+        return np.repeat(mats_arr, 2)
+    return None
+
+
 def face_chunk_ids(mesh: Any) -> Any:
     """Return per-face chunk ids, falling back to material-slot provenance.
 
@@ -57,27 +115,13 @@ def face_chunk_ids(mesh: Any) -> Any:
 
     slot_chunks = _material_slot_chunk_ids(mesh)
     if not slot_chunks:
-        raw = np.empty(num_polys, dtype=np.int32)
-        if hasattr(mesh.polygons, "foreach_get"):
-            mesh.polygons.foreach_get("material_index", raw)
-        else:
-            raw = np.array([getattr(p, "material_index", 0) for p in mesh.polygons], dtype=np.int32)
-        return raw
+        return _get_material_indices_fast(mesh, num_polys)
 
     slot_lut = np.asarray(slot_chunks, dtype=np.int32)
     if (slot_lut < 0).any():
-        raw = np.empty(num_polys, dtype=np.int32)
-        if hasattr(mesh.polygons, "foreach_get"):
-            mesh.polygons.foreach_get("material_index", raw)
-        else:
-            raw = np.array([getattr(p, "material_index", 0) for p in mesh.polygons], dtype=np.int32)
-        return raw
+        return _get_material_indices_fast(mesh, num_polys)
 
-    slot_indices = np.empty(num_polys, dtype=np.int32)
-    if hasattr(mesh.polygons, "foreach_get"):
-        mesh.polygons.foreach_get("material_index", slot_indices)
-    else:
-        slot_indices = np.array([getattr(p, "material_index", 0) for p in mesh.polygons], dtype=np.int32)
+    slot_indices = _get_material_indices_fast(mesh, num_polys)
     np.clip(slot_indices, 0, len(slot_chunks) - 1, out=slot_indices)
     return slot_lut[slot_indices]
 
@@ -92,6 +136,8 @@ def ensure_world_materials(
     package_reader: Optional[Any] = None,
     material_indices_are_slots: bool = False,
     expected_fingerprint: Optional[str] = None,
+    face_materials_mv: Optional[Any] = None,
+    material_indices_are_raw_chunk_ids: bool = False,
 ) -> None:
     """
     Ensures that the unified world mesh object has corresponding Atlas Chunk materials
@@ -219,28 +265,37 @@ def ensure_world_materials(
                 num_polys = len(getattr(mesh, "polygons", []))
                 if num_polys == 0:
                     return
+                if material_indices_are_raw_chunk_ids and target_slot == only_cid:
+                    return
                 try:
                     # Single-chunk mesh faces all map to target_slot; direct fill without reading back mesh
                     import numpy as np
-                    mesh.polygons.foreach_set("material_index", np.full(num_polys, target_slot, dtype=np.int32))
+                    _set_material_indices_fast(mesh, np.full(num_polys, target_slot, dtype=np.int32))
                 except Exception as e:
                     logger.debug("Failed setting single chunk material index: %s", e)
                 return
 
+            # Fast Path B: Identity mapping on freshly injected raw chunk IDs -> zero work!
+            if is_identity_mapping and material_indices_are_raw_chunk_ids:
+                return
+
             # Multi-chunk remapping: Fast identity copy or dictionary/LUT remapping
-            if hasattr(mesh, "polygons") and len(mesh.polygons) > 0:
+            num_polys = len(getattr(mesh, "polygons", []))
+            if num_polys > 0:
                 try:
                     import numpy as np
-                    raw_cids = face_chunk_ids(mesh)
+                    raw_cids = _raw_cids_from_memoryview(face_materials_mv, num_polys)
+                    if raw_cids is None:
+                        raw_cids = face_chunk_ids(mesh)
                     if is_identity_mapping:
                         # Direct assignment when slot indices match chunk IDs identically
-                        mesh.polygons.foreach_set("material_index", raw_cids.astype(np.int32, copy=False))
+                        _set_material_indices_fast(mesh, raw_cids.astype(np.int32, copy=False))
                     elif remap_indices_lut is not None:
                         remapped = remap_indices_lut(raw_cids, existing_chunk_to_slot, default_value=0)
-                        mesh.polygons.foreach_set("material_index", remapped)
+                        _set_material_indices_fast(mesh, remapped)
                     else:
                         remapped = np.array([existing_chunk_to_slot.get(int(cid), 0) for cid in raw_cids], dtype=np.int32)
-                        mesh.polygons.foreach_set("material_index", remapped)
+                        _set_material_indices_fast(mesh, remapped)
                 except Exception as e:
                     logger.debug("Failed remapping polygon material indices in fast path: %s", e)
             return
@@ -384,7 +439,9 @@ def ensure_world_materials(
                 num_polys = len(mesh.polygons) if hasattr(mesh, "polygons") else 0
                 raw_cids = None
                 if num_polys > 0:
-                    raw_cids = face_chunk_ids(mesh)
+                    raw_cids = _raw_cids_from_memoryview(face_materials_mv, num_polys)
+                    if raw_cids is None:
+                        raw_cids = face_chunk_ids(mesh)
 
                 # 2. Reconstruct mesh.materials only if slots actually changed
                 curr_mats = list(mesh.materials)
@@ -395,25 +452,22 @@ def ensure_world_materials(
 
                 # 3. Remap polygon material_index AFTER materials are populated
                 if num_polys > 0 and raw_cids is not None:
+                    is_identity_compact = all(
+                        chunk_to_compact_slot[cid] == cid for cid in sorted_chunks
+                    )
                     if len(sorted_chunks) == 1:
-                        if hasattr(mesh.polygons, "foreach_set"):
+                        if not (material_indices_are_raw_chunk_ids and sorted_chunks[0] == 0):
                             import numpy as np
-                            mesh.polygons.foreach_set("material_index", np.zeros(num_polys, dtype=np.int32))
-                        else:
-                            for p in mesh.polygons:
-                                p.material_index = 0
+                            _set_material_indices_fast(mesh, np.zeros(num_polys, dtype=np.int32))
+                    elif is_identity_compact and material_indices_are_raw_chunk_ids:
+                        pass
                     else:
                         import numpy as np
                         if remap_indices_lut is not None:
                             remapped = remap_indices_lut(raw_cids, chunk_to_compact_slot, default_value=0)
                         else:
                             remapped = np.array([chunk_to_compact_slot.get(int(cid), 0) for cid in raw_cids], dtype=np.int32)
-
-                        if hasattr(mesh.polygons, "foreach_set"):
-                            mesh.polygons.foreach_set("material_index", remapped)
-                        else:
-                            for idx, val in enumerate(remapped):
-                                mesh.polygons[idx].material_index = int(val)
+                        _set_material_indices_fast(mesh, remapped)
 
                     # Persist authoritative mtk_atlas_chunk_id attribute on mesh to survive future edits
                     if hasattr(mesh, "attributes") and "mtk_atlas_chunk_id" not in mesh.attributes:

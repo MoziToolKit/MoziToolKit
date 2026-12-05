@@ -81,7 +81,7 @@ def apply_voxel_mesh_to_blender(
         mesh_data,
         b_mesh,
         update_topology=True,
-        update_normals=True,
+        update_normals=False,
     )
     inject_ms = (time.perf_counter() - t0_inject) * 1000.0
 
@@ -89,14 +89,32 @@ def apply_voxel_mesh_to_blender(
     t0_mat = time.perf_counter()
     used_chunk_ids = mesh_data.used_materials()
     _ensure_mat = ensure_materials_func or ensure_world_materials
-    _ensure_mat(
-        obj,
-        prefs=prefs,
-        atlas=atlas,
-        used_chunk_ids=used_chunk_ids,
-        dynamic_entity_atlases=dynamic_entity_atlases,
-        material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False),
-    )
+    materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+    if _ensure_mat is ensure_world_materials:
+        face_mats_mv = (
+            mesh_data.face_materials_memoryview()
+            if hasattr(mesh_data, "face_materials_memoryview")
+            else None
+        )
+        _ensure_mat(
+            obj,
+            prefs=prefs,
+            atlas=atlas,
+            used_chunk_ids=used_chunk_ids,
+            dynamic_entity_atlases=dynamic_entity_atlases,
+            material_indices_are_slots=materials_are_slots,
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
+        )
+    else:
+        _ensure_mat(
+            obj,
+            prefs=prefs,
+            atlas=atlas,
+            used_chunk_ids=used_chunk_ids,
+            dynamic_entity_atlases=dynamic_entity_atlases,
+            material_indices_are_slots=materials_are_slots,
+        )
     mat_ms = (time.perf_counter() - t0_mat) * 1000.0
 
     # Voxel meshes always bake true 3D biomes; tag them so the biome panel's
@@ -126,7 +144,13 @@ def apply_voxel_mesh_to_blender(
 
     from ...bridge.diagnostics import append_stage_to_last_profile
 
-    append_stage_to_last_profile("blender_mesh_injection", inject_ms, getattr(mesh_data, "vertex_count", None))
+    from ...bridge.mesh import get_last_injection_sub_stages
+    append_stage_to_last_profile(
+        "blender_mesh_injection",
+        inject_ms,
+        getattr(mesh_data, "vertex_count", None),
+        sub_stages=get_last_injection_sub_stages(),
+    )
     append_stage_to_last_profile("blender_material_binding", mat_ms, len(used_chunk_ids) if used_chunk_ids else None)
     if cloud_obj is not None:
         append_stage_to_last_profile("blender_voxel_cloud_sync", cloud_ms, cloud_count)

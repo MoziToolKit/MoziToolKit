@@ -17,25 +17,7 @@ from bpy.props import (
     StringProperty,
 )
 
-from ...bridge.meshing_options import (
-    MESHING_OPTION_DEFAULTS,
-    REGION_CHUNKS_ITEMS,
-    WELD_MODE_ITEMS,
-    resolve_meshing_options,
-    sync_meshing_options_to_target,
-)
-
 logger = logging.getLogger("MoziToolKit.Sync.Properties")
-
-
-def _on_sync_meshing_property_changed(self, context):
-    """Marks Live Sync meshing settings dirty when edited in the container panel."""
-    if getattr(self, "suppress_meshing_dirty", False):
-        return
-    try:
-        self.meshing_dirty = True
-    except Exception:
-        pass
 
 NO_IPC_INSTANCE_ID = "__NONE__"
 _IPC_DISCOVERY_TTL_SECONDS = 0.5
@@ -230,104 +212,6 @@ class MoziSyncProperties(bpy.types.PropertyGroup):
 
     delta_history: CollectionProperty(type=MoziSyncDeltaItem)
     delta_active_index: IntProperty(name="Active Delta Index", default=0)
-
-    # Per-container meshing settings (SSOT)
-    suppress_meshing_dirty: BoolProperty(
-        default=False,
-        options={"HIDDEN", "SKIP_SAVE"},
-    )
-    meshing_initialized: BoolProperty(
-        default=False,
-        options={"HIDDEN", "SKIP_SAVE"},
-    )
-    show_meshing_settings: BoolProperty(
-        name="Meshing Settings",
-        description="Toggle per-container Live Sync meshing settings",
-        default=False,
-    )
-    meshing_dirty: BoolProperty(
-        name="Meshing Modified",
-        description="Whether meshing settings have changed since the last mesh build",
-        default=False,
-    )
-    enable_ao: BoolProperty(
-        name="Ambient Occlusion",
-        description="Calculate smooth 4-corner ambient occlusion lighting",
-        default=MESHING_OPTION_DEFAULTS["enable_ao"],
-        update=_on_sync_meshing_property_changed,
-    )
-    mesh_fluids: BoolProperty(
-        name="Mesh Fluids",
-        description="Mesh physically accurate fluid surfaces",
-        default=MESHING_OPTION_DEFAULTS["mesh_fluids"],
-        update=_on_sync_meshing_property_changed,
-    )
-    weld_mode: EnumProperty(
-        name="Weld Mode",
-        description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
-        items=list(WELD_MODE_ITEMS),
-        default=MESHING_OPTION_DEFAULTS["weld_mode"],
-        update=_on_sync_meshing_property_changed,
-    )
-    region_chunks: EnumProperty(
-        name="Mesh Partitioning",
-        description="Partition world geometry into macro-chunk region objects or a single unified mesh",
-        items=list(REGION_CHUNKS_ITEMS),
-        default=MESHING_OPTION_DEFAULTS["region_chunks"],
-        update=_on_sync_meshing_property_changed,
-    )
-    origin_centered: BoolProperty(
-        name="Origin Centered",
-        description="Center world geometry at the scene origin [0, 0, 0]",
-        default=MESHING_OPTION_DEFAULTS["origin_centered"],
-        update=_on_sync_meshing_property_changed,
-    )
-    enable_ctm: BoolProperty(
-        name="Connected Textures (CTM)",
-        description="Enable OptiFine / Continuity connected textures during world meshing",
-        default=MESHING_OPTION_DEFAULTS["enable_ctm"],
-        update=_on_sync_meshing_property_changed,
-    )
-    enable_animated_textures: BoolProperty(
-        name="Animated Textures",
-        description="Enable animated texture frame playback for water, lava, and animated blocks",
-        default=MESHING_OPTION_DEFAULTS["enable_animated_textures"],
-        update=_on_sync_meshing_property_changed,
-    )
-    smooth_biome_blend: BoolProperty(
-        name="Smooth Biome Transition",
-        description="Enable bilinear interpolation of biome tints across face corners for film-grade continuous gradients",
-        default=MESHING_OPTION_DEFAULTS["smooth_biome_blend"],
-        update=_on_sync_meshing_property_changed,
-    )
-    enable_greedy_meshing: BoolProperty(
-        name="Greedy Meshing",
-        description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
-        default=MESHING_OPTION_DEFAULTS["enable_greedy_meshing"],
-        update=_on_sync_meshing_property_changed,
-    )
-
-
-def ensure_sync_meshing_props_initialized(
-    root_obj: Optional[Any],
-    prefs: Optional[Any] = None,
-) -> Optional[Any]:
-    """Populates a Live Sync container's meshing options from custom props or global prefs once."""
-    if root_obj is None:
-        return None
-    props = getattr(root_obj, "mozi_sync", None)
-    if props is None or not hasattr(props, "meshing_initialized"):
-        return props
-    if not props.meshing_initialized:
-        opts = resolve_meshing_options(obj=root_obj, prefs=prefs, log=logger)
-        props.suppress_meshing_dirty = True
-        try:
-            sync_meshing_options_to_target(props, opts, log=logger)
-            props.meshing_dirty = False
-            props.meshing_initialized = True
-        finally:
-            props.suppress_meshing_dirty = False
-    return props
 
 
 @bpy.app.handlers.persistent

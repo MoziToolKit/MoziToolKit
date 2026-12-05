@@ -129,19 +129,24 @@ class TestSaveProperties(unittest.TestCase):
                 pass
 
     def test_get_save_properties_initial_sync(self):
-        """Verifies get_save_properties initializes from object custom properties cleanly without dirtying."""
+        """Verifies get_save_properties initializes bounds/dimension and mozi_meshing handles meshing SSOT."""
+        from MoziToolKit.operators.mesh.meshing_props import ensure_object_meshing_props_initialized
+
         props = get_save_properties(self.root)
         self.assertIsNotNone(props)
         self.assertEqual(props.dimension, "overworld")
         self.assertEqual(tuple(props.min_coord), (-32, -64, -32))
         self.assertEqual(tuple(props.max_coord), (32, 128, 32))
-        self.assertTrue(props.enable_ao)
-        self.assertTrue(props.mesh_fluids)
-        self.assertEqual(props.weld_mode, "manifold")
-        self.assertTrue(props.origin_centered)
-        self.assertTrue(props.enable_ctm)
-        self.assertTrue(props.enable_animated_textures)
         self.assertFalse(props.is_dirty)
+
+        m_props = ensure_object_meshing_props_initialized(self.root)
+        self.assertTrue(m_props.enable_ao)
+        self.assertTrue(m_props.mesh_fluids)
+        self.assertEqual(m_props.weld_mode, "manifold")
+        self.assertTrue(m_props.origin_centered)
+        self.assertTrue(m_props.enable_ctm)
+        self.assertTrue(m_props.enable_animated_textures)
+        self.assertFalse(m_props.is_dirty)
 
         # Child mesh also resolves root properties
         props_child = get_save_properties(self.mesh)
@@ -151,6 +156,7 @@ class TestSaveProperties(unittest.TestCase):
         """Malformed or legacy custom properties must log warnings (before -> default) and never crash."""
         from MoziToolKit.bridge.engine import require_libmtk
         from MoziToolKit.bridge.world import build_mesher_config
+        from MoziToolKit.operators.mesh.meshing_props import ensure_object_meshing_props_initialized
         from MoziToolKit.operators.save.properties import sync_save_properties_from_object
 
         self.root["mtk_dimension"] = "nether_typo"
@@ -166,17 +172,20 @@ class TestSaveProperties(unittest.TestCase):
         self.assertIn("mtk_dimension", log_blob)
         self.assertIn("'nether_typo'", log_blob)
         self.assertIn("'overworld'", log_blob)
-        self.assertIn("mtk_weld_mode", log_blob)
-        self.assertIn("True", log_blob)
-        self.assertIn("'manifold'", log_blob)
-        self.assertIn("mtk_enable_ao", log_blob)
-        self.assertIn("'not_a_bool'", log_blob)
         self.assertIn("mtk_min_coord", log_blob)
-
         self.assertEqual(props.dimension, "overworld")
-        self.assertEqual(props.weld_mode, "manifold")
-        self.assertTrue(props.enable_ao)
         self.assertEqual(tuple(props.min_coord), (-64, -64, -64))
+
+        with self.assertLogs("MoziToolKit.Operators.Mesh.MeshingProps", level="WARNING") as cm_mesh:
+            m_props = ensure_object_meshing_props_initialized(self.root)
+        mesh_log = "\n".join(cm_mesh.output)
+        self.assertIn("mtk_weld_mode", mesh_log)
+        self.assertIn("True", mesh_log)
+        self.assertIn("'manifold'", mesh_log)
+        self.assertIn("mtk_enable_ao", mesh_log)
+        self.assertIn("'not_a_bool'", mesh_log)
+        self.assertEqual(m_props.weld_mode, "manifold")
+        self.assertTrue(m_props.enable_ao)
 
         mtk = require_libmtk("test_invalid_mesher_config")
         with self.assertLogs("MoziToolKit.Bridge.World.Mesher", level="WARNING") as cm2:
@@ -202,13 +211,11 @@ class TestSaveProperties(unittest.TestCase):
         props.min_coord = (-16, 0, -16)
         props.max_coord = (16, 64, 16)
         props.dimension = "the_nether"
-        props.enable_ao = False
 
         sync_save_properties_to_custom_props(props, self.root, self.mesh)
         self.assertEqual(list(self.root["mtk_min_coord"]), [-16, 0, -16])
         self.assertEqual(list(self.root["mtk_max_coord"]), [16, 64, 16])
         self.assertEqual(self.root["mtk_dimension"], "the_nether")
-        self.assertFalse(self.root["mtk_enable_ao"])
 
         self.assertEqual(list(self.mesh["mtk_min_coord"]), [-16, 0, -16])
         self.assertEqual(self.mesh["mtk_dimension"], "the_nether")
@@ -269,12 +276,16 @@ class TestSaveProperties(unittest.TestCase):
             reg = get_save_registry()
             reg.relink_save("uuid-save-101", tmp_path)
 
+            from MoziToolKit.operators.mesh.meshing_props import ensure_object_meshing_props_initialized
+
             props = get_save_properties(self.root)
             props.min_coord = (-10, 0, -10)
             props.max_coord = (10, 50, 10)
             props.dimension = "the_end"
-            props.enable_ao = False
             props.is_dirty = True
+
+            m_props = ensure_object_meshing_props_initialized(self.root)
+            m_props.enable_ao = False
 
             class DummyRefreshOp:
                 def __init__(self):

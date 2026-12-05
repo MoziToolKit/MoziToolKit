@@ -21,15 +21,6 @@ from ...bridge.config_validation import (
     sanitize_dimension,
     sanitize_int_vec3_property,
 )
-from ...bridge.meshing_options import (
-    MESHING_OPTION_DEFAULTS,
-    REGION_CHUNKS_ITEMS,
-    WELD_MODE_ITEMS,
-    read_meshing_options_from_object,
-    read_meshing_options_from_props,
-    sync_meshing_options_to_target,
-    write_meshing_options_to_object,
-)
 from .utils import resolve_save_container
 
 logger = logging.getLogger("MoziToolKit.Save.Properties")
@@ -99,71 +90,6 @@ class MoziSaveProperties(bpy.types.PropertyGroup):
         update=_on_save_property_changed,
     )  # type: ignore
 
-    enable_ao: BoolProperty(
-        name="Ambient Occlusion",
-        description="Calculate smooth 4-corner ambient occlusion lighting",
-        default=MESHING_OPTION_DEFAULTS["enable_ao"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    mesh_fluids: BoolProperty(
-        name="Mesh Fluids",
-        description="Mesh physically accurate fluid surfaces",
-        default=MESHING_OPTION_DEFAULTS["mesh_fluids"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    weld_mode: EnumProperty(
-        name="Weld Mode",
-        description="Vertex welding strategy for DCC manifold topology or Web/glTF per-face normals",
-        items=list(WELD_MODE_ITEMS),
-        default=MESHING_OPTION_DEFAULTS["weld_mode"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    region_chunks: EnumProperty(
-        name="Mesh Partitioning",
-        description="Partition world geometry into macro-chunk region objects or a single unified mesh",
-        items=list(REGION_CHUNKS_ITEMS),
-        default=MESHING_OPTION_DEFAULTS["region_chunks"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    origin_centered: BoolProperty(
-        name="Origin Centered",
-        description="Center imported world geometry at the scene origin [0, 0, 0]",
-        default=MESHING_OPTION_DEFAULTS["origin_centered"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    enable_ctm: BoolProperty(
-        name="Connected Textures (CTM)",
-        description="Enable OptiFine / Continuity connected textures during world meshing",
-        default=MESHING_OPTION_DEFAULTS["enable_ctm"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    enable_animated_textures: BoolProperty(
-        name="Animated Textures",
-        description="Enable animated texture frame playback for water, lava, and animated blocks",
-        default=MESHING_OPTION_DEFAULTS["enable_animated_textures"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    smooth_biome_blend: BoolProperty(
-        name="Smooth Biome Transition",
-        description="Enable bilinear interpolation of biome tints across face corners for film-grade continuous gradients",
-        default=MESHING_OPTION_DEFAULTS["smooth_biome_blend"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
-    enable_greedy_meshing: BoolProperty(
-        name="Greedy Meshing",
-        description="Merge adjacent coplanar cubic faces with identical texture, biome tint, and AO attributes to reduce polygon count",
-        default=MESHING_OPTION_DEFAULTS["enable_greedy_meshing"],
-        update=_on_save_property_changed,
-    )  # type: ignore
-
 
 def sync_save_properties_from_object(props: Any, obj: Any) -> None:
     """Populates MoziSaveProperties from an object's underlying mtk_* custom properties without marking dirty."""
@@ -187,9 +113,6 @@ def sync_save_properties_from_object(props: Any, obj: Any) -> None:
             props.max_coord = sanitize_int_vec3_property(
                 "mtk_max_coord", max_c, (64, 320, 64), log=logger
             )
-
-        mesh_opts = read_meshing_options_from_object(obj, log=logger)
-        sync_meshing_options_to_target(props, mesh_opts, log=logger)
     except Exception as exc:
         logger.debug("Failed syncing save properties from object custom properties: %s", exc)
     finally:
@@ -208,14 +131,11 @@ def sync_save_properties_to_custom_props(props: Any, root_obj: Any, mesh_obj: Op
     max_list = list(props.max_coord)
     dim_str = str(props.dimension)
 
-    mesh_opts = read_meshing_options_from_props(props, log=logger)
-
     for target in targets:
         try:
             target["mtk_dimension"] = dim_str
             target["mtk_min_coord"] = min_list
             target["mtk_max_coord"] = max_list
-            write_meshing_options_to_object(target, mesh_opts, log=logger)
         except Exception as exc:
             logger.debug("Failed saving property to object %s: %s", getattr(target, "name", ""), exc)
 

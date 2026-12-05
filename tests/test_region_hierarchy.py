@@ -16,8 +16,8 @@ from MoziToolKit.utils.world.regions import (
     find_group_empty,
     iter_world_cloud_children,
     iter_world_mesh_children,
-    sync_regions_to_blender,
 )
+from MoziToolKit.utils.world.streamer import start_region_stream
 
 
 def _make_root(name: str) -> bpy.types.Object:
@@ -46,11 +46,12 @@ def test_region_hierarchy_sync_resolution_and_cloud_merge(monkeypatch):
 
     root = _make_root("TestRegionWorld")
     try:
-        res = sync_regions_to_blender(
+        res = start_region_stream(
             root,
             world,
             region_chunks=4,
             sync_point_cloud=True,
+            progressive=False,
             container_type="SAVE",
         )
         assert res["region_count"] == 2
@@ -125,8 +126,8 @@ def test_incremental_region_delta_and_dirty_cloud_rebuild(monkeypatch):
     session_key = "test_inc_region_session"
     _WORLD_SESSIONS[session_key] = world
     try:
-        sync_regions_to_blender(
-            root, world, region_chunks=4, sync_point_cloud=True, container_type="SYNC"
+        start_region_stream(
+            root, world, region_chunks=4, sync_point_cloud=True, progressive=False, container_type="SYNC"
         )
         clouds = iter_world_cloud_children(root)
         assert len(clouds) == 2
@@ -256,8 +257,8 @@ def test_save_and_sync_multi_layer_container_ssot(monkeypatch):
 
     try:
         # 1. SAVE multi-layer hierarchy
-        sync_regions_to_blender(
-            save_root, world, region_chunks=4, sync_point_cloud=True, container_type="SAVE"
+        start_region_stream(
+            save_root, world, region_chunks=4, sync_point_cloud=True, progressive=False, container_type="SAVE"
         )
         save_mg = find_group_empty(save_root, ROLE_MESH_GROUP)
         save_cg = find_group_empty(save_root, ROLE_CLOUD_GROUP)
@@ -279,8 +280,8 @@ def test_save_and_sync_multi_layer_container_ssot(monkeypatch):
             assert is_mtk_object(child)
 
         # 2. SYNC multi-layer hierarchy (including Yefira_World_* sub-container name guard)
-        sync_regions_to_blender(
-            sync_root, world, region_chunks=4, sync_point_cloud=True, container_type="SYNC"
+        start_region_stream(
+            sync_root, world, region_chunks=4, sync_point_cloud=True, progressive=False, container_type="SYNC"
         )
         sync_mg = find_group_empty(sync_root, ROLE_MESH_GROUP)
         sync_cg = find_group_empty(sync_root, ROLE_CLOUD_GROUP)
@@ -329,8 +330,8 @@ def test_point_cloud_ssot_region_mapping_and_visibility(monkeypatch):
 
     root = _make_root("TestPointCloudSSOT")
     try:
-        sync_regions_to_blender(
-            root, world, region_chunks=4, sync_point_cloud=True, container_type="SAVE"
+        start_region_stream(
+            root, world, region_chunks=4, sync_point_cloud=True, progressive=False, container_type="SAVE"
         )
         meshes_by_coord = {get_region_coord(m): m for m in iter_world_mesh_children(root)}
         clouds_by_coord = {get_region_coord(c): c for c in iter_world_cloud_children(root)}
@@ -651,7 +652,6 @@ def test_incremental_region_rebuild_bails_on_config_mismatch_and_rebalances_cros
         clear_region_groups,
         get_region_coord,
         iter_world_cloud_children,
-        sync_regions_to_blender,
         try_incremental_region_cloud_rebuild,
     )
 
@@ -669,7 +669,7 @@ def test_incremental_region_rebuild_bails_on_config_mismatch_and_rebalances_cros
     session_key = "test_inc_rebalance_session"
     _WORLD_SESSIONS[session_key] = world
     try:
-        sync_regions_to_blender(root, world, region_chunks=1, sync_point_cloud=True)
+        start_region_stream(root, world, region_chunks=1, sync_point_cloud=True, progressive=False)
         clouds_by_coord = {get_region_coord(c): c for c in iter_world_cloud_children(root)}
         assert set(clouds_by_coord.keys()) == {(0, 0), (1, 0)}
 
@@ -690,12 +690,23 @@ def test_incremental_region_rebuild_bails_on_config_mismatch_and_rebalances_cros
         )
         assert res_mismatch is None
 
-        # 2. Matching config succeeds cleanly
+        # 2. Config mismatch (enable_ctm=True vs world with ctm_solver=None) MUST bail out
+        res_ctm_mismatch = try_incremental_region_cloud_rebuild(
+            root,
+            session_key,
+            region_chunks=1,
+            expected_config=cfg,
+            expected_enable_ctm=True,
+        )
+        assert res_ctm_mismatch is None
+
+        # 3. Matching config + enable_ctm=False succeeds cleanly
         res_match = try_incremental_region_cloud_rebuild(
             root,
             session_key,
             region_chunks=1,
             expected_config=cfg,
+            expected_enable_ctm=False,
         )
         assert res_match is not None
         assert res_match["dirty_clouds_count"] == 1

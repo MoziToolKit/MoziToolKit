@@ -31,27 +31,13 @@ def _extract_container_props(
     root_container: Optional[bpy.types.Object],
     world_mesh_obj: Optional[bpy.types.Object],
 ) -> Optional[Any]:
-    """Returns the initialized container PropertyGroup (`mozi_meshing` SSOT first, then legacy `mozi_sync`/`mozi_save`)."""
+    """Returns the initialized canonical `Object.mozi_meshing` SSOT PropertyGroup."""
     for candidate in (root_container, world_mesh_obj):
         if candidate is None:
             continue
         meshing_props = getattr(candidate, "mozi_meshing", None)
         if meshing_props is not None and getattr(meshing_props, "is_initialized", False):
             return meshing_props
-        is_sync = bool(
-            hasattr(candidate, "get")
-            and (
-                candidate.get("mtk:is_yefira_world")
-                or candidate.get("mtk:container_type") == "SYNC"
-            )
-        )
-        if is_sync:
-            sync_props = getattr(candidate, "mozi_sync", None)
-            if sync_props is not None and hasattr(sync_props, "weld_mode"):
-                return sync_props
-        save_props = getattr(candidate, "mozi_save", None)
-        if save_props is not None and getattr(save_props, "is_initialized", False):
-            return save_props
     return None
 
 

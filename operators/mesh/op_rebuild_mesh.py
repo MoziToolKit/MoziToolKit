@@ -44,7 +44,6 @@ from ...utils.mesh.ownership import (
 )
 from ...bridge.meshing_options import (
     parse_region_chunks,
-    sync_meshing_options_to_target,
     write_meshing_options_to_object,
 )
 from ...utils.world.regions import (
@@ -54,7 +53,6 @@ from ...utils.world.regions import (
     extract_merged_storage_from_root,
     find_group_empty,
     iter_world_cloud_children,
-    sync_regions_to_blender,
     try_incremental_region_cloud_rebuild,
 )
 from ..common import CommonMeshingOptionsMixin
@@ -153,65 +151,36 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
                     getattr(context.scene, "mozi_sync", None) if hasattr(context, "scene") else None
                 )
                 if props:
-                    if hasattr(props, "suppress_meshing_dirty"):
-                        props.suppress_meshing_dirty = True
-                    try:
-                        sync_meshing_options_to_target(props, flags, log=logger)
-                        if hasattr(props, "meshing_dirty"):
-                            props.meshing_dirty = False
-                    finally:
-                        if hasattr(props, "suppress_meshing_dirty"):
-                            props.suppress_meshing_dirty = False
                     props.point_count = v_count
                     props.faces_count = f_count
                     props.last_update_info = (
                         f"Rebuilt {res['region_count']} regions: {v_count:,} v, {f_count:,} f{info_suffix}"
                     )
 
-            if hasattr(mesh_data, "start_region_stream"):
-                stream_res = start_region_stream(
-                    target_root,
-                    mesh_data,
-                    region_chunks,
-                    sync_point_cloud=True,
-                    progressive=run_async,
-                    prefs=prefs,
-                    atlas=getattr(session, "atlas", None),
-                    geometry_origin=ORIGIN_SYNC_WORLD,
-                    container_type="SYNC",
-                    clean_unused_slots=True,
-                    expected_fingerprint=getattr(session, "manifest_fingerprint", None),
-                    on_complete=_finalize_live_regions,
-                    title=f"Rebuilding {target_root.name}",
-                )
-                if stream_res.get("streaming"):
-                    write_meshing_options_to_object(target_root, flags, log=logger)
-                    sync_object_meshing_props(target_root, flags, clear_dirty=True)
-                    operator.report({"INFO"}, f"Streaming Live Sync region rebuild{info_suffix}...")
-                else:
-                    operator.report(
-                        {"INFO"},
-                        f"Live Sync rebuilt {stream_res['region_count']} regions{info_suffix}: "
-                        f"{stream_res['vertex_count']:,} vertices, {stream_res['face_count']:,} faces",
-                    )
+            stream_res = start_region_stream(
+                target_root,
+                mesh_data,
+                region_chunks,
+                sync_point_cloud=True,
+                progressive=run_async,
+                prefs=prefs,
+                atlas=getattr(session, "atlas", None),
+                geometry_origin=ORIGIN_SYNC_WORLD,
+                container_type="SYNC",
+                clean_unused_slots=True,
+                expected_fingerprint=getattr(session, "manifest_fingerprint", None),
+                on_complete=_finalize_live_regions,
+                title=f"Rebuilding {target_root.name}",
+            )
+            if stream_res.get("streaming"):
+                write_meshing_options_to_object(target_root, flags, log=logger)
+                sync_object_meshing_props(target_root, flags, clear_dirty=True)
+                operator.report({"INFO"}, f"Streaming Live Sync region rebuild{info_suffix}...")
             else:
-                res = sync_regions_to_blender(
-                    target_root,
-                    mesh_data,
-                    region_chunks,
-                    prefs=prefs,
-                    atlas=getattr(session, "atlas", None),
-                    geometry_origin=ORIGIN_SYNC_WORLD,
-                    container_type="SYNC",
-                    sync_point_cloud=True,
-                    clean_unused_slots=True,
-                    expected_fingerprint=getattr(session, "manifest_fingerprint", None),
-                )
-                _finalize_live_regions(res)
                 operator.report(
                     {"INFO"},
-                    f"Live Sync rebuilt {res['region_count']} regions{info_suffix}: "
-                    f"{res['vertex_count']:,} vertices, {res['face_count']:,} faces",
+                    f"Live Sync rebuilt {stream_res['region_count']} regions{info_suffix}: "
+                    f"{stream_res['vertex_count']:,} vertices, {stream_res['face_count']:,} faces",
                 )
             return
 
@@ -256,15 +225,6 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
         props = getattr(root_obj, "mozi_sync", None) or (getattr(context.scene, "mozi_sync", None) if hasattr(context, "scene") else None)
         info_suffix = " (Assets Hot-Reloaded)" if (did_precompile or did_reload) else ""
         if props:
-            if hasattr(props, "suppress_meshing_dirty"):
-                props.suppress_meshing_dirty = True
-            try:
-                sync_meshing_options_to_target(props, flags, log=logger)
-                if hasattr(props, "meshing_dirty"):
-                    props.meshing_dirty = False
-            finally:
-                if hasattr(props, "suppress_meshing_dirty"):
-                    props.suppress_meshing_dirty = False
             props.point_count = v_count
             props.faces_count = f_count
             props.last_update_info = f"Rebuilt World Mesh: {v_count:,} vertices, {f_count:,} faces{info_suffix}"
@@ -366,20 +326,6 @@ def _handle_cloud_success(
             sync_object_meshing_props(root_container, flags, clear_dirty=True)
             for m_obj in res.get("mesh_objects") or ():
                 write_meshing_options_to_object(m_obj, flags, log=logger)
-            for props_attr in ("mozi_save", "mozi_sync"):
-                props = getattr(root_container, props_attr, None)
-                if props is not None and hasattr(props, "weld_mode"):
-                    try:
-                        if hasattr(props, "suppress_dirty"):
-                            props.suppress_dirty = True
-                        sync_meshing_options_to_target(props, flags, log=logger)
-                        if hasattr(props, "is_dirty"):
-                            props.is_dirty = False
-                    except Exception:
-                        pass
-                    finally:
-                        if hasattr(props, "suppress_dirty"):
-                            props.suppress_dirty = False
             try:
                 from ...bridge.diagnostics import append_stage_to_last_profile
                 append_stage_to_last_profile("blender_mesh_injection", res["inject_ms"], res["vertex_count"])
@@ -390,45 +336,28 @@ def _handle_cloud_success(
                 apply_rebuilt_mesh_biomes(m_obj, root_container, storage)
 
         progressive = bool(getattr(operator, "run_async", True))
-        if hasattr(mesh_or_world, "start_region_stream"):
-            res = start_region_stream(
-                root_container,
-                mesh_or_world,
-                region_chunks,
-                sync_point_cloud=granularity_changed,
-                progressive=progressive,
-                prefs=prefs,
-                atlas=ctx_data["atlas"],
-                dynamic_entity_atlases=dyn_entities,
-                geometry_origin=ORIGIN_VOXEL,
-                container_type=c_type,
-                clean_unused_slots=True,
-                expected_fingerprint=ctx_data.get("cache_fingerprint"),
-                custom_material_binder=region_material_binder,
-                on_complete=_finalize_offline_regions,
-                title=f"Rebuilding {root_container.name}",
-            )
-            if res.get("streaming"):
-                write_meshing_options_to_object(root_container, flags, log=logger)
-                sync_object_meshing_props(root_container, flags, clear_dirty=True)
-                operator.report({"INFO"}, f"Streaming region rebuild for {root_container.name}...")
-                return
-        else:
-            res = sync_regions_to_blender(
-                root_container,
-                mesh_or_world,
-                region_chunks,
-                prefs=prefs,
-                atlas=ctx_data["atlas"],
-                dynamic_entity_atlases=dyn_entities,
-                geometry_origin=ORIGIN_VOXEL,
-                container_type=c_type,
-                sync_point_cloud=granularity_changed,
-                clean_unused_slots=True,
-                expected_fingerprint=ctx_data.get("cache_fingerprint"),
-                custom_material_binder=region_material_binder,
-            )
-            _finalize_offline_regions(res)
+        res = start_region_stream(
+            root_container,
+            mesh_or_world,
+            region_chunks,
+            sync_point_cloud=granularity_changed,
+            progressive=progressive,
+            prefs=prefs,
+            atlas=ctx_data["atlas"],
+            dynamic_entity_atlases=dyn_entities,
+            geometry_origin=ORIGIN_VOXEL,
+            container_type=c_type,
+            clean_unused_slots=True,
+            expected_fingerprint=ctx_data.get("cache_fingerprint"),
+            custom_material_binder=region_material_binder,
+            on_complete=_finalize_offline_regions,
+            title=f"Rebuilding {root_container.name}",
+        )
+        if res.get("streaming"):
+            write_meshing_options_to_object(root_container, flags, log=logger)
+            sync_object_meshing_props(root_container, flags, clear_dirty=True)
+            operator.report({"INFO"}, f"Streaming region rebuild for {root_container.name}...")
+            return
 
         operator.report(
             {"INFO"},
@@ -528,20 +457,6 @@ def _handle_cloud_success(
         sync_object_meshing_props(root_container, flags, clear_dirty=True)
     else:
         sync_object_meshing_props(world_mesh_obj, flags, clear_dirty=True)
-        for props_attr in ("mozi_save", "mozi_sync"):
-            props = getattr(root_container, props_attr, None)
-            if props is not None and hasattr(props, "weld_mode"):
-                try:
-                    if hasattr(props, "suppress_dirty"):
-                        props.suppress_dirty = True
-                    sync_meshing_options_to_target(props, flags, log=logger)
-                    if hasattr(props, "is_dirty"):
-                        props.is_dirty = False
-                except Exception:
-                    pass
-                finally:
-                    if hasattr(props, "suppress_dirty"):
-                        props.suppress_dirty = False
 
     try:
         from ...bridge.diagnostics import append_stage_to_last_profile
@@ -854,29 +769,16 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
                     except Exception:
                         expected_cfg = None
 
-                    # Also check CTM toggle explicitly if MesherConfig didn't attach a solver
-                    inc_allowed = True
-                    prev_ctm = (
-                        bool(root_container.get("mtk_enable_ctm", True))
-                        if hasattr(root_container, "get")
-                        else True
-                    )
-                    if prev_ctm != bool(flags.get("enable_ctm", True)):
-                        inc_allowed = False
-
-                    inc_res = (
-                        try_incremental_region_cloud_rebuild(
-                            root_container,
-                            inc_session_key,
-                            target_rc,
-                            context=context,
-                            prefs=prefs,
-                            expected_config=expected_cfg,
-                            geometry_origin=ORIGIN_VOXEL,
-                            container_type=source_type,
-                        )
-                        if inc_allowed
-                        else None
+                    inc_res = try_incremental_region_cloud_rebuild(
+                        root_container,
+                        inc_session_key,
+                        target_rc,
+                        context=context,
+                        prefs=prefs,
+                        expected_config=expected_cfg,
+                        expected_enable_ctm=bool(flags.get("enable_ctm", True)),
+                        geometry_origin=ORIGIN_VOXEL,
+                        container_type=source_type,
                     )
                     if inc_res is not None:
                         write_meshing_options_to_object(root_container, flags, log=logger)

@@ -4,10 +4,11 @@ Live Sync main-thread event pump, timer scheduler, and viewport mesh dispatch.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import logging
 import sys
 import time
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import bpy
 
@@ -85,20 +86,14 @@ def start_sync_timer() -> None:
 
 def stop_sync_timer() -> None:
     """Safely unregisters and cancels the main-thread sync polling timer and pending progress reporters."""
-    global _timer_registered, _pending_cloud_sync_time, _PENDING_REGION_RC, _PENDING_REGION_GEN
-    global _PENDING_REGION_FULL_SYNC_SEEN, _PENDING_REGION_NEEDS_PRUNE
+    global _timer_registered, _pending_cloud_sync_time
     if bpy is not None and hasattr(bpy.app, "timers"):
         if bpy.app.timers.is_registered(_sync_timer_tick):
             try:
                 bpy.app.timers.unregister(_sync_timer_tick)
             except Exception as e:
                 logger.debug("Failed to unregister sync timer: %s", e)
-    _PENDING_REGION_QUEUE.clear()
-    _PENDING_CLOUD_QUEUE.clear()
-    _PENDING_REGION_RC = 0
-    _PENDING_REGION_GEN = 0
-    _PENDING_REGION_FULL_SYNC_SEEN = None
-    _PENDING_REGION_NEEDS_PRUNE = False
+    _REGION_PUMP.reset()
     _set_pending_cloud_sync_time(None)
     _timer_registered = False
     close_progress_reporter()
@@ -178,23 +173,67 @@ def _get_active_props(context: Optional[bpy.types.Context] = None, root_containe
     return None
 
 
-_PENDING_REGION_QUEUE: dict[Any, Any] = {}
-_PENDING_CLOUD_QUEUE: list[tuple[int, int]] = []
-_PENDING_REGION_RC: int = 0
-_PENDING_REGION_GEN: int = 0
-_PENDING_REGION_FULL_SYNC_SEEN: Optional[set[Any]] = None
-_PENDING_REGION_NEEDS_PRUNE: bool = False
+@dataclass
+class LiveRegionPumpState:
+    """Encapsulated frame-budgeted Live Sync region mesh & point cloud ingestion state."""
+
+    mesh_queue: Dict[Any, Any] = field(default_factory=dict)
+    cloud_queue: List[Tuple[int, int]] = field(default_factory=list)
+    region_chunks: int = 0
+    generation: int = 0
+    full_sync_seen: Optional[Set[Tuple[int, int]]] = None
+    needs_prune: bool = False
+    frame_budget_sec: float = 0.012
+
+    def reset(self) -> None:
+        self.mesh_queue.clear()
+        self.cloud_queue.clear()
+        self.region_chunks = 0
+        self.generation = 0
+        self.full_sync_seen = None
+        self.needs_prune = False
+
+    def enqueue_region_batch(
+        self,
+        active_container: Any,
+        regions_dict: Dict[Any, Any],
+        rc: int,
+        generation: int,
+        is_full_sync: bool,
+    ) -> None:
+        if is_full_sync:
+            self.mesh_queue.clear()
+            self.full_sync_seen = {
+                (int(c[0]), int(c[1]))
+                for c, m in regions_dict.items()
+                if m is not None and getattr(m, "vertex_count", 0) > 0
+            }
+            self.needs_prune = False
+            from ...utils.world.regions import clear_flat_unified_children
+            clear_flat_unified_children(active_container, clear_meshes=True, clear_clouds=False)
+        elif self.full_sync_seen is not None:
+            for c, m in regions_dict.items():
+                coord_key = (int(c[0]), int(c[1]))
+                if m is not None and getattr(m, "vertex_count", 0) > 0:
+                    self.full_sync_seen.add(coord_key)
+                else:
+                    self.full_sync_seen.discard(coord_key)
+        self.region_chunks = rc
+        self.generation = generation
+        for coord, mesh_opt in regions_dict.items():
+            self.mesh_queue[coord] = mesh_opt
+
+    def enqueue_cloud_sync(self, active_container: Any, session: Any, rc: int) -> None:
+        from ...utils.world.regions import clear_flat_unified_children, prune_stale_regions
+
+        clear_flat_unified_children(active_container, clear_meshes=False, clear_clouds=True)
+        active_coords = [(int(c[0]), int(c[1])) for c in session.active_regions(int(rc))]
+        prune_stale_regions(active_container, active_coords, prune_meshes=False, prune_clouds=True)
+        self.cloud_queue.clear()
+        self.cloud_queue.extend(active_coords)
 
 
-def _enqueue_region_cloud_sync(active_container: Any, session: Any, rc: int) -> None:
-    """Prunes stale region clouds immediately and queues active coords for frame-budgeted ingestion."""
-    from ...utils.world.regions import clear_flat_unified_children, prune_stale_regions
-
-    clear_flat_unified_children(active_container, clear_meshes=False, clear_clouds=True)
-    active_coords = [(int(c[0]), int(c[1])) for c in session.active_regions(int(rc))]
-    prune_stale_regions(active_container, active_coords, prune_meshes=False, prune_clouds=True)
-    _PENDING_CLOUD_QUEUE.clear()
-    _PENDING_CLOUD_QUEUE.extend(active_coords)
+_REGION_PUMP = LiveRegionPumpState()
 
 
 def _sync_timer_tick() -> Optional[float]:
@@ -429,8 +468,6 @@ def _sync_timer_tick() -> Optional[float]:
             _sync_prop("connection_status", native_status)
         _sync_prop("is_connected", bool(getattr(session, "is_connected", False)))
 
-    global _PENDING_REGION_RC, _PENDING_REGION_GEN
-    global _PENDING_REGION_FULL_SYNC_SEEN, _PENDING_REGION_NEEDS_PRUNE
     if latest_region_batch is not None:
         curr_gen_raw = _safe_get_custom_prop(active_container, "mtk:client_generation", 0)
         curr_gen = int(curr_gen_raw) if isinstance(curr_gen_raw, (int, float)) else 0
@@ -449,42 +486,21 @@ def _sync_timer_tick() -> Optional[float]:
                         pass
                     break
 
-            if is_full:
-                _PENDING_REGION_QUEUE.clear()
-                _PENDING_REGION_FULL_SYNC_SEEN = {
-                    (int(c[0]), int(c[1]))
-                    for c, m in regions_dict.items()
-                    if m is not None and getattr(m, "vertex_count", 0) > 0
-                }
-                _PENDING_REGION_NEEDS_PRUNE = False
-                from ...utils.world.regions import clear_flat_unified_children
-                clear_flat_unified_children(active_container, clear_meshes=True, clear_clouds=False)
-            elif _PENDING_REGION_FULL_SYNC_SEEN is not None:
-                for c, m in regions_dict.items():
-                    coord_key = (int(c[0]), int(c[1]))
-                    if m is not None and getattr(m, "vertex_count", 0) > 0:
-                        _PENDING_REGION_FULL_SYNC_SEEN.add(coord_key)
-                    else:
-                        _PENDING_REGION_FULL_SYNC_SEEN.discard(coord_key)
-
-            _PENDING_REGION_RC = rc
-            _PENDING_REGION_GEN = batch_gen
-            for coord, mesh_opt in regions_dict.items():
-                _PENDING_REGION_QUEUE[coord] = mesh_opt
+            _REGION_PUMP.enqueue_region_batch(active_container, regions_dict, rc, batch_gen, is_full)
 
     if needs_voxel_sync:
-        rc_now = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 0) or 0)
-        if rc_now >= 1 or _PENDING_REGION_FULL_SYNC_SEEN is not None:
-            _PENDING_REGION_NEEDS_PRUNE = True
+        rc_now = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 0) or 0)
+        if rc_now >= 1 or _REGION_PUMP.full_sync_seen is not None:
+            _REGION_PUMP.needs_prune = True
 
-    if _PENDING_REGION_QUEUE:
+    if _REGION_PUMP.mesh_queue:
         try:
             from ...utils.world.regions import apply_region_meshes_delta
             from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
 
-            rc = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 4) or 4)
+            rc = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 4) or 4)
             expected_fp = getattr(session, "manifest_fingerprint", None)
-            budget_sec = 0.012
+            budget_sec = _REGION_PUMP.frame_budget_sec
             t_budget = time.perf_counter()
             total_inject_ms = 0.0
             total_mat_ms = 0.0
@@ -492,9 +508,9 @@ def _sync_timer_tick() -> Optional[float]:
             total_updated_cnt = 0
             last_res = None
 
-            while _PENDING_REGION_QUEUE:
-                coord = next(iter(_PENDING_REGION_QUEUE))
-                mesh_opt = _PENDING_REGION_QUEUE.pop(coord)
+            while _REGION_PUMP.mesh_queue:
+                coord = next(iter(_REGION_PUMP.mesh_queue))
+                mesh_opt = _REGION_PUMP.mesh_queue.pop(coord)
                 res = apply_region_meshes_delta(
                     active_container,
                     {coord: mesh_opt},
@@ -533,7 +549,7 @@ def _sync_timer_tick() -> Optional[float]:
                 except Exception:
                     pass
 
-                _safe_set_custom_prop(active_container, "mtk:client_generation", _PENDING_REGION_GEN)
+                _safe_set_custom_prop(active_container, "mtk:client_generation", _REGION_PUMP.generation)
                 _safe_set_custom_prop(active_container, "mtk_region_chunks", str(rc))
                 try:
                     from ..mesh.meshing_props import ensure_object_meshing_props_initialized
@@ -549,7 +565,7 @@ def _sync_timer_tick() -> Optional[float]:
                 f_count = last_res["face_count"]
                 _sync_prop("point_count", v_count)
                 _sync_prop("faces_count", f_count)
-                remaining = len(_PENDING_REGION_QUEUE)
+                remaining = len(_REGION_PUMP.mesh_queue)
                 if remaining > 0:
                     _sync_prop(
                         "last_update_info",
@@ -566,7 +582,7 @@ def _sync_timer_tick() -> Optional[float]:
 
             if needs_voxel_sync:
                 try:
-                    _enqueue_region_cloud_sync(active_container, session, rc)
+                    _REGION_PUMP.enqueue_cloud_sync(active_container, session, rc)
                     storage = session.get_storage()
                     if storage is not None:
                         _register_sync_biome_storage(active_container, storage, "stream finished")
@@ -574,7 +590,7 @@ def _sync_timer_tick() -> Optional[float]:
                     logger.debug("Failed queuing Live Sync region point clouds: %s", exc)
         except Exception as e:
             logger.error("Failed to inject RegionMeshes into Blender for container '%s': %s", active_container.name, e)
-            _PENDING_REGION_QUEUE.clear()
+            _REGION_PUMP.mesh_queue.clear()
             close_progress_reporter(delay_sec=1.5)
     elif latest_world_mesh is not None:
         try:
@@ -629,7 +645,7 @@ def _sync_timer_tick() -> Optional[float]:
         try:
             rc = getattr(session, "region_chunks", 0) or 0
             if rc >= 1:
-                _enqueue_region_cloud_sync(active_container, session, rc)
+                _REGION_PUMP.enqueue_cloud_sync(active_container, session, rc)
             storage = session.get_storage()
             if storage is not None:
                 if rc < 1:
@@ -653,11 +669,11 @@ def _sync_timer_tick() -> Optional[float]:
     # Prune out-of-selection region meshes & clouds once the baseline region queue has drained
     # (runs both when STREAM_FINISHED arrives on the same tick as the last region batch and
     # when STREAM_FINISHED arrives on a subsequent tick after the queue is already empty).
-    if not _PENDING_REGION_QUEUE and _PENDING_REGION_NEEDS_PRUNE and active_container is not None:
+    if not _REGION_PUMP.mesh_queue and _REGION_PUMP.needs_prune and active_container is not None:
         try:
             from ...utils.world.regions import iter_world_mesh_children, prune_stale_regions
 
-            rc_prune = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 0) or 0)
+            rc_prune = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 0) or 0)
             storage_coords: Optional[set[tuple[int, int]]] = None
             if rc_prune >= 1 and session is not None and hasattr(session, "active_regions"):
                 try:
@@ -666,15 +682,15 @@ def _sync_timer_tick() -> Optional[float]:
                 except Exception:
                     storage_coords = None
 
-            if storage_coords is not None and _PENDING_REGION_FULL_SYNC_SEEN is not None:
-                mesh_active_coords: Optional[set[tuple[int, int]]] = storage_coords & _PENDING_REGION_FULL_SYNC_SEEN
+            if storage_coords is not None and _REGION_PUMP.full_sync_seen is not None:
+                mesh_active_coords: Optional[set[tuple[int, int]]] = storage_coords & _REGION_PUMP.full_sync_seen
                 cloud_active_coords: Optional[set[tuple[int, int]]] = storage_coords
             elif storage_coords is not None:
                 mesh_active_coords = storage_coords
                 cloud_active_coords = storage_coords
-            elif _PENDING_REGION_FULL_SYNC_SEEN is not None:
-                mesh_active_coords = set(_PENDING_REGION_FULL_SYNC_SEEN)
-                cloud_active_coords = set(_PENDING_REGION_FULL_SYNC_SEEN)
+            elif _REGION_PUMP.full_sync_seen is not None:
+                mesh_active_coords = set(_REGION_PUMP.full_sync_seen)
+                cloud_active_coords = set(_REGION_PUMP.full_sync_seen)
             else:
                 mesh_active_coords = None
                 cloud_active_coords = None
@@ -707,20 +723,20 @@ def _sync_timer_tick() -> Optional[float]:
                     )
         except Exception as exc:
             logger.warning("Failed pruning stale sync region objects: %s", exc)
-        _PENDING_REGION_FULL_SYNC_SEEN = None
-        _PENDING_REGION_NEEDS_PRUNE = False
+        _REGION_PUMP.full_sync_seen = None
+        _REGION_PUMP.needs_prune = False
 
     # Frame-budgeted progressive point cloud ingestion for Live Sync (prevents freezing
     # Blender when syncing 35+ region point clouds on STREAM_FINISHED or delta updates).
-    if not _PENDING_REGION_QUEUE and _PENDING_CLOUD_QUEUE and active_container is not None and session is not None:
+    if not _REGION_PUMP.mesh_queue and _REGION_PUMP.cloud_queue and active_container is not None and session is not None:
         try:
             from ...utils.world.regions import ingest_single_region
             from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
 
-            rc_cloud = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 4) or 4)
+            rc_cloud = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 4) or 4)
             t_cloud_budget = time.perf_counter()
-            while _PENDING_CLOUD_QUEUE:
-                rx, rz = _PENDING_CLOUD_QUEUE.pop(0)
+            while _REGION_PUMP.cloud_queue:
+                rx, rz = _REGION_PUMP.cloud_queue.pop(0)
                 c_data = session.extract_region_point_cloud(rx, rz, rc_cloud)
                 ingest_single_region(
                     active_container,
@@ -732,11 +748,11 @@ def _sync_timer_tick() -> Optional[float]:
                     geometry_origin=ORIGIN_SYNC_WORLD,
                     initial_cloud_hidden=True,
                 )
-                if (time.perf_counter() - t_cloud_budget) >= 0.012:
+                if (time.perf_counter() - t_cloud_budget) >= _REGION_PUMP.frame_budget_sec:
                     break
         except Exception as exc:
             logger.debug("Failed progressive Live Sync region cloud tick: %s", exc)
-            _PENDING_CLOUD_QUEUE.clear()
+            _REGION_PUMP.cloud_queue.clear()
 
     if needs_voxel_sync and active_container is not None and session is not None:
         try:

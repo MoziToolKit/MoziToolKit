@@ -502,127 +502,6 @@ def ingest_single_region(
     }
 
 
-def sync_region_clouds_from_session(
-    root: Any,
-    session_or_world: Any,
-    region_chunks: int,
-    *,
-    geometry_origin: Optional[str] = None,
-    initial_hidden: bool = True,
-) -> List[Any]:
-    """Syncs all active region VoxelPointCloud objects under `root`'s CLOUD_GROUP from a Rust world/session."""
-    clear_flat_unified_children(root, clear_meshes=False, clear_clouds=True)
-    active_coords = session_or_world.active_regions(int(region_chunks))
-    active_set = {(int(rx), int(rz)) for rx, rz in active_coords}
-    prune_stale_regions(root, active_set, prune_meshes=False, prune_clouds=True)
-
-    cloud_objects: List[Any] = []
-    for rx, rz in active_coords:
-        c_data = session_or_world.extract_region_point_cloud(rx, rz, int(region_chunks))
-        res = ingest_single_region(
-            root,
-            rx,
-            rz,
-            cloud_data=c_data,
-            sync_mesh=False,
-            sync_point_cloud=True,
-            geometry_origin=geometry_origin,
-            initial_cloud_hidden=initial_hidden,
-        )
-        if res["cloud_obj"] is not None:
-            cloud_objects.append(res["cloud_obj"])
-    return cloud_objects
-
-
-def sync_regions_to_blender(
-    root: Any,
-    voxel_world: Any,
-    region_chunks: int,
-    *,
-    prefs: Optional[Any] = None,
-    atlas: Optional[Any] = None,
-    dynamic_entity_atlases: Optional[Any] = None,
-    collection: Optional[Any] = None,
-    geometry_origin: Optional[str] = None,
-    container_type: str = "SAVE",
-    sync_point_cloud: bool = True,
-    clean_unused_slots: bool = True,
-    expected_fingerprint: Optional[str] = None,
-    skip_string_attributes: bool = True,
-    initial_cloud_hidden: bool = True,
-    custom_material_binder: Optional[Any] = None,
-) -> Dict[str, Any]:
-    """
-    Populates or updates all `(rx, rz)` region Mesh & VoxelPointCloud objects under `root`'s
-    dual sub-containers from a `VoxelWorld` whose section cache is already built.
-    """
-    t0_inject = time.perf_counter()
-    clear_flat_unified_children(root, clear_meshes=True, clear_clouds=sync_point_cloud)
-
-    active_coords = voxel_world.active_regions(region_chunks)
-    active_set = set(active_coords)
-
-    # Remove obsolete region objects no longer in active_coords
-    prune_stale_regions(root, active_set, prune_meshes=True, prune_clouds=sync_point_cloud)
-    mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
-
-    total_verts = 0
-    total_faces = 0
-    mesh_objects: List[Any] = []
-    cloud_objects: List[Any] = []
-    inject_ms = 0.0
-    materials_ms = 0.0
-
-    for rx, rz in active_coords:
-        mesh_data = voxel_world.assemble_region(rx, rz, region_chunks)
-        cloud_data = (
-            voxel_world.extract_region_point_cloud(rx, rz, region_chunks)
-            if sync_point_cloud
-            else None
-        )
-        step = ingest_single_region(
-            root,
-            rx,
-            rz,
-            mesh_data=mesh_data,
-            cloud_data=cloud_data,
-            sync_mesh=True,
-            sync_point_cloud=sync_point_cloud,
-            prefs=prefs,
-            atlas=atlas,
-            dynamic_entity_atlases=dynamic_entity_atlases,
-            collection=collection,
-            geometry_origin=geometry_origin,
-            container_type=container_type,
-            clean_unused_slots=clean_unused_slots,
-            expected_fingerprint=expected_fingerprint,
-            skip_string_attributes=skip_string_attributes,
-            initial_cloud_hidden=initial_cloud_hidden,
-            custom_material_binder=custom_material_binder,
-        )
-        inject_ms += step["inject_ms"]
-        materials_ms += step["materials_ms"]
-        if step["mesh_obj"] is not None:
-            total_verts += len(step["mesh_obj"].data.vertices)
-            total_faces += len(step["mesh_obj"].data.polygons)
-            mesh_objects.append(step["mesh_obj"])
-        if step["cloud_obj"] is not None:
-            cloud_objects.append(step["cloud_obj"])
-
-    total_ms = (time.perf_counter() - t0_inject) * 1000.0
-    return {
-        "root": root,
-        "mesh_objects": mesh_objects,
-        "cloud_objects": cloud_objects,
-        "region_count": len(mesh_objects),
-        "vertex_count": total_verts,
-        "face_count": total_faces,
-        "inject_ms": inject_ms,
-        "materials_ms": materials_ms,
-        "total_ms": total_ms,
-    }
-
-
 def apply_region_meshes_delta(
     root: Any,
     regions_dict: Dict[Tuple[int, int], Optional[Any]],
@@ -709,6 +588,7 @@ def try_incremental_region_cloud_rebuild(
     atlas: Optional[Any] = None,
     expected_fingerprint: Optional[str] = None,
     expected_config: Optional[Any] = None,
+    expected_enable_ctm: Optional[bool] = None,
     geometry_origin: Optional[str] = None,
     container_type: str = "SAVE",
     custom_material_binder: Optional[Any] = None,
@@ -731,10 +611,10 @@ def try_incremental_region_cloud_rebuild(
     if cached_world is None or not hasattr(cached_world, "replace_region_from_point_cloud"):
         return None
 
-    # Authoritative Rust config diff: if any meshing/shading option changed, abort incremental
+    # Authoritative Rust config diff: if any meshing/shading/CTM option changed, abort incremental
     # fast path and fall back to full remesh so all regions share identical shading/topology.
     if expected_config is not None and hasattr(cached_world, "matches_config"):
-        if not cached_world.matches_config(expected_config):
+        if not cached_world.matches_config(expected_config, enable_ctm=expected_enable_ctm):
             return None
 
     dirty_clouds = collect_dirty_region_clouds(root, context=context)
@@ -817,8 +697,6 @@ __all__ = [
     "extract_merged_storage_from_root",
     "extract_world_point_cloud",
     "ingest_single_region",
-    "sync_region_clouds_from_session",
-    "sync_regions_to_blender",
     "apply_region_meshes_delta",
     "try_incremental_region_cloud_rebuild",
 ]

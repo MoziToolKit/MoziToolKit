@@ -96,19 +96,6 @@ def _on_meshing_option_updated(self, _context):
     opts = read_meshing_options_from_props(self, log=logger)
     write_meshing_options_to_object(owner, opts, log=logger)
 
-    # Keep legacy per-source PropertyGroups mirrored when present so existing
-    # operators/tests reading mozi_save or mozi_sync observe the exact same values.
-    for attr_name, dirty_attr in (("mozi_save", "is_dirty"), ("mozi_sync", "meshing_dirty")):
-        sub = getattr(owner, attr_name, None)
-        if sub is None:
-            continue
-        try:
-            sync_meshing_options_to_target(sub, opts, log=logger)
-            if hasattr(sub, dirty_attr):
-                setattr(sub, dirty_attr, True)
-        except Exception as exc:
-            logger.debug("Failed mirroring meshing option to %s.%s: %s", getattr(owner, "name", ""), attr_name, exc)
-
 
 class MOZI_PG_meshing_options(bpy.types.PropertyGroup):
     """Canonical per-object meshing & shading options (SSOT across Save, .mtkscene, Live Sync, Cloud)."""
@@ -195,24 +182,38 @@ def ensure_object_meshing_props_initialized(
     obj: Optional[Any],
     prefs: Optional[Any] = None,
 ) -> Optional[MOZI_PG_meshing_options]:
-    """Lazily initializes `obj.mozi_meshing` from existing object metadata / source props / prefs."""
+    """Lazily initializes `obj.mozi_meshing` from existing object `mtk_*` metadata or global prefs."""
     if obj is None or not hasattr(obj, "mozi_meshing"):
         return None
     props = obj.mozi_meshing
     if getattr(props, "is_initialized", False):
         return props
 
-    source_props = None
-    sync_p = getattr(obj, "mozi_sync", None)
-    save_p = getattr(obj, "mozi_save", None)
-    if sync_p is not None and getattr(sync_p, "meshing_initialized", False):
-        source_props = sync_p
-    elif save_p is not None and getattr(save_p, "is_initialized", False):
-        source_props = save_p
-
-    opts = resolve_meshing_options(props=source_props, obj=obj, prefs=prefs, log=logger)
+    opts = resolve_meshing_options(obj=obj, prefs=prefs, log=logger)
     sync_object_meshing_props(obj, opts, clear_dirty=True)
     return props
+
+
+@bpy.app.handlers.persistent
+def _on_blend_file_post_load(_dummy=None) -> None:
+    """Eagerly initializes `mozi_meshing` for all MTK containers when a `.blend` file loads."""
+    if not hasattr(bpy, "data") or not hasattr(bpy.data, "objects"):
+        return
+    from ...utils.system import get_prefs
+
+    ctx = getattr(bpy, "context", None)
+    prefs = get_prefs(ctx) if ctx is not None else None
+    for obj in bpy.data.objects:
+        if hasattr(obj, "get") and (
+            obj.get("mtk:is_container")
+            or obj.get("mtk_is_voxel_cloud")
+            or obj.get("mtk:is_voxel_cloud")
+            or obj.get("mtk:is_yefira_world")
+        ):
+            try:
+                ensure_object_meshing_props_initialized(obj, prefs=prefs)
+            except Exception as exc:
+                logger.debug("load_post mozi_meshing init skipped for %s: %s", getattr(obj, "name", ""), exc)
 
 
 def sync_object_meshing_props(
@@ -244,9 +245,19 @@ def register():
         pass
     if not hasattr(bpy.types.Object, "mozi_meshing"):
         bpy.types.Object.mozi_meshing = bpy.props.PointerProperty(type=MOZI_PG_meshing_options)
+    try:
+        if _on_blend_file_post_load not in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.append(_on_blend_file_post_load)
+    except Exception:
+        pass
 
 
 def unregister():
+    try:
+        if _on_blend_file_post_load in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.remove(_on_blend_file_post_load)
+    except Exception:
+        pass
     if hasattr(bpy.types.Object, "mozi_meshing"):
         try:
             del bpy.types.Object.mozi_meshing

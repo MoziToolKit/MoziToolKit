@@ -85,8 +85,8 @@ class MOZI_OT_add_yefira_world(bpy.types.Operator):
                 root_obj.mozi_sync.sync_mode = scene_props.sync_mode
             try:
                 from ...utils.system import get_prefs
-                from .properties import ensure_sync_meshing_props_initialized
-                ensure_sync_meshing_props_initialized(root_obj, prefs=get_prefs(context))
+                from ..mesh.meshing_props import ensure_object_meshing_props_initialized
+                ensure_object_meshing_props_initialized(root_obj, prefs=get_prefs(context))
             except Exception:
                 pass
 

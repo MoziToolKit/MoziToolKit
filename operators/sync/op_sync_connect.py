@@ -37,7 +37,6 @@ from ...utils.world.sync_container import (
 )
 from .properties import (
     NO_IPC_INSTANCE_ID,
-    ensure_sync_meshing_props_initialized,
     get_active_sync_container,
     refresh_ipc_instances_cache,
     set_active_sync_container,
@@ -323,10 +322,11 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
                 can_fast_reconnect = False
 
         from ...bridge.meshing_options import resolve_meshing_options, write_meshing_options_to_object
+        from ..mesh.meshing_props import ensure_object_meshing_props_initialized
 
-        ensure_sync_meshing_props_initialized(target_obj, prefs=prefs)
+        meshing_props = ensure_object_meshing_props_initialized(target_obj, prefs=prefs)
         mesh_opts = resolve_meshing_options(
-            props=props if (props is not None and getattr(props, "meshing_initialized", False)) else None,
+            props=meshing_props if (meshing_props is not None and getattr(meshing_props, "is_initialized", False)) else None,
             obj=target_obj,
             prefs=prefs,
             log=logger,
@@ -371,8 +371,8 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
             self.report({'ERROR'}, f"Failed to initiate connection to {url}: {err}")
             return {'CANCELLED'}
 
-        if props and hasattr(props, "meshing_dirty"):
-            props.meshing_dirty = False
+        if meshing_props is not None and hasattr(meshing_props, "is_dirty"):
+            meshing_props.is_dirty = False
 
         if props:
             props.is_connected = False

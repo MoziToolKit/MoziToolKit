@@ -20,19 +20,17 @@ from MoziToolKit.bridge.meshing_options import (
     write_meshing_options_to_object,
 )
 from MoziToolKit.bridge.sync.session import SyncBridgeSession
+from MoziToolKit.operators.mesh.meshing_props import (
+    MOZI_PG_meshing_options,
+    ensure_object_meshing_props_initialized,
+    sync_object_meshing_props,
+)
 from MoziToolKit.operators.mesh.op_rebuild_mesh import MOZI_OT_rebuild_mesh
 from MoziToolKit.operators.mesh.rebuild_context import resolve_rebuild_flags
 from MoziToolKit.operators.save.op_import_save import MOZI_OT_import_minecraft_save
-from MoziToolKit.operators.save.properties import (
-    MoziSaveProperties,
-    sync_save_properties_from_object,
-    sync_save_properties_to_custom_props,
-)
+from MoziToolKit.operators.save.properties import MoziSaveProperties
 from MoziToolKit.operators.scene.op_import_scene import MOZI_OT_import_scene
-from MoziToolKit.operators.sync.properties import (
-    MoziSyncProperties,
-    ensure_sync_meshing_props_initialized,
-)
+from MoziToolKit.operators.sync.properties import MoziSyncProperties
 from MoziToolKit.ui.preferences import MOZI_AddonPreferences
 from MoziToolKit.utils.config.models import MaterialSettings
 
@@ -58,14 +56,22 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
             MOZI_OT_import_minecraft_save,
             MOZI_OT_import_scene,
             MOZI_OT_rebuild_mesh,
-            MoziSaveProperties,
-            MoziSyncProperties,
+            MOZI_PG_meshing_options,
         )
         for cls in surfaces:
             for key in MESHING_OPTION_KEYS:
                 self.assertTrue(
                     key in getattr(cls, "__annotations__", {}) or hasattr(cls, key),
                     f"{cls.__name__} is missing canonical meshing option '{key}'",
+                )
+
+        # Save & Sync PropertyGroups must NOT duplicate meshing options (Object.mozi_meshing is SSOT)
+        for legacy_cls in (MoziSaveProperties, MoziSyncProperties):
+            for key in MESHING_OPTION_KEYS:
+                self.assertNotIn(
+                    key,
+                    getattr(legacy_cls, "__annotations__", {}),
+                    f"{legacy_cls.__name__} should not duplicate meshing option '{key}'",
                 )
 
         # MaterialSettings dataclass also persists every canonical key
@@ -127,9 +133,10 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
         self.assertFalse(resolved["mesh_fluids"])  # inherited from prefs
         self.assertFalse(resolved["smooth_biome_blend"])  # inherited from prefs
 
-    def test_save_properties_sync_roundtrip_on_blender_object(self):
+    def test_meshing_props_sync_roundtrip_on_blender_object(self):
         root = self._new_empty("SSOT_Save_Root")
-        props = root.mozi_save
+        props = ensure_object_meshing_props_initialized(root)
+        self.assertIsNotNone(props)
         props.enable_ao = False
         props.mesh_fluids = False
         props.weld_mode = "per_vertex"
@@ -139,16 +146,12 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
         props.smooth_biome_blend = False
         props.enable_greedy_meshing = True
 
-        sync_save_properties_to_custom_props(props, root)
         self.assertEqual(root["mtk_weld_mode"], "per_vertex")
         self.assertEqual(root["mtk_smooth_biome_blend"], False)
         self.assertEqual(root["mtk_enable_greedy_meshing"], True)
 
         # Reset props and sync back from object custom properties
-        props.weld_mode = "manifold"
-        props.smooth_biome_blend = True
-        props.enable_greedy_meshing = False
-        sync_save_properties_from_object(props, root)
+        sync_object_meshing_props(root, read_meshing_options_from_object(root), clear_dirty=True)
         self.assertEqual(props.weld_mode, "per_vertex")
         self.assertFalse(props.smooth_biome_blend)
         self.assertTrue(props.enable_greedy_meshing)
@@ -169,16 +172,16 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
             smooth_biome_blend=False,
             enable_greedy_meshing=True,
         )
-        props = ensure_sync_meshing_props_initialized(root, prefs=prefs)
+        props = ensure_object_meshing_props_initialized(root, prefs=prefs)
         self.assertIsNotNone(props)
         self.assertEqual(props.weld_mode, "per_vertex")
         self.assertFalse(props.smooth_biome_blend)
         self.assertTrue(props.enable_greedy_meshing)
-        self.assertFalse(props.meshing_dirty)
+        self.assertFalse(props.is_dirty)
 
         # User edits container setting -> marks dirty and rebuild resolves it
         props.weld_mode = "none"
-        self.assertTrue(props.meshing_dirty)
+        self.assertTrue(props.is_dirty)
 
         fake_op = types.SimpleNamespace(
             properties=types.SimpleNamespace(is_property_set=lambda _k: False)

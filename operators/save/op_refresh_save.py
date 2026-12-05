@@ -138,7 +138,10 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 "mtk_max_coord", target.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64), log=logger
             )
 
-        mesh_opts = resolve_meshing_options(props=props, obj=target, prefs=prefs, log=logger)
+        meshing_props = getattr(target, "mozi_meshing", None)
+        if meshing_props is not None and not getattr(meshing_props, "is_initialized", False):
+            meshing_props = None
+        mesh_opts = resolve_meshing_options(props=meshing_props, obj=target, prefs=prefs, log=logger)
         enable_ao = mesh_opts["enable_ao"]
         mesh_fluids = mesh_opts["mesh_fluids"]
         weld_mode = mesh_opts["weld_mode"]
@@ -147,6 +150,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
         enable_animated_textures = mesh_opts["enable_animated_textures"]
         smooth_biome_blend = mesh_opts["smooth_biome_blend"]
         enable_greedy_meshing = mesh_opts["enable_greedy_meshing"]
+        region_chunks = mesh_opts["region_chunks"]
         level_name = str(target.get("mtk_world_name", "Minecraft World"))
 
         # Asset readiness gate. All bpy-touching work stays on this main thread;
@@ -215,7 +219,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                         atlas=mesh_context.get("atlas"),
                         models=mesh_context.get("model_db"),
                         target_root=root,
-                        region_chunks=getattr(props, "region_chunks", root.get("mtk_region_chunks", "4")) if props else root.get("mtk_region_chunks", "4"),
+                        region_chunks=region_chunks,
                     )
 
                 if props:
@@ -302,7 +306,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 atlas=mesh_context.get("atlas"),
                 models=mesh_context.get("model_db"),
                 target_root=root,
-                region_chunks=getattr(props, "region_chunks", root.get("mtk_region_chunks", "4")) if props else root.get("mtk_region_chunks", "4"),
+                region_chunks=region_chunks,
             )
             if props:
                 sync_save_properties_to_custom_props(props, root, mesh)

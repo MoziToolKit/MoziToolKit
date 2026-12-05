@@ -242,7 +242,7 @@ def _draw_live_sync_content(layout: bpy.types.UILayout, context: bpy.types.Conte
 
         row_reb = box_geo.row(align=True)
         meshing_p = getattr(root_obj, "mozi_meshing", None)
-        if getattr(props, "meshing_dirty", False) or (meshing_p is not None and getattr(meshing_p, "is_dirty", False)):
+        if meshing_p is not None and getattr(meshing_p, "is_dirty", False):
             row_reb.alert = True
         row_reb.context_pointer_set("active_object", root_obj)
         op_reb = row_reb.operator("mozi.rebuild_mesh", text=tr("Rebuild Mesh"), icon='FILE_REFRESH')

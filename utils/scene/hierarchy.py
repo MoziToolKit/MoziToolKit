@@ -42,6 +42,8 @@ def apply_imported_scene_to_blender(
     enable_animated_textures: bool = True,
     smooth_biome_blend: bool = True,
     enable_greedy_meshing: bool = False,
+    region_chunks: Any = "0",
+    stream_regions: bool = True,
 ) -> Dict[str, Any]:
     """
     Assembles Blender objects for an imported .mtkscene package adhering strictly
@@ -77,6 +79,23 @@ def apply_imported_scene_to_blender(
             material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False),
         )
 
+    def region_material_binder(region_obj: Any, region_mesh_data: Any) -> Any:
+        used_chunk_ids = region_mesh_data.used_materials() if hasattr(region_mesh_data, "used_materials") else None
+        dyn_atlases = resolve_dynamic_entity_atlases(region_mesh_data)
+        return bind_scene_materials(
+            region_obj,
+            reader=reader,
+            scene_name=s_name,
+            atlas=atlas,
+            prefs=prefs,
+            used_chunk_ids=used_chunk_ids,
+            dynamic_entity_atlases=dyn_atlases,
+            material_indices_are_slots=getattr(region_mesh_data, "materials_are_slots", False),
+        )
+
+    from ...bridge.meshing_options import parse_region_chunks
+    rc = parse_region_chunks(region_chunks, default=data.get("region_chunks", 0))
+
     metadata_props = {
         "mtk:scene_format_version": meta.get("format_version", 1),
         "mtk:voxel_count": meta.get("voxel_count", 0),
@@ -86,6 +105,7 @@ def apply_imported_scene_to_blender(
         "mtk_enable_ao": bool(enable_ao),
         "mtk_mesh_fluids": bool(mesh_fluids),
         "mtk_weld_mode": str(weld_mode),
+        "mtk_region_chunks": str(rc),
         "mtk_origin_centered": bool(origin_centered),
         "mtk_enable_ctm": bool(enable_ctm),
         "mtk_enable_animated_textures": bool(enable_animated_textures),
@@ -114,6 +134,10 @@ def apply_imported_scene_to_blender(
         package_reader=reader,
         models=data.get("models"),
         metadata_props=metadata_props,
+        region_chunks=rc,
+        voxel_world=data.get("voxel_world"),
+        stream_regions=bool(stream_regions and rc >= 1),
+        region_material_binder=region_material_binder,
     )
 
     result = assemble_voxel_world(req)

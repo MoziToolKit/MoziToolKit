@@ -37,6 +37,7 @@ def read_scene_package(
     path: str | Path,
     origin_centered: bool = True,
     z_up: bool = True,
+    region_chunks: Any = "0",
 ) -> Dict[str, Any]:
     """
     Reads an .mtkscene package into memory using unified reader.unpack():
@@ -122,9 +123,12 @@ def load_and_mesh_scene_package(
         )
 
     # Mesh voxel volume using package-embedded models and atlas
+    from .meshing_options import parse_region_chunks
+
+    rc = parse_region_chunks(region_chunks, default=0)
     resolve_prefs = allow_host_fallback and (models is None or atlas is None or biome_resolver is None)
     resolve_ctm = enable_ctm and allow_host_fallback and (not has_pkg_ctm)
-    mesh_data, mesher_ms = mesh_voxel_storage(
+    mesh_or_world, mesher_ms = mesh_voxel_storage(
         storage=storage,
         model_db=models,
         atlas=atlas,
@@ -144,8 +148,11 @@ def load_and_mesh_scene_package(
         resolve_ctm=resolve_ctm,
         unknown_block_strategy=unknown_block_strategy,
         z_up=z_up,
+        sections_only=(rc >= 1),
     )
     total_ms = (time.perf_counter() - t0) * 1000.0
+    mesh_data = None if rc >= 1 else mesh_or_world
+    voxel_world = mesh_or_world if rc >= 1 else None
 
     dynamic_entity_slots = data.get("dynamic_entity_slots")
     if mesh_data is not None and not mesh_data.dynamic_entity_slots and dynamic_entity_slots:
@@ -156,6 +163,8 @@ def load_and_mesh_scene_package(
 
     return {
         "mesh_data": mesh_data,
+        "voxel_world": voxel_world,
+        "region_chunks": rc,
         "point_cloud": point_cloud,
         "storage": storage,
         "metadata": metadata,

@@ -158,3 +158,47 @@ def test_incremental_region_delta_and_dirty_cloud_rebuild(monkeypatch):
         clear_region_groups(root, clear_meshes=True, clear_clouds=True)
         if root.name in bpy.data.objects:
             bpy.data.objects.remove(root, do_unlink=True)
+
+
+def test_ssot_assembler_region_stream_end_to_end(monkeypatch):
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    import MoziToolKit.utils.world.streamer as streamer_mod
+    from MoziToolKit.utils.world.assembler import VoxelWorldAssemblyRequest, assemble_voxel_world
+
+    monkeypatch.setattr(streamer_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    storage = mtk.VoxelStorage()
+    storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
+    storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
+    cfg = mtk.MesherConfig(origin_centered=False)
+    world = mtk.VoxelWorld.from_storage(storage, config=cfg)
+    world.rebuild_sections_only()
+
+    req = VoxelWorldAssemblyRequest(
+        container_type="SAVE",
+        root_name="TestSSOTStreamWorld",
+        mesh_data=None,
+        storage=storage,
+        voxel_world=world,
+        region_chunks=4,
+        stream_regions=False,
+        sync_point_cloud=True,
+        origin_centered=False,
+        reuse_existing=False,
+    )
+    res = assemble_voxel_world(req)
+    root = res["root_obj"]
+    try:
+        assert root is not None
+        assert res["region_count"] == 2
+        assert res["face_count"] == 12
+        assert len(iter_world_mesh_children(root)) == 2
+        assert len(iter_world_cloud_children(root)) == 2
+        assert root.get("mtk_region_chunks") == "4"
+    finally:
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)

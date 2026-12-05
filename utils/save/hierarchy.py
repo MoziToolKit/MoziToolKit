@@ -113,6 +113,8 @@ def apply_imported_save_to_blender(
     dynamic_entity_atlases: Optional[Any] = None,
     colormaps: Optional[Any] = None,
     models: Optional[Any] = None,
+    region_chunks: Any = "0",
+    stream_regions: bool = True,
 ) -> Tuple[Any, Dict[str, Any]]:
     """
     Main-thread Blender scene injector for pre-meshed Minecraft save geometry.
@@ -166,6 +168,9 @@ def apply_imported_save_to_blender(
 
     container_name = _resolve_unique_save_container_name(base_container_name, bpy) if (root_obj is None and not reuse_existing) else (getattr(root_obj, "name", base_container_name) if root_obj else base_container_name)
 
+    from ...bridge.meshing_options import parse_region_chunks
+
+    rc = parse_region_chunks(region_chunks, default=0)
     now_ts = time.time()
     metadata_props = {
         "mozi_save_uuid": str(save_uuid),
@@ -179,6 +184,7 @@ def apply_imported_save_to_blender(
         "mtk_enable_ao": bool(enable_ao),
         "mtk_mesh_fluids": bool(mesh_fluids),
         "mtk_weld_mode": str(weld_mode),
+        "mtk_region_chunks": str(rc),
         "mtk_origin_centered": bool(origin_centered),
         "mtk_enable_ctm": bool(enable_ctm),
         "mtk_enable_animated_textures": bool(enable_animated_textures),
@@ -230,6 +236,8 @@ def apply_imported_save_to_blender(
         custom_cloud_ensurer=ensure_voxel_child_cloud,
         models=models,
         metadata_props=metadata_props,
+        region_chunks=rc,
+        stream_regions=bool(stream_regions and rc >= 1),
     )
 
     res = assemble_voxel_world(req)

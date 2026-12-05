@@ -104,6 +104,7 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
             enable_anim = getattr(self, "enable_animated_textures", True)
             smooth_biome_blend = getattr(self, "smooth_biome_blend", True)
             enable_greedy_meshing = getattr(self, "enable_greedy_meshing", False)
+            region_chunks = getattr(self, "region_chunks", "4")
             allow_fallback = getattr(self, "allow_host_fallback", False)
             enable_ctm = getattr(self, "enable_ctm", True)
             force = getattr(self, "force", False)
@@ -122,6 +123,7 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
                 enable_ctm=enable_ctm,
                 force=force,
                 unknown_block_strategy=unknown_strat,
+                region_chunks=region_chunks,
             )
 
             stem = path.stem
@@ -138,6 +140,7 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
                 enable_animated_textures=enable_anim,
                 smooth_biome_blend=smooth_biome_blend,
                 enable_greedy_meshing=enable_greedy_meshing,
+                region_chunks=region_chunks,
             )
 
             v_count = data.get("metadata", {}).get("voxel_count", 0)

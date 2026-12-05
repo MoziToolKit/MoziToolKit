@@ -106,6 +106,12 @@ class VoxelWorldAssemblyRequest:
     package_reader: Optional[Any] = None
     models: Optional[Any] = None
     metadata_props: Dict[str, Any] = field(default_factory=dict)
+    region_chunks: int = 0
+    voxel_world: Optional[Any] = None
+    stream_regions: bool = False
+    region_material_binder: Optional[Callable[[Any, Any], Any]] = None
+    on_stream_complete: Optional[Callable[[Dict[str, Any]], None]] = None
+    center_chunk: Optional[Tuple[int, int]] = None
 
 
 def _resolve_world_bounds(
@@ -135,6 +141,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
     7. Stamps metadata custom properties and activates in viewport
     """
 
+    t_total = time.perf_counter()
     context = req.context or getattr(bpy, "context", None)
     target_coll = req.target_collection or (
         context.collection
@@ -178,7 +185,88 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
 
     actual_root_name = getattr(root_obj, "name", req.root_name) if root_obj else req.root_name
 
-    # 2. Acquire or create Child Mesh Object
+    # 1.5 Region-Partitioned SSOT Path (`region_chunks >= 1`)
+    if req.region_chunks >= 1 and root_obj is not None:
+        from .streamer import start_region_stream
+
+        voxel_world = req.voxel_world
+        if voxel_world is None and req.storage is not None:
+            from ...bridge.world.mesher import mesh_voxel_storage
+
+            mp = req.metadata_props or {}
+            voxel_world, _ = mesh_voxel_storage(
+                storage=req.storage,
+                model_db=req.models,
+                atlas=req.atlas,
+                colormaps=req.colormaps,
+                prefs=req.prefs,
+                enable_ao=bool(mp.get("mtk_enable_ao", True)),
+                mesh_fluids=bool(mp.get("mtk_mesh_fluids", True)),
+                weld_mode=str(mp.get("mtk_weld_mode", "manifold")),
+                origin_centered=req.origin_centered,
+                enable_animated_textures=bool(mp.get("mtk_enable_animated_textures", True)),
+                smooth_biome_blend=bool(mp.get("mtk_smooth_biome_blend", True)),
+                enable_greedy_meshing=bool(mp.get("mtk_enable_greedy_meshing", False)),
+                sections_only=True,
+                resolve_prefs=(req.package_reader is None),
+                resolve_ctm=(req.package_reader is None and bool(mp.get("mtk_enable_ctm", True))),
+            )
+
+        if voxel_world is not None and hasattr(voxel_world, "start_region_stream"):
+            safe_set_custom_prop(root_obj, "mtk_region_chunks", str(req.region_chunks))
+            for k, v in req.metadata_props.items():
+                safe_set_custom_prop(root_obj, k, v)
+
+            stream_res = start_region_stream(
+                root_obj,
+                voxel_world,
+                req.region_chunks,
+                center_chunk=req.center_chunk,
+                sync_point_cloud=req.sync_point_cloud,
+                progressive=req.stream_regions,
+                prefs=req.prefs,
+                atlas=req.atlas,
+                dynamic_entity_atlases=req.dynamic_entity_atlases,
+                collection=target_coll,
+                geometry_origin=req.geometry_origin,
+                container_type=req.container_type,
+                clean_unused_slots=req.clean_unused_material_slots,
+                skip_string_attributes=req.skip_string_attributes,
+                custom_material_binder=req.region_material_binder,
+                on_complete=req.on_stream_complete,
+                title=f"Streaming {actual_root_name}",
+            )
+
+            if req.storage is not None and _biome_updater is not None:
+                try:
+                    _biome_updater.register_world_storage(root_obj.name, req.storage)
+                    _biome_updater.register_world_storage(str(container_id), req.storage)
+                except Exception:
+                    pass
+
+            mesh_objs = stream_res.get("mesh_objects") or []
+            cloud_objs = stream_res.get("cloud_objects") or []
+            host_ms = (time.perf_counter() - t_total) * 1000.0
+            return {
+                "root_obj": root_obj,
+                "mesh_obj": mesh_objs[0] if mesh_objs else None,
+                "mesh_objects": mesh_objs,
+                "cloud_obj": cloud_objs[0] if cloud_objs else None,
+                "cloud_objects": cloud_objs,
+                "materials": None,
+                "container_id": str(container_id),
+                "inject_ms": stream_res.get("inject_ms", 0.0),
+                "materials_ms": stream_res.get("materials_ms", 0.0),
+                "cloud_ms": 0.0,
+                "host_ms": host_ms,
+                "region_count": stream_res.get("region_count", len(mesh_objs)),
+                "vertex_count": stream_res.get("vertex_count", 0),
+                "face_count": stream_res.get("face_count", 0),
+                "streaming": bool(stream_res.get("streaming", False)),
+                "stream_session": stream_res.get("session"),
+            }
+
+    # 2. Acquire or create Child Mesh Object (Unified Single-Mesh Mode)
     mesh_obj = req.target_mesh
     mesh_child_name = f"{actual_root_name}_Mesh" if req.container_type != "SYNC" else actual_root_name
 

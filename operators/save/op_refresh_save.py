@@ -215,6 +215,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                         atlas=mesh_context.get("atlas"),
                         models=mesh_context.get("model_db"),
                         target_root=root,
+                        region_chunks=getattr(props, "region_chunks", root.get("mtk_region_chunks", "4")) if props else root.get("mtk_region_chunks", "4"),
                     )
 
                 if props:

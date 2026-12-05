@@ -491,6 +491,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 enable_greedy_meshing=self.enable_greedy_meshing,
                 atlas=mesh_context.get("atlas"),
                 models=mesh_context.get("model_db"),
+                region_chunks=getattr(self, "region_chunks", "4"),
             )
             _report_import_result(self, self.dimension, stats)
 

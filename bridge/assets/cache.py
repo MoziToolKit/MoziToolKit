@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from ..engine import get_libmtk
 from ..prefs import get_prefs
@@ -403,17 +403,15 @@ def get_cache_timestamp(prefs=None) -> float:
     return 0.0
 
 
-def evaluate_cache_status(
-    cache_dir: str,
-    pack_count: int,
-    has_vanilla: bool,
-    expected_fp: str,
-) -> Optional[str]:
-    """Evaluate asset cache readiness natively via libmtk_py (returns None when native core is unloaded)."""
+def evaluate_stack_readiness(
+    pack_paths: Sequence[str | os.PathLike[str]],
+    cache_dir: str | os.PathLike[str],
+) -> Optional[Dict[str, Any]]:
+    """Evaluate resource stack readiness natively via libmtk_py (returns None when native core is unloaded)."""
     mtk = get_libmtk()
     if mtk is None:
         return None
-    return mtk.evaluate_cache_status(str(cache_dir), pack_count, has_vanilla, expected_fp)
+    return mtk.evaluate_stack_readiness([str(p) for p in pack_paths], str(cache_dir))
 
 
 def check_cache_dirty(
@@ -463,7 +461,7 @@ __all__ = [
     "get_cache_fingerprint",
     "get_cache_timestamp",
     "check_cache_dirty",
-    "evaluate_cache_status",
+    "evaluate_stack_readiness",
     "get_cache_dir",
     "register_cache_invalidation_callback",
     "unregister_cache_invalidation_callback",

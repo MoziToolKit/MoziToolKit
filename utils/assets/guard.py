@@ -49,11 +49,6 @@ def _get_configured_pack_paths(prefs=None):
     return get_configured_pack_paths(prefs)
 
 
-def _get_configured_stack_fingerprint(prefs=None):
-    from ...bridge.assets.pack import get_configured_stack_fingerprint
-    return get_configured_stack_fingerprint(prefs)
-
-
 def _open_active_asset_cache(prefs=None):
     from ...bridge.assets.cache import open_active_asset_cache
     return open_active_asset_cache(prefs)
@@ -69,14 +64,12 @@ def _precompile_stack(*args, **kwargs):
     return precompile_stack(*args, **kwargs)
 
 
-def _evaluate_cache_status_native(
+def _evaluate_stack_readiness_native(
+    pack_paths: list[str],
     cache_dir: str,
-    pack_count: int,
-    has_vanilla: bool,
-    expected_fp: str,
-) -> Optional[str]:
-    from ...bridge.assets.cache import evaluate_cache_status
-    return evaluate_cache_status(cache_dir, pack_count, has_vanilla, expected_fp)
+) -> Optional[Dict[str, Any]]:
+    from ...bridge.assets.cache import evaluate_stack_readiness
+    return evaluate_stack_readiness(pack_paths, cache_dir)
 
 
 def _timers_available() -> bool:
@@ -136,27 +129,22 @@ def check_asset_cache_status(prefs=None) -> str:
         return "NO_NATIVE"
 
     descriptors = _get_configured_pack_paths(prefs)
-    pack_count = len(descriptors)
-    if pack_count == 0:
+    if not descriptors:
         _GUARD_STATUS_CACHE[cache_key] = "NO_PACKS"
         return "NO_PACKS"
 
-    has_vanilla = has_valid_vanilla_pack(prefs)
-    if not has_vanilla:
-        _GUARD_STATUS_CACHE[cache_key] = "NO_VANILLA"
-        return "NO_VANILLA"
-
-    expected_fp = _get_configured_stack_fingerprint(prefs)
-
-    # Fast-path check: in-memory active cache matches expected fingerprint
-    active = _open_active_asset_cache(prefs)
-    if active is not None and getattr(active, "fingerprint", None) == expected_fp:
-        _GUARD_STATUS_CACHE[cache_key] = "READY"
-        return "READY"
-
-    status = _evaluate_cache_status_native(str(cache_dir), pack_count, has_vanilla, expected_fp)
-    if status is None:
+    readiness = _evaluate_stack_readiness_native(descriptors, str(cache_dir))
+    if readiness is None:
         return "NO_NATIVE"
+
+    status = readiness.get("status", "NO_NATIVE")
+    expected_fp = readiness.get("fingerprint") or ""
+    if status in ("MISSING", "STALE") and expected_fp:
+        # Fast-path check: in-memory active cache matches expected fingerprint
+        active = _open_active_asset_cache(prefs)
+        if active is not None and getattr(active, "fingerprint", None) == expected_fp:
+            status = "READY"
+
     _GUARD_STATUS_CACHE[cache_key] = status
     return status
 

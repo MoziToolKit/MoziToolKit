@@ -11,7 +11,7 @@ from __future__ import annotations
 from .cache import (
     check_cache_dirty,
     ensure_atlas_textures_extracted,
-    evaluate_cache_status,
+    evaluate_stack_readiness,
     get_active_cache_package_path,
     get_cache_dir,
     get_cache_fingerprint,
@@ -44,7 +44,7 @@ __all__ = [
     "get_configured_pack_stack",
     "get_configured_ctm_solver",
     "probe_pack_native",
-    "evaluate_cache_status",
+    "evaluate_stack_readiness",
     "precompile_stack",
     "precompile_stack_async",
     "invalidate_asset_cache_memory",

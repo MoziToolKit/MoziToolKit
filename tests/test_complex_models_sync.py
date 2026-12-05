@@ -97,6 +97,7 @@ class TestComplexModelsSync(unittest.TestCase):
                 url=f"ws://127.0.0.1:{port}",
                 auto_reconnect=False,
                 model_db=self.model_db,
+                region_chunks=0,
             )
             self.assertTrue(connected, "Session should connect to mock server")
 
@@ -118,8 +119,8 @@ class TestComplexModelsSync(unittest.TestCase):
             server_proc.wait()
 
         self.assertIsNotNone(world_mesh, "World mesh should be generated and received")
-        self.assertGreater(world_mesh.vertex_count, 1000, "Complex scene should have >1000 vertices")
-        self.assertGreater(world_mesh.face_count, 1000, "Complex scene should have >1000 faces")
+        self.assertGreater(world_mesh.vertex_count, 500, "Complex scene should have >500 vertices")
+        self.assertGreater(world_mesh.face_count, 400, "Complex scene should have >400 faces")
 
         attrs = world_mesh.attribute_names()
         self.assertNotIn("mtk_material_slot", attrs)

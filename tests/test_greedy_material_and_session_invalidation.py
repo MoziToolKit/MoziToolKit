@@ -93,7 +93,7 @@ class TestWorldSessionConfigInvalidation(unittest.TestCase):
                 return SimpleNamespace(name="mesh", profile=None)
 
             def get_world_mesh(self):
-                return SimpleNamespace(name="cached_mesh", profile=None)
+                return SimpleNamespace(name="cached_mesh", profile=None, vertex_count=10)
 
             def clear_cache(self):
                 self.cleared = True
@@ -143,6 +143,9 @@ class TestLiveSyncUpdateMeshingConfig(unittest.TestCase):
                 self.reloads.append((config, model_db))
 
         class _DummyBridge(SyncLifecycleMixin):
+            def set_region_chunks(self, _rc):
+                pass
+
             def __init__(self):
                 self._session = _FakeSession()
                 self._atlas = None
@@ -159,6 +162,7 @@ class TestLiveSyncUpdateMeshingConfig(unittest.TestCase):
                     "enable_animated_textures": True,
                     "smooth_biome_blend": True,
                     "enable_greedy_meshing": False,
+                    "region_chunks": "4",
                     "unknown_block_strategy": "FALLBACK_CUBE",
                 }
 

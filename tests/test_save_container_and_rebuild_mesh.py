@@ -529,6 +529,7 @@ class TestSaveContainerAndRebuildMesh(unittest.TestCase):
                 "data_version": 4189,
                 "spawn": (0, 64, 0),
             }
+            save_root["mtk_region_chunks"] = "0"
             with patch("MoziToolKit.operators.save.op_refresh_save.can_execute_asset_pipeline", return_value=(True, "")), \
                  patch("MoziToolKit.operators.save.op_refresh_save.check_asset_cache_status", return_value="READY"), \
                  patch("MoziToolKit.operators.save.op_refresh_save.load_and_mesh_minecraft_save", return_value=(mock_mesh, mock_meta, object(), 5.0)), \

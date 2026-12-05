@@ -122,7 +122,7 @@ class TestSceneOptionsSSOTAndI18n(unittest.TestCase):
 
         try:
             with patch.object(op, "find_voxel_cloud", return_value=mock_cloud), \
-                 patch.object(op, "extract_voxel_point_cloud", return_value=mock_point_cloud), \
+                 patch("MoziToolKit.utils.world.regions.extract_world_point_cloud", return_value=mock_point_cloud), \
                  patch.object(op, "export_scene_package", side_effect=mock_export), \
                  patch.object(op, "get_prefs", return_value=None):
                 ret = MOZI_OT_export_scene.execute(op_inst, context)

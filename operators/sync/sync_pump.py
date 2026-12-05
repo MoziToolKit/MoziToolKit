@@ -326,24 +326,13 @@ def _sync_timer_tick() -> Optional[float]:
             continue
 
         if ev_type == "REGION_MESHES_READY":
-            ev_rc = int(ev.get("region_chunks", 0) or 0)
-            ev_full = bool(ev.get("is_full_sync", False))
-            ev_gen = int(ev.get("generation", 0) or 0)
-            ev_regions = ev.get("regions") or {}
-            if latest_region_batch is None or latest_region_batch["region_chunks"] != ev_rc:
-                latest_region_batch = {
-                    "region_chunks": ev_rc,
-                    "is_full_sync": ev_full,
-                    "generation": ev_gen,
-                    "regions": dict(ev_regions),
-                }
-            else:
-                if ev_full:
-                    latest_region_batch["regions"] = dict(ev_regions)
-                    latest_region_batch["is_full_sync"] = True
-                else:
-                    latest_region_batch["regions"].update(ev_regions)
-                latest_region_batch["generation"] = max(latest_region_batch["generation"], ev_gen)
+            # Rust `poll_events_coalesced()` already coalesces RegionMeshesReady batches per tick.
+            latest_region_batch = {
+                "region_chunks": int(ev.get("region_chunks", 0) or 0),
+                "is_full_sync": bool(ev.get("is_full_sync", False)),
+                "generation": int(ev.get("generation", 0) or 0),
+                "regions": dict(ev.get("regions") or {}),
+            }
             continue
 
         if ev_type == "STATUS_CHANGE":

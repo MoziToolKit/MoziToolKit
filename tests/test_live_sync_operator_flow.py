@@ -48,6 +48,7 @@ class TestLiveSyncFlow(unittest.TestCase):
                 url="ws://127.0.0.1:8798",
                 auto_reconnect=True,
                 max_reconnect_attempts=3,
+                region_chunks=0,
             )
             self.assertTrue(connected)
             self.assertTrue(session.is_active)

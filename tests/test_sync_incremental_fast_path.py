@@ -31,44 +31,29 @@ class TestSyncIncrementalFastPath(unittest.TestCase):
         invalidate_asset_cache_memory()
 
     def test_atlas_and_model_db_in_memory_memoization(self):
-        """Verify load_baked_atlas_from_cache and load_baked_model_database reuse in-memory objects."""
-        mock_atlas = object()
-        mock_model_db = object()
-        load_atlas_calls = []
-        load_models_calls = []
-        mock_cache = types.SimpleNamespace(
-            load_atlas=lambda: (load_atlas_calls.append(True), mock_atlas)[1],
-            load_models=lambda: (load_models_calls.append(True), mock_model_db)[1],
-        )
+        """Verify Rust AssetCache memoizes load_atlas and load_models in memory."""
+        from MoziToolKit.bridge.assets import open_active_asset_cache
 
-        with patch("MoziToolKit.bridge.assets.cache.open_active_asset_cache", return_value=mock_cache), \
-             patch("MoziToolKit.bridge.assets.cache.get_libmtk", return_value=types.SimpleNamespace()):
+        invalidate_asset_cache_memory()
+        cache = open_active_asset_cache()
+        if cache is None:
+            self.skipTest("No active .mtkcache available")
 
-            # First load -> calls cache.load_atlas
-            atlas1 = load_baked_atlas_from_cache()
-            self.assertIs(atlas1, mock_atlas)
-            self.assertEqual(len(load_atlas_calls), 1)
+        atlas1 = load_baked_atlas_from_cache()
+        atlas2 = load_baked_atlas_from_cache()
+        self.assertIsNotNone(atlas1)
+        self.assertIs(atlas1, atlas2)
 
-            # Second load -> returns cached instance with 0 cache.load_atlas calls
-            atlas2 = load_baked_atlas_from_cache()
-            self.assertIs(atlas2, mock_atlas)
-            self.assertEqual(len(load_atlas_calls), 1)
+        mdb1 = load_baked_model_database()
+        mdb2 = load_baked_model_database()
+        self.assertIsNotNone(mdb1)
+        self.assertIs(mdb1, mdb2)
 
-            # Model DB first load
-            mdb1 = load_baked_model_database()
-            self.assertIs(mdb1, mock_model_db)
-            self.assertEqual(len(load_models_calls), 1)
-
-            # Model DB second load -> returns cached instance
-            mdb2 = load_baked_model_database()
-            self.assertIs(mdb2, mock_model_db)
-            self.assertEqual(len(load_models_calls), 1)
-
-            # Invalidate clears memory
-            invalidate_asset_cache_memory()
-            atlas3 = load_baked_atlas_from_cache()
-            self.assertIs(atlas3, mock_atlas)
-            self.assertEqual(len(load_atlas_calls), 2)
+        # Invalidate drops the active AssetCache handle so next load re-opens a fresh one
+        invalidate_asset_cache_memory()
+        atlas3 = load_baked_atlas_from_cache()
+        self.assertIsNotNone(atlas3)
+        self.assertIsNot(atlas3, atlas1)
 
     def test_sync_timer_tick_avoids_get_storage_on_delta(self):
         """Verify _sync_timer_tick does NOT call session.get_storage() during delta updates."""
@@ -296,6 +281,7 @@ class TestSyncIncrementalFastPath(unittest.TestCase):
         mock_session = types.SimpleNamespace(
             is_active=False,
             start=lambda **kwargs: (start_calls.append(kwargs), True)[1],
+            connect_auto=lambda **kwargs: (start_calls.append(kwargs), True)[1],
         )
 
         import json

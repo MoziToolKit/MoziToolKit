@@ -100,60 +100,23 @@ def get_cache_dir(prefs=None) -> Path:
 
     return get_extension_user_dir(subdir="cache", legacy_resource="DATAFILES")
 
-# In-memory session memoization to eliminate redundant disk hashing & package reopening
+# In-memory session memoization for the active AssetCache handle (decoded assets
+# inside AssetCache are memoized natively in Rust via OnceLock).
 _ACTIVE_ASSET_CACHE: Optional[Any] = None
 _ACTIVE_CACHE_PKG_PATH: Optional[str] = None
 _ACTIVE_CACHE_MTIME: float = 0.0
 _ACTIVE_CACHE_PACK_SIG: Optional[Tuple[Tuple[str, int], ...]] = None
 _ACTIVE_CACHE_MANIFEST: Optional[Dict[str, Any]] = None
 
-_CACHED_BIOME_RESOLVER: Optional[Any] = None
-_CACHED_BIOME_RESOLVER_PKG_PATH: Optional[str] = None
-_CACHED_BIOME_RESOLVER_MTIME: float = 0.0
-
-_CACHED_ATLAS: Optional[Any] = None
-_CACHED_ATLAS_PKG_PATH: Optional[str] = None
-_CACHED_ATLAS_MTIME: float = 0.0
-
-_CACHED_MODEL_DB: Optional[Any] = None
-_CACHED_MODEL_DB_PKG_PATH: Optional[str] = None
-_CACHED_MODEL_DB_MTIME: float = 0.0
-_CACHED_COLORMAPS: Optional[Any] = None
-_CACHED_COLORMAPS_PKG_PATH: Optional[str] = None
-_CACHED_COLORMAPS_MTIME: float = 0.0
-_CACHED_CTM_SOLVER: Optional[Any] = None
-_CACHED_CTM_SOLVER_PKG_PATH: Optional[str] = None
-_CACHED_CTM_SOLVER_MTIME: float = 0.0
-
 
 def invalidate_asset_cache_memory() -> None:
     """Invalidates in-memory cached AssetCache, manifest, and pipeline objects."""
     global _ACTIVE_ASSET_CACHE, _ACTIVE_CACHE_PKG_PATH, _ACTIVE_CACHE_MTIME, _ACTIVE_CACHE_PACK_SIG, _ACTIVE_CACHE_MANIFEST
-    global _CACHED_BIOME_RESOLVER, _CACHED_BIOME_RESOLVER_PKG_PATH, _CACHED_BIOME_RESOLVER_MTIME
-    global _CACHED_ATLAS, _CACHED_ATLAS_PKG_PATH, _CACHED_ATLAS_MTIME
-    global _CACHED_MODEL_DB, _CACHED_MODEL_DB_PKG_PATH, _CACHED_MODEL_DB_MTIME
-    global _CACHED_COLORMAPS, _CACHED_COLORMAPS_PKG_PATH, _CACHED_COLORMAPS_MTIME
-    global _CACHED_CTM_SOLVER, _CACHED_CTM_SOLVER_PKG_PATH, _CACHED_CTM_SOLVER_MTIME
     _ACTIVE_ASSET_CACHE = None
     _ACTIVE_CACHE_PKG_PATH = None
     _ACTIVE_CACHE_MTIME = 0.0
     _ACTIVE_CACHE_PACK_SIG = None
     _ACTIVE_CACHE_MANIFEST = None
-    _CACHED_BIOME_RESOLVER = None
-    _CACHED_BIOME_RESOLVER_PKG_PATH = None
-    _CACHED_BIOME_RESOLVER_MTIME = 0.0
-    _CACHED_ATLAS = None
-    _CACHED_ATLAS_PKG_PATH = None
-    _CACHED_ATLAS_MTIME = 0.0
-    _CACHED_MODEL_DB = None
-    _CACHED_MODEL_DB_PKG_PATH = None
-    _CACHED_MODEL_DB_MTIME = 0.0
-    _CACHED_COLORMAPS = None
-    _CACHED_COLORMAPS_PKG_PATH = None
-    _CACHED_COLORMAPS_MTIME = 0.0
-    _CACHED_CTM_SOLVER = None
-    _CACHED_CTM_SOLVER_PKG_PATH = None
-    _CACHED_CTM_SOLVER_MTIME = 0.0
     try:
         from .pack import invalidate_pack_stack_cache
         invalidate_pack_stack_cache()
@@ -326,89 +289,28 @@ def ensure_atlas_textures_extracted(prefs=None) -> Path:
 
 
 def load_baked_model_database(prefs=None, verify_fingerprint: bool = False) -> Optional[Any]:
-    """Loads precompiled binary model database from cache package into memory."""
-    global _CACHED_MODEL_DB, _CACHED_MODEL_DB_PKG_PATH, _CACHED_MODEL_DB_MTIME
-    db, pkg, mtime = load_baked_model_database_inner(
-        open_active_asset_cache,
-        _get_active_cache_identity,
-        _CACHED_MODEL_DB,
-        _CACHED_MODEL_DB_PKG_PATH,
-        _CACHED_MODEL_DB_MTIME,
-        prefs,
-        verify_fingerprint,
-    )
-    _CACHED_MODEL_DB = db
-    _CACHED_MODEL_DB_PKG_PATH = pkg
-    _CACHED_MODEL_DB_MTIME = mtime
-    return db
+    """Loads precompiled binary model database from cache package (memoized in Rust)."""
+    return load_baked_model_database_inner(open_active_asset_cache, prefs, verify_fingerprint)
 
 
 def load_baked_atlas_from_cache(prefs=None) -> Optional[Any]:
-    """Loads precompiled BakedAtlas from cache package into memory, reusing cached instance."""
-    global _CACHED_ATLAS, _CACHED_ATLAS_PKG_PATH, _CACHED_ATLAS_MTIME
-    atlas, pkg, mtime = load_baked_atlas_inner(
-        open_active_asset_cache,
-        _get_active_cache_identity,
-        _CACHED_ATLAS,
-        _CACHED_ATLAS_PKG_PATH,
-        _CACHED_ATLAS_MTIME,
-        prefs,
-    )
-    _CACHED_ATLAS = atlas
-    _CACHED_ATLAS_PKG_PATH = pkg
-    _CACHED_ATLAS_MTIME = mtime
-    return atlas
+    """Loads precompiled BakedAtlas from cache package (memoized in Rust)."""
+    return load_baked_atlas_inner(open_active_asset_cache, prefs)
 
 
 def load_biome_resolver_from_cache(prefs=None) -> Optional[Any]:
-    """Loads precompiled BiomeResolver from cache package into memory, reusing cached instance."""
-    global _CACHED_BIOME_RESOLVER, _CACHED_BIOME_RESOLVER_PKG_PATH, _CACHED_BIOME_RESOLVER_MTIME
-    res, pkg, mtime = load_biome_resolver_inner(
-        open_active_asset_cache,
-        _get_active_cache_identity,
-        _CACHED_BIOME_RESOLVER,
-        _CACHED_BIOME_RESOLVER_PKG_PATH,
-        _CACHED_BIOME_RESOLVER_MTIME,
-        prefs,
-    )
-    _CACHED_BIOME_RESOLVER = res
-    _CACHED_BIOME_RESOLVER_PKG_PATH = pkg
-    _CACHED_BIOME_RESOLVER_MTIME = mtime
-    return res
+    """Loads precompiled BiomeResolver from cache package (memoized in Rust)."""
+    return load_biome_resolver_inner(open_active_asset_cache, prefs)
 
 
 def load_colormaps_from_cache(prefs=None) -> Optional[Any]:
-    """Loads precompiled VanillaColormaps from active cache package into memory, reusing cached instance."""
-    global _CACHED_COLORMAPS, _CACHED_COLORMAPS_PKG_PATH, _CACHED_COLORMAPS_MTIME
-    cms, pkg, mtime = load_colormaps_inner(
-        open_active_asset_cache,
-        _get_active_cache_identity,
-        _CACHED_COLORMAPS,
-        _CACHED_COLORMAPS_PKG_PATH,
-        _CACHED_COLORMAPS_MTIME,
-        prefs,
-    )
-    _CACHED_COLORMAPS = cms
-    _CACHED_COLORMAPS_PKG_PATH = pkg
-    _CACHED_COLORMAPS_MTIME = mtime
-    return cms
+    """Loads precompiled VanillaColormaps from active cache package (memoized in Rust)."""
+    return load_colormaps_inner(open_active_asset_cache, prefs)
 
 
 def load_ctm_solver_from_cache(prefs=None) -> Optional[Any]:
-    """Loads precompiled CtmSolver from active cache package into memory, reusing cached instance."""
-    global _CACHED_CTM_SOLVER, _CACHED_CTM_SOLVER_PKG_PATH, _CACHED_CTM_SOLVER_MTIME
-    solver, pkg, mtime = load_ctm_solver_inner(
-        open_active_asset_cache,
-        _get_active_cache_identity,
-        _CACHED_CTM_SOLVER,
-        _CACHED_CTM_SOLVER_PKG_PATH,
-        _CACHED_CTM_SOLVER_MTIME,
-        prefs,
-    )
-    _CACHED_CTM_SOLVER = solver
-    _CACHED_CTM_SOLVER_PKG_PATH = pkg
-    _CACHED_CTM_SOLVER_MTIME = mtime
-    return solver
+    """Loads precompiled CtmSolver from active cache package (memoized in Rust)."""
+    return load_ctm_solver_inner(open_active_asset_cache, prefs)
 
 
 def _newest_cache_package(prefs=None) -> Optional[Path]:

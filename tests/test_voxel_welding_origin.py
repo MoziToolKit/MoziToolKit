@@ -39,6 +39,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
             origin_centered=True,
             weld_mode="manifold",
             z_up_coordinates=True,
+            enable_greedy_meshing=False,
         )
         mesh_welded = mesh_world(storage, cfg_welded)
         self.assertEqual(mesh_welded.vertex_count, 8)
@@ -53,6 +54,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
             origin_centered=True,
             weld_mode="per_vertex",
             z_up_coordinates=True,
+            enable_greedy_meshing=False,
         )
         mesh_per_vertex = mesh_world(storage, cfg_per_vertex)
         self.assertEqual(mesh_per_vertex.vertex_count, 24)
@@ -79,6 +81,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
             origin_centered=True,
             weld_mode="manifold",
             z_up_coordinates=True,
+            enable_greedy_meshing=False,
         )
         mesh_welded = mesh_world(storage, cfg_welded)
         self.assertEqual(mesh_welded.vertex_count, 12)
@@ -91,6 +94,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
             origin_centered=True,
             weld_mode="per_vertex",
             z_up_coordinates=True,
+            enable_greedy_meshing=False,
         )
         mesh_per_vertex = mesh_world(storage, cfg_per_vertex)
         self.assertEqual(mesh_per_vertex.vertex_count, 32)
@@ -101,6 +105,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
             origin_centered=True,
             weld_mode="none",
             z_up_coordinates=True,
+            enable_greedy_meshing=False,
         )
         mesh_unwelded = mesh_world(storage, cfg_unwelded)
         self.assertEqual(mesh_unwelded.vertex_count, 40)

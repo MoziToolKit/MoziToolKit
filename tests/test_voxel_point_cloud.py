@@ -278,9 +278,9 @@ class TestVoxelPointCloudBridge:
             assert cloud_name in bpy.data.objects
             cloud_obj = bpy.data.objects[cloud_name]
 
-            # Initial surface polygons: 3*3 = 9 faces per side * 6 sides = 54 quads
+            # Initial surface polygons: greedy meshing merges each 3x3 side into 1 quad -> 6 quads
             initial_polys = len(obj.data.polygons)
-            assert initial_polys == 54
+            assert initial_polys == 6
 
             # Verify 1:1 hierarchy and alignment
             assert cloud_obj.parent == obj
@@ -343,9 +343,9 @@ class TestVoxelPointCloudBridge:
             assert res == {"FINISHED"}
 
             # After removing center block, the 6 interior cavity faces are newly exposed!
-            # New polygon count = 54 outer + 6 inner = 60 polygons!
+            # New polygon count = 6 greedy outer + 6 inner = 12 polygons!
             new_polys = len(obj.data.polygons)
-            assert new_polys == 60
+            assert new_polys == 12
             assert new_polys > initial_polys
 
         finally:

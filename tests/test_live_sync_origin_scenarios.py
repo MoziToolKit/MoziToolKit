@@ -137,6 +137,7 @@ class TestLiveSyncOriginScenarios(unittest.TestCase):
             connected = session.start(
                 url="ws://127.0.0.1:8796",
                 auto_reconnect=False,
+                region_chunks=0,
             )
             self.assertTrue(connected, "Client should connect to mock server")
 

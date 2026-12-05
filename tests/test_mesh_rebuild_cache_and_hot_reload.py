@@ -295,6 +295,7 @@ class TestMeshRebuildCacheAndHotReload(unittest.TestCase):
             test_root["mtk:is_container"] = True
             test_root["mtk:container_type"] = "SYNC"
             test_root["mtk:is_yefira_world"] = True
+            test_root["mtk_region_chunks"] = "0"
             bpy.context.scene.collection.objects.link(test_root)
             bpy.context.view_layer.objects.active = test_root
 
@@ -655,6 +656,7 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
         root["mtk:is_container"] = True
         root["mtk:container_type"] = "SYNC"
         root["mtk:is_yefira_world"] = True
+        root["mtk_region_chunks"] = "0"
         bpy.context.scene.collection.objects.link(root)
         self._created_objects.append(root)
 
@@ -680,6 +682,7 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
                 self.mesh_fluids = True
                 self.weld_mode = "manifold"
                 self.origin_centered = True
+                self.region_chunks = "0"
                 self.force = False
                 self._runner = None
                 self.reports = []

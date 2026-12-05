@@ -275,8 +275,7 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
         except Exception as e:
             logger.debug("Failed configuring skin cache dir on connect: %s", e)
 
-        # Check for 0ms instant reconnect capability
-        can_fast_reconnect = False
+        # Extract cached sync metadata + companion point cloud for native Rust 0ms fast-reconnect
         cached_uuid = _safe_get_custom_prop(target_obj, "mtk_sync_server_uuid", "")
         cached_epoch = _safe_get_custom_prop(target_obj, "mtk_sync_epoch", 0)
         cached_seq = _safe_get_custom_prop(target_obj, "mtk_sync_sequence", 0)
@@ -284,42 +283,13 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
         cached_dim = _safe_get_custom_prop(target_obj, "mtk_sync_dimension", "minecraft:overworld") or "minecraft:overworld"
         cached_bounds = _safe_get_custom_prop(target_obj, "mtk_sync_bounds", None)
 
-        cached_hash = 0
-        if cached_hash_val:
-            try:
-                if isinstance(cached_hash_val, str):
-                    cached_hash = int(cached_hash_val, 16) if cached_hash_val.startswith("0x") else int(cached_hash_val)
-                elif isinstance(cached_hash_val, int):
-                    cached_hash = cached_hash_val
-            except Exception:
-                cached_hash = 0
-
-        min_pos = (0, 0, 0)
-        size = (0, 0, 0)
-        if cached_bounds and len(cached_bounds) == 6:
-            min_pos = (int(cached_bounds[0]), int(cached_bounds[1]), int(cached_bounds[2]))
-            size = (int(cached_bounds[3]), int(cached_bounds[4]), int(cached_bounds[5]))
-
-        from ...utils.world.regions import extract_world_point_cloud
-
         point_cloud = None
-        if cached_uuid and cached_hash != 0 and size[0] > 0 and size[1] > 0 and size[2] > 0:
+        if cached_uuid and cached_hash_val and cached_bounds and len(cached_bounds) == 6:
             try:
+                from ...utils.world.regions import extract_world_point_cloud
                 point_cloud = extract_world_point_cloud(target_obj)
-                if point_cloud is not None and hasattr(point_cloud, "compute_sparse_state_hash"):
-                    computed_hash = point_cloud.compute_sparse_state_hash(min_pos, size, cached_dim)
-                    if computed_hash == cached_hash:
-                        can_fast_reconnect = True
-                        logger.info("0ms instant reconnect: Point cloud state hash verified (0x%016x)", computed_hash)
-                    else:
-                        logger.info(
-                            "Point cloud hash mismatch (0x%016x != 0x%016x), falling back to full baseline",
-                            computed_hash,
-                            cached_hash,
-                        )
             except Exception as e:
-                logger.debug("Failed computing point cloud sparse hash for fast reconnect: %s", e)
-                can_fast_reconnect = False
+                logger.debug("Failed extracting point cloud for fast reconnect: %s", e)
 
         from ...bridge.meshing_options import resolve_meshing_options, write_meshing_options_to_object
         from ..mesh.meshing_props import ensure_object_meshing_props_initialized
@@ -333,38 +303,24 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
         )
         write_meshing_options_to_object(target_obj, mesh_opts, log=logger)
 
-        if can_fast_reconnect and point_cloud is not None:
-            success = session.start_with_cache(
-                url=url,
-                auto_reconnect=True,
-                max_reconnect_attempts=5,
-                server_uuid=cached_uuid,
-                epoch=int(cached_epoch),
-                sequence=int(cached_seq),
-                min_pos=min_pos,
-                size=size,
-                state_hash=cached_hash,
-                dimension=cached_dim,
-                point_cloud=point_cloud,
-                model_db=model_db,
-                atlas=atlas,
-                biome_resolver=biome_resolver,
-                auth_token=(getattr(props, "auth_token", "") or None) if props else None,
-                prefs=prefs,
-                **mesh_opts,
-            )
-        else:
-            success = session.start(
-                url=url,
-                auto_reconnect=True,
-                max_reconnect_attempts=5,
-                model_db=model_db,
-                atlas=atlas,
-                biome_resolver=biome_resolver,
-                auth_token=(getattr(props, "auth_token", "") or None) if props else None,
-                prefs=prefs,
-                **mesh_opts,
-            )
+        success = session.connect_auto(
+            url=url,
+            auto_reconnect=True,
+            max_reconnect_attempts=5,
+            model_db=model_db,
+            atlas=atlas,
+            biome_resolver=biome_resolver,
+            auth_token=(getattr(props, "auth_token", "") or None) if props else None,
+            prefs=prefs,
+            cached_uuid=cached_uuid,
+            cached_epoch=int(cached_epoch or 0),
+            cached_sequence=int(cached_seq or 0),
+            cached_state_hash=cached_hash_val,
+            cached_dimension=cached_dim,
+            cached_bounds=cached_bounds,
+            point_cloud=point_cloud,
+            **mesh_opts,
+        )
 
         if not success:
             err = session.last_error or "Check system console for details"

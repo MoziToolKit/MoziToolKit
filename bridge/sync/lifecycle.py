@@ -461,6 +461,108 @@ class SyncLifecycleMixin:
             self._connection_status = "DISCONNECTED"
             return False
 
+    def connect_auto(
+        self,
+        url: str = "ws://127.0.0.1:21924",
+        auto_reconnect: bool = True,
+        max_reconnect_attempts: int = 5,
+        model_db: Optional[Any] = None,
+        atlas: Optional[Any] = None,
+        enable_ao: Optional[bool] = None,
+        mesh_fluids: Optional[bool] = None,
+        origin_centered: Optional[bool] = None,
+        weld_mode: Optional[str] = None,
+        num_threads: Optional[int] = None,
+        biome_resolver: Optional[Any] = None,
+        auth_token: Optional[str] = None,
+        prefs: Optional[Any] = None,
+        enable_animated_textures: Optional[bool] = None,
+        enable_ctm: Optional[bool] = None,
+        smooth_biome_blend: Optional[bool] = None,
+        enable_greedy_meshing: Optional[bool] = None,
+        unknown_block_strategy: Optional[str] = None,
+        region_chunks: Optional[Any] = None,
+        cached_uuid: Optional[str] = None,
+        cached_epoch: int = 0,
+        cached_sequence: int = 0,
+        cached_state_hash: Optional[Any] = None,
+        cached_dimension: str = "minecraft:overworld",
+        cached_bounds: Optional[Any] = None,
+        point_cloud: Optional[Any] = None,
+    ) -> bool:
+        """Unified connect entrypoint: verifies fast-reconnect in Rust and falls back to full baseline."""
+        config, clean_token, mtk = self._prepare_config(
+            model_db=model_db,
+            atlas=atlas,
+            enable_ao=enable_ao,
+            mesh_fluids=mesh_fluids,
+            origin_centered=origin_centered,
+            weld_mode=weld_mode,
+            num_threads=num_threads,
+            biome_resolver=biome_resolver,
+            auth_token=auth_token,
+            prefs=prefs,
+            enable_animated_textures=enable_animated_textures,
+            enable_ctm=enable_ctm,
+            smooth_biome_blend=smooth_biome_blend,
+            enable_greedy_meshing=enable_greedy_meshing,
+            unknown_block_strategy=unknown_block_strategy,
+            region_chunks=region_chunks,
+        )
+        if config is None or mtk is None:
+            return False
+
+        bounds_arg = None
+        if cached_bounds is not None and len(cached_bounds) == 6:
+            bounds_arg = [int(x) for x in cached_bounds]
+
+        try:
+            self._last_error = ""
+            if self._session is None:
+                self._session = mtk.LiveSyncSession(config=config, model_db=model_db)
+            else:
+                self._session.hot_reload(config, model_db)
+
+            rc = parse_region_chunks(
+                region_chunks if region_chunks is not None else self._config_params.get("region_chunks", "4"),
+                default=0,
+            )
+            self.set_region_chunks(rc)
+            if self._skin_cache_dir:
+                try:
+                    self._session.set_skin_cache_dir(self._skin_cache_dir)
+                except Exception:
+                    pass
+
+            used_fast = self._session.connect_auto(
+                url=url,
+                auto_reconnect=auto_reconnect,
+                max_reconnect_attempts=max_reconnect_attempts,
+                auth_token=clean_token,
+                cached_uuid=cached_uuid or None,
+                cached_epoch=int(cached_epoch or 0),
+                cached_sequence=int(cached_sequence or 0),
+                cached_state_hash=cached_state_hash,
+                cached_dimension=cached_dimension or "minecraft:overworld",
+                cached_bounds=bounds_arg,
+                point_cloud=point_cloud,
+            )
+            self._is_active = True
+            self._connection_status = "CONNECTING..."
+            logger.info(
+                "Started LiveSyncSession (%s) connecting to %s",
+                "0ms fast-reconnect" if used_fast else "full baseline",
+                url,
+            )
+            return True
+        except Exception as e:
+            self._last_error = str(e)
+            logger.error("Failed to start LiveSyncSession (connect_auto): %s", e)
+            self._is_active = False
+            self._is_connected = False
+            self._connection_status = "DISCONNECTED"
+            return False
+
     def check_and_reload_dirty_cache(
         self,
         prefs=None,

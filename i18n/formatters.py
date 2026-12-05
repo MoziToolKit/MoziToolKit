@@ -341,4 +341,10 @@ def format_backend_error(error_msg: str) -> str:
     if m:
         return f"文件夹不存在: {m.group(1)}"
 
+    # "Asset cache at '<path>' is locked (<reason>)"
+    m = re.match(r"^Asset cache at '(.*?)' is locked \((.*)\)$", error_msg)
+    if m:
+        reason_tr = tr(m.group(2))
+        return f"位于 '{m.group(1)}' 的资产缓存已被锁定 ({reason_tr})"
+
     return error_msg

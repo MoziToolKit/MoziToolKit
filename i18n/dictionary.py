@@ -1148,6 +1148,19 @@ translations_dict = {
         ('Operator', 'Remove Custom Game Folder'): '移除自定义游戏目录',
         ('*', 'Remove this manually added custom game directory (auto-detected launcher instances cannot be removed)'): '移除此手动添加的自定义游戏目录（自动检测的启动器实例不可移除）',
         ('*', 'Scan for running local Minecraft instances with Yefira IPC enabled'): '扫描正在运行且启用了 Yefira IPC 的本地 Minecraft 实例',
+
+        # --- Asset Cache & Pack Stack Locking ---
+        ('*', 'Pack Stack & Cache Locked'): '材质栈与缓存已锁定',
+        ('*', 'Live Sync is active. Disconnect before modifying the pack stack or cache.'): '实时同步运行中，请先断开连接再修改材质栈或缓存。',
+        ('*', 'Live Sync is active'): '实时同步运行中',
+        ('*', 'Precompiling asset cache'): '正在预编译资产缓存',
+        ('*', 'Clearing asset cache'): '正在清除资产缓存',
+        ('*', 'Rebuilding voxel mesh'): '正在重建体素网格',
+        ('*', 'Asset cache is currently in use.'): '资产缓存正在使用中。',
+        ('*', 'Asset cache is currently in use'): '资产缓存正在使用中',
+        ('*', 'Asset cache in use'): '资产缓存使用中',
+        ('*', 'Modifying asset cache'): '正在修改资产缓存',
+        ('*', 'Cache is locked by another process'): '缓存正被另一个进程锁定',
     }
 }
 

@@ -25,6 +25,7 @@ from ...utils.assets import (
     can_execute_asset_pipeline,
     check_asset_cache_status,
     ensure_pipeline_assets_ready_sync,
+    is_cache_read_blocked,
 )
 from ...utils.world.sync_container import (
     _safe_get_custom_prop,
@@ -139,6 +140,11 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
             if hasattr(cls, "poll_message_set"):
                 cls.poll_message_set(reason)
             return False
+        blocked, lock_reason = is_cache_read_blocked(prefs)
+        if blocked:
+            if hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(lock_reason)
+            return False
         return True
 
     def invoke(self, context, event):
@@ -244,6 +250,10 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
         can_run, reason = can_execute_asset_pipeline(prefs)
         if not can_run:
             self.report({'WARNING'}, reason)
+            return {'CANCELLED'}
+        blocked, lock_reason = is_cache_read_blocked(prefs)
+        if blocked:
+            self.report({'WARNING'}, lock_reason)
             return {'CANCELLED'}
 
         # Asset readiness gate

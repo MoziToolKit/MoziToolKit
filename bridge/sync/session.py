@@ -38,6 +38,16 @@ class SyncBridgeSession(SyncLifecycleMixin):
         self._cached_manifest_timestamp: float = 0.0
         self._last_error: str = ""
         self._skin_cache_dir: Optional[str] = None
+        self._cache_lock: Optional[Any] = None
+
+    def _release_cache_lock(self) -> None:
+        """Releases any held reader lock guard on the asset cache directory."""
+        if self._cache_lock is not None:
+            try:
+                self._cache_lock.release()
+            except Exception:
+                pass
+            self._cache_lock = None
 
     @property
     def is_active(self) -> bool:
@@ -204,6 +214,7 @@ class SyncBridgeSession(SyncLifecycleMixin):
         self._is_active = False
         self._is_connected = False
         self._connection_status = "DISCONNECTED"
+        self._release_cache_lock()
         logger.info("LiveSyncSession stopped.")
 
     def reset(self) -> None:
@@ -253,6 +264,7 @@ class SyncBridgeSession(SyncLifecycleMixin):
                     elif status.startswith("DISCONNECTED"):
                         self._is_connected = False
                         self._is_active = False
+                        self._release_cache_lock()
                     else:
                         self._is_connected = False
             return events

@@ -37,6 +37,121 @@ logger = logging.getLogger("MoziToolKit.Utils.Assets.Guard")
 _GUARD_STATUS_CACHE: Dict[Any, str] = {}
 _GUARD_CHECKING_KEYS: Set[Any] = set()
 _GUARD_LOCK = threading.Lock()
+_ACTIVE_HOST_CACHE_TASKS: Dict[str, Tuple[str, str, str]] = {}
+_HOST_TASK_SEQ = 0
+
+
+def _resolve_lock_dir(prefs=None, cache_dir: Optional[str] = None) -> str:
+    if cache_dir:
+        return str(Path(cache_dir).resolve())
+    return str(get_cache_dir(prefs).resolve())
+
+
+def begin_cache_task(
+    prefs=None,
+    exclusive: bool = False,
+    reason: str = "",
+    cache_dir: Optional[str] = None,
+    acquire_native: bool = True,
+) -> Tuple[str, Optional[Any]]:
+    """Registers an in-flight cache operation and optionally acquires a native shared lock."""
+    global _HOST_TASK_SEQ
+    target_dir = _resolve_lock_dir(prefs, cache_dir)
+    mode = "WRITING" if exclusive else "READING"
+    clean_reason = reason or ("Modifying asset cache" if exclusive else "Asset cache in use")
+
+    blocked, block_reason = (
+        is_cache_write_blocked(prefs, cache_dir=target_dir)
+        if exclusive
+        else is_cache_read_blocked(prefs, cache_dir=target_dir)
+    )
+    if blocked:
+        raise RuntimeError(block_reason)
+
+    rust_guard = None
+    if acquire_native and not exclusive:
+        from ...bridge.assets.cache import acquire_cache_lock
+
+        rust_guard = acquire_cache_lock(
+            prefs=prefs,
+            exclusive=False,
+            reason=clean_reason,
+            cache_dir=target_dir,
+        )
+
+    with _GUARD_LOCK:
+        _HOST_TASK_SEQ += 1
+        token = f"task_{_HOST_TASK_SEQ}"
+        _ACTIVE_HOST_CACHE_TASKS[token] = (target_dir, mode, clean_reason)
+
+    return token, rust_guard
+
+
+def end_cache_task(token: Optional[str], rust_guard: Optional[Any] = None) -> None:
+    """Releases a previously registered host cache task token and native lock guard."""
+    if token:
+        with _GUARD_LOCK:
+            _ACTIVE_HOST_CACHE_TASKS.pop(token, None)
+    if rust_guard is not None:
+        try:
+            rust_guard.release()
+        except Exception:
+            pass
+
+
+def get_cache_lock_state(
+    prefs=None,
+    cache_dir: Optional[str] = None,
+) -> Tuple[bool, str, str]:
+    """Returns `(is_locked, mode, reason)` across Live Sync, host tasks, and OS locks."""
+    try:
+        from ...bridge.sync import get_sync_bridge_session
+
+        session = get_sync_bridge_session()
+        if session is not None and getattr(session, "is_active", False):
+            return (
+                True,
+                "READING",
+                "Live Sync is active. Disconnect before modifying the pack stack or cache.",
+            )
+    except Exception:
+        pass
+
+    target_dir = _resolve_lock_dir(prefs, cache_dir)
+
+    with _GUARD_LOCK:
+        for task_dir, mode, reason in _ACTIVE_HOST_CACHE_TASKS.values():
+            if task_dir == target_dir:
+                return True, mode, reason
+
+    try:
+        from ...bridge.assets.cache import get_cache_lock_status
+
+        native = get_cache_lock_status(prefs=prefs, cache_dir=target_dir)
+        if native.get("is_locked"):
+            mode = str(native.get("mode") or "LOCKED")
+            reason = str(native.get("reason") or "Asset cache is currently in use.")
+            return True, mode, reason
+    except Exception:
+        pass
+
+    return False, "UNLOCKED", ""
+
+
+def is_cache_write_blocked(prefs=None, cache_dir: Optional[str] = None) -> Tuple[bool, str]:
+    """Returns `(blocked, reason)` for mutating operations (precompile, clear, pack edits)."""
+    locked, _mode, reason = get_cache_lock_state(prefs=prefs, cache_dir=cache_dir)
+    if locked:
+        return True, reason
+    return False, ""
+
+
+def is_cache_read_blocked(prefs=None, cache_dir: Optional[str] = None) -> Tuple[bool, str]:
+    """Returns `(blocked, reason)` for read consumers when an exclusive write lock is active."""
+    locked, mode, reason = get_cache_lock_state(prefs=prefs, cache_dir=cache_dir)
+    if locked and mode in ("WRITING", "EXTERNAL"):
+        return True, reason
+    return False, ""
 
 
 def _get_configured_pack_stack(prefs=None):
@@ -344,9 +459,25 @@ def run_task_with_asset_guard(
             else:
                 progress_callback(report)
 
+    from ...bridge.assets.cache import acquire_cache_lock
+
     final_kwargs = dict(target_kwargs)
     final_kwargs["progress_callback"] = stage2_cb
-    result = target_func(**final_kwargs)
+    cache_dir_arg = asset_context.get("cache_dir") if asset_context else None
+    stage2_lock = acquire_cache_lock(
+        prefs=prefs,
+        exclusive=False,
+        reason=f"{task_title} in progress",
+        cache_dir=cache_dir_arg,
+    )
+    try:
+        result = target_func(**final_kwargs)
+    finally:
+        if stage2_lock is not None:
+            try:
+                stage2_lock.release()
+            except Exception:
+                pass
     return result, did_precompile
 
 
@@ -360,6 +491,11 @@ __all__ = [
     "run_task_with_asset_guard",
     "invalidate_guard_cache",
     "snapshot_pack_config",
+    "begin_cache_task",
+    "end_cache_task",
+    "get_cache_lock_state",
+    "is_cache_write_blocked",
+    "is_cache_read_blocked",
     "PackConfigSnapshot",
     "PurePackEntry",
 ]

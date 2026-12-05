@@ -15,14 +15,31 @@ from .preferences_packs import detected_kind_warning
 
 def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
     """Renders the Resource Packs & Base JARs tab inside addon preferences."""
+    try:
+        from ..utils.assets import get_cache_lock_state
+        is_locked, _lock_mode, lock_reason = get_cache_lock_state(prefs)
+    except Exception:
+        is_locked, lock_reason = False, ""
+
+    if is_locked:
+        lock_box = layout.box()
+        lock_box.alert = True
+        l_row = lock_box.row(align=True)
+        l_row.label(
+            text=f"{tr('Pack Stack & Cache Locked')}: {tr(lock_reason)}",
+            icon="LOCKED",
+        )
+
     # -------------------------------------------------------------------
     # 1. Primary Streamlined Instance Selector
     # -------------------------------------------------------------------
     inst_box = layout.box()
     h_row = inst_box.row(align=True)
     h_row.label(text=tr("Game Instance & Auto-Ingestion:"), icon="CONSOLE")
-    h_row.operator("mozi.scan_instances", text=tr("Scan / Refresh"), icon="FILE_REFRESH")
-    h_row.operator("mozi.pick_custom_instance_dir", text=tr("Add Folder..."), icon="FILE_FOLDER")
+    h_act = h_row.row(align=True)
+    h_act.enabled = not is_locked
+    h_act.operator("mozi.scan_instances", text=tr("Scan / Refresh"), icon="FILE_REFRESH")
+    h_act.operator("mozi.pick_custom_instance_dir", text=tr("Add Folder..."), icon="FILE_FOLDER")
 
     curr_inst = None
     scan_state = "IDLE"
@@ -43,6 +60,7 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
         curr_inst = None
 
     sel_col = inst_box.column(align=False)
+    sel_col.enabled = not is_locked
     r_filter = sel_col.row(align=True)
     r_filter.prop(prefs, "detected_instances_launcher_filter", text=tr("Launcher"))
     r_filter.prop(prefs, "detected_instance_id", text=tr("Instance"))
@@ -80,6 +98,7 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
         i_row.label(text=tr("No instances found for selected launcher category."), icon="INFO")
     else:
         act_row = inst_box.row(align=True)
+        act_row.enabled = not is_locked
         act_row.scale_y = 1.2
         act_row.operator("mozi.scan_instances", text=tr("Scan System for Minecraft Instances"), icon="VIEWZOOM")
 
@@ -144,6 +163,7 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
             w_col.label(text=tr("Please add and enable a Minecraft Vanilla Client JAR (.jar) at the bottom tier."))
 
         list_row = adv_box.row(align=False)
+        list_row.enabled = not is_locked
         list_b = list_row.box()
         list_b.template_list(
             "MOZI_UL_resource_packs_list",
@@ -183,6 +203,7 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
         if 0 <= idx < len(prefs.resource_packs):
             item = prefs.resource_packs[idx]
             detail_box = adv_box.box()
+            detail_box.enabled = not is_locked
             d_header = detail_box.row(align=True)
             d_header.label(text=f"{tr('Pack Details')}: {item.name}", icon="PREFERENCES")
             d_header.prop(item, "enabled", text=tr("Enabled"))

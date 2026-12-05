@@ -101,6 +101,7 @@ class ModalTaskRunner:
         self.reporter = reporter or BlenderProgressReporter(context=context, title=title)
         self.on_success = on_success
         self.on_error = on_error
+        self.on_cleanup: Optional[Callable[[], None]] = None
         self.poll_interval = poll_interval
         self.force_modal = force_modal
         self._timer: Optional[Any] = None
@@ -164,8 +165,8 @@ class ModalTaskRunner:
 
             # 2. Check if background thread has finished
             if self.task.is_done:
-                self.cleanup()
                 if self.task.error is not None:
+                    self.cleanup()
                     if self.on_error:
                         self.on_error(self.task.error)
                     else:
@@ -180,6 +181,8 @@ class ModalTaskRunner:
                     logger.exception("Failed during main-thread on_success injection: %s", e)
                     self.operator.report({"ERROR"}, f"Scene injection failed: {e}")
                     return {"CANCELLED"}
+                finally:
+                    self.cleanup()
 
             return {"RUNNING_MODAL"}
 
@@ -212,3 +215,10 @@ class ModalTaskRunner:
                 self.reporter.close()
             except Exception as e:
                 logger.debug("Failed closing progress reporter: %s", e)
+
+        if self.on_cleanup is not None:
+            try:
+                self.on_cleanup()
+            except Exception as e:
+                logger.debug("Failed running modal cleanup callback: %s", e)
+            self.on_cleanup = None

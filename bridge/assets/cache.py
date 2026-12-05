@@ -444,6 +444,29 @@ def check_cache_dirty(
     return False, current_fp, current_ts
 
 
+def acquire_cache_lock(
+    prefs=None,
+    exclusive: bool = False,
+    reason: str = "",
+    cache_dir: Optional[str] = None,
+) -> Optional[Any]:
+    """Acquires an RAII reader/writer lock guard on the resolved cache directory."""
+    mtk = get_libmtk()
+    if mtk is None or not hasattr(mtk, "acquire_cache_lock"):
+        return None
+    target_dir = Path(cache_dir).resolve() if cache_dir else get_cache_dir(prefs).resolve()
+    return mtk.acquire_cache_lock(str(target_dir), exclusive=bool(exclusive), reason=str(reason or ""))
+
+
+def get_cache_lock_status(prefs=None, cache_dir: Optional[str] = None) -> Dict[str, Any]:
+    """Returns native cache lock state for the resolved cache directory."""
+    mtk = get_libmtk()
+    if mtk is None or not hasattr(mtk, "cache_lock_status"):
+        return {"is_locked": False, "mode": "UNLOCKED", "reason": None, "reader_count": 0}
+    target_dir = Path(cache_dir).resolve() if cache_dir else get_cache_dir(prefs).resolve()
+    return dict(mtk.cache_lock_status(str(target_dir)))
+
+
 __all__ = [
     "invalidate_asset_cache_memory",
     "get_active_cache_package_path",
@@ -463,6 +486,8 @@ __all__ = [
     "check_cache_dirty",
     "evaluate_stack_readiness",
     "get_cache_dir",
+    "acquire_cache_lock",
+    "get_cache_lock_status",
     "register_cache_invalidation_callback",
     "unregister_cache_invalidation_callback",
 ]

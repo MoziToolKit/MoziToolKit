@@ -761,8 +761,14 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
         self._run_rebuild(root, self.prefs_a)
         self.assertEqual(mesh_obj.data.materials[0].get("mtk_stack_fingerprint"), fp_a)
 
+        # Clearing cache while Live Sync is active must be rejected.
+        with self.assertRaises(RuntimeError):
+            clear_cache(self.prefs_a)
+
+        session.stop()
         clear_cache(self.prefs_a)
         precompile_stack(self.prefs_b)
+        session._is_active = True
 
         self._run_rebuild(root, self.prefs_b)
 
@@ -780,6 +786,10 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
         session, root, mesh_obj = self._setup_live_session_and_container(self.prefs_a)
         self._run_rebuild(root, self.prefs_a)
 
+        with self.assertRaises(RuntimeError):
+            clear_cache(self.prefs_a)
+
+        session.stop()
         clear_cache(self.prefs_a)
 
         # Calling check_and_reload_dirty_cache while cache is missing must NOT wipe session._atlas
@@ -787,6 +797,7 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
         self.assertIsNotNone(session.atlas)
 
         # Rebuilding directly must auto-precompile Pack B, hot-reload session, and update materials
+        session._is_active = True
         self._run_rebuild(root, self.prefs_b)
 
         self.assertEqual(session.manifest_fingerprint, fp_b)

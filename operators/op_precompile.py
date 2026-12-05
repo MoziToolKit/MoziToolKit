@@ -10,11 +10,14 @@ from ..bridge.assets import (
     precompile_stack_async,
 )
 from ..utils.assets import (
+    begin_cache_task,
     can_execute_asset_pipeline,
     check_asset_cache_status,
     clear_cache,
+    end_cache_task,
     get_cache_stats,
     invalidate_cache_stats_memo,
+    is_cache_write_blocked,
     open_cache_folder,
     prepare_asset_context,
 )
@@ -66,6 +69,11 @@ class MOZI_OT_precompile_cache(bpy.types.Operator):
             if hasattr(cls, "poll_message_set"):
                 cls.poll_message_set(reason)
             return False
+        blocked, lock_reason = is_cache_write_blocked(prefs)
+        if blocked:
+            if hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(lock_reason)
+            return False
         return True
 
     def invoke(self, context, event):
@@ -78,6 +86,11 @@ class MOZI_OT_precompile_cache(bpy.types.Operator):
         can_run, reason = can_execute_asset_pipeline(prefs)
         if not can_run:
             self.report({'WARNING'}, reason)
+            return {'CANCELLED'}
+
+        blocked, lock_reason = is_cache_write_blocked(prefs)
+        if blocked:
+            self.report({'WARNING'}, lock_reason)
             return {'CANCELLED'}
 
         status = check_asset_cache_status(prefs)
@@ -110,6 +123,17 @@ class MOZI_OT_precompile_cache(bpy.types.Operator):
                 return {'CANCELLED'}
 
         # Asynchronous non-blocking modal execution (UI mode)
+        try:
+            task_token, task_guard = begin_cache_task(
+                prefs,
+                exclusive=True,
+                reason="Precompiling asset cache",
+                cache_dir=asset_context["cache_dir"],
+            )
+        except Exception as e:
+            self.report({'WARNING'}, str(e))
+            return {'CANCELLED'}
+
         task = AsyncTask(
             target=precompile_stack,
             kwargs={
@@ -130,15 +154,20 @@ class MOZI_OT_precompile_cache(bpy.types.Operator):
             _report_precompile_result(self, res)
 
         reporter = BlenderProgressReporter(context=context, total=100, title=title)
-        self._runner = ModalTaskRunner(
-            operator=self,
-            context=context,
-            task=task,
-            reporter=reporter,
-            on_success=on_success,
-            title=title,
-        )
-        return self._runner.start()
+        try:
+            self._runner = ModalTaskRunner(
+                operator=self,
+                context=context,
+                task=task,
+                reporter=reporter,
+                on_success=on_success,
+                title=title,
+            )
+            self._runner.on_cleanup = lambda: end_cache_task(task_token, task_guard)
+            return self._runner.start()
+        except Exception:
+            end_cache_task(task_token, task_guard)
+            raise
 
     def modal(self, context, event):
         if self._runner is not None:
@@ -153,8 +182,22 @@ class MOZI_OT_clear_cache(bpy.types.Operator):
     bl_label = "Clear Precompiled Cache"
     bl_options = {"REGISTER"}
 
+    @classmethod
+    def poll(cls, context):
+        prefs = get_prefs(context)
+        blocked, lock_reason = is_cache_write_blocked(prefs)
+        if blocked:
+            if hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(lock_reason)
+            return False
+        return True
+
     def execute(self, context):
         prefs = get_prefs(context)
+        blocked, lock_reason = is_cache_write_blocked(prefs)
+        if blocked:
+            self.report({'WARNING'}, lock_reason)
+            return {'CANCELLED'}
         try:
             cleared_bytes = clear_cache(prefs) or 0
             try:

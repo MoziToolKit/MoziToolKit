@@ -299,8 +299,16 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
         )
         op_net.section = "SYSTEM"
 
+    try:
+        from ..utils.assets import get_cache_lock_state
+        cache_locked, _lock_mode, _lock_reason = get_cache_lock_state(prefs)
+    except Exception:
+        cache_locked = False
+
     cache_col = cache_box.column(align=True)
-    cache_col.prop(prefs, "cache_dir", text=tr("Cache Location"))
+    cache_path_row = cache_col.row(align=True)
+    cache_path_row.enabled = not cache_locked
+    cache_path_row.prop(prefs, "cache_dir", text=tr("Cache Location"))
     cache_col.scale_y = 0.85
     cache_col.label(text=f"{tr('Resolved Path')}: {stats['path']}")
     cache_col.label(text=tr("Extracted packs, compiled multi-layer atlases, and JSON indices persist here across restarts."))

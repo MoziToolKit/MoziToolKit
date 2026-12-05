@@ -67,6 +67,19 @@ class SyncLifecycleMixin:
         self.stop()
         self._last_error = ""
 
+        try:
+            from ..assets.cache import acquire_cache_lock
+
+            self._cache_lock = acquire_cache_lock(
+                prefs=prefs,
+                exclusive=False,
+                reason="Live Sync is active",
+            )
+        except Exception as e:
+            self._last_error = str(e)
+            logger.warning("Cannot acquire asset cache lock for Live Sync: %s", e)
+            return None, None, None
+
         # The Yefira config parser trims auth tokens (RFC v3.1 §4.1).
         clean_token = (auth_token or "").strip() or None
 
@@ -325,6 +338,7 @@ class SyncLifecycleMixin:
             self._is_active = False
             self._is_connected = False
             self._connection_status = "DISCONNECTED"
+            self._release_cache_lock()
             return False
 
     def start_with_cache(
@@ -459,6 +473,7 @@ class SyncLifecycleMixin:
             self._is_active = False
             self._is_connected = False
             self._connection_status = "DISCONNECTED"
+            self._release_cache_lock()
             return False
 
     def connect_auto(
@@ -561,6 +576,7 @@ class SyncLifecycleMixin:
             self._is_active = False
             self._is_connected = False
             self._connection_status = "DISCONNECTED"
+            self._release_cache_lock()
             return False
 
     def check_and_reload_dirty_cache(

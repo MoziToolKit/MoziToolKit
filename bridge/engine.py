@@ -31,7 +31,9 @@ _dna_api_error: Optional[str] = None
 # v4: added `MesherConfig.allow_network` to gate outbound HTTP skin requests.
 # v5: replaced `MesherConfig.weld_vertices` with `weld_mode` ("manifold" | "per_vertex" | "none").
 # v9: replaced multi-call `evaluate_cache_status` with canonical `evaluate_stack_readiness`.
-REQUIRED_API_VERSION = 9
+# v10: added `CacheLockGuard`, `acquire_cache_lock`, and `cache_lock_status`; `clear_cache_dir`
+#      and `precompile_all_assets` enforce active cache locks.
+REQUIRED_API_VERSION = 10
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 

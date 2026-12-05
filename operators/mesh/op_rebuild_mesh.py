@@ -29,10 +29,13 @@ from ...bridge.sync import get_sync_bridge_session
 from ...bridge.assets import check_cache_dirty, invalidate_asset_cache_memory
 from ...utils.materials.builder.atlas_refresh import reload_atlas_images
 from ...utils.assets import (
+    begin_cache_task,
     can_execute_asset_pipeline,
-    prepare_asset_context,
     check_asset_cache_status,
+    end_cache_task,
     ensure_pipeline_assets_ready_sync,
+    is_cache_read_blocked,
+    prepare_asset_context,
     run_task_with_asset_guard,
     snapshot_pack_config,
 )
@@ -574,13 +577,37 @@ def _launch_cloud_rebuild(
         )
 
     if not getattr(operator, "run_async", True):
+        task_token = None
+        task_guard = None
         try:
+            cache_dir_arg = (ctx_data.get("asset_context") or {}).get("cache_dir")
+            task_token, task_guard = begin_cache_task(
+                prefs,
+                exclusive=False,
+                reason="Rebuilding voxel mesh",
+                cache_dir=cache_dir_arg,
+            )
             res = do_cloud_rebuild()
             on_cloud_success(res)
             return {"FINISHED"}
         except Exception as e:
             operator.report({"ERROR"}, f"Remeshing failed: {e}")
             return {"CANCELLED"}
+        finally:
+            end_cache_task(task_token, task_guard)
+
+    cache_dir_arg = (ctx_data.get("asset_context") or {}).get("cache_dir")
+    try:
+        task_token, task_guard = begin_cache_task(
+            prefs,
+            exclusive=False,
+            reason="Rebuilding voxel mesh",
+            cache_dir=cache_dir_arg,
+            acquire_native=not bool(ctx_data.get("deferred_precompile")),
+        )
+    except Exception as e:
+        operator.report({"WARNING"}, str(e))
+        return {"CANCELLED"}
 
     task = AsyncTask(
         target=run_task_with_asset_guard,
@@ -593,15 +620,20 @@ def _launch_cloud_rebuild(
         },
     )
     reporter = BlenderProgressReporter(context=context, total=100, title="Rebuilding Voxel Mesh")
-    operator._runner = ModalTaskRunner(
-        operator=operator,
-        context=context,
-        task=task,
-        reporter=reporter,
-        on_success=on_cloud_success,
-        title="Rebuilding Voxel Mesh",
-    )
-    return operator._runner.start()
+    try:
+        operator._runner = ModalTaskRunner(
+            operator=operator,
+            context=context,
+            task=task,
+            reporter=reporter,
+            on_success=on_cloud_success,
+            title="Rebuilding Voxel Mesh",
+        )
+        operator._runner.on_cleanup = lambda: end_cache_task(task_token, task_guard)
+        return operator._runner.start()
+    except Exception:
+        end_cache_task(task_token, task_guard)
+        raise
 
 
 @register_menu_item(views=["object", "mesh"], label="Rebuild Voxel Mesh")
@@ -669,6 +701,11 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
             if hasattr(cls, "poll_message_set"):
                 cls.poll_message_set(reason)
             return False
+        blocked, lock_reason = is_cache_read_blocked(prefs)
+        if blocked:
+            if hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(lock_reason)
+            return False
 
         if source_type == "SYNC":
             if _live_session_matches_container(context, root_container, get_session_fn=get_sync_bridge_session):
@@ -700,6 +737,10 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
             can_run, reason = can_execute_asset_pipeline(prefs)
             if not can_run:
                 self.report({"WARNING"}, reason)
+                return {"CANCELLED"}
+            blocked, lock_reason = is_cache_read_blocked(prefs)
+            if blocked:
+                self.report({"WARNING"}, lock_reason)
                 return {"CANCELLED"}
 
         status = check_asset_cache_status(prefs)

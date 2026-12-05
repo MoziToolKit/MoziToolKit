@@ -31,6 +31,28 @@ from ...utils.assets.pack_probe import (
 from ...utils.assets.pack_order import reorder_resource_packs_by_tier
 
 
+def _check_pack_edit_allowed(context) -> tuple[bool, str]:
+    """Blocks pack stack / instance edits while cache is locked by Live Sync, meshing, or precompile."""
+    prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
+    if prefs is None:
+        return True, ""
+    try:
+        from ...utils.assets import is_cache_write_blocked
+
+        blocked, reason = is_cache_write_blocked(prefs)
+        if blocked:
+            return False, reason
+    except Exception:
+        pass
+    return True, ""
+
+
+def _set_poll_denied(cls, reason: str) -> bool:
+    if hasattr(cls, "poll_message_set") and reason:
+        cls.poll_message_set(reason)
+    return False
+
+
 def _get_ui_delegate(name: str, default: Any) -> Any:
     from ...bridge.prefs import resolve_extension_module
 
@@ -49,7 +71,16 @@ class MOZI_OT_pack_add(bpy.types.Operator):
     bl_label = "Add Pack or JAR"
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        return True if allowed else _set_poll_denied(cls, reason)
+
     def execute(self, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         if prefs is None:
             return {"CANCELLED"}
@@ -88,7 +119,16 @@ class MOZI_OT_pack_remove(bpy.types.Operator):
     bl_label = "Remove Pack or JAR"
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        return True if allowed else _set_poll_denied(cls, reason)
+
     def execute(self, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         if prefs is None:
             return {"CANCELLED"}
@@ -114,7 +154,16 @@ class MOZI_OT_pack_move(bpy.types.Operator):
         default="UP",
     )
 
+    @classmethod
+    def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        return True if allowed else _set_poll_denied(cls, reason)
+
     def execute(self, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         if prefs is None:
             return {"CANCELLED"}
@@ -154,7 +203,16 @@ class MOZI_OT_pack_detect(bpy.types.Operator):
     bl_description = "Inspect the selected .jar/.zip/folder content and choose its pack type automatically"
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        return True if allowed else _set_poll_denied(cls, reason)
+
     def execute(self, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         if prefs is None:
             return {"CANCELLED"}
@@ -199,8 +257,17 @@ class MOZI_OT_scan_instances(bpy.types.Operator):
     bl_description = "Scan system directories for Official, Prism, Modrinth, and CurseForge game instances"
     bl_options = {"REGISTER"}
 
+    @classmethod
+    def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        return True if allowed else _set_poll_denied(cls, reason)
+
     def execute(self, context):
         global _CACHED_DISCOVERED_INSTANCES
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         if _timers_available():
             schedule_background_instance_scan(force=True)
             self.report({'INFO'}, "Scanning local Minecraft instances in background...")
@@ -235,11 +302,24 @@ class MOZI_OT_pick_custom_instance_dir(bpy.types.Operator):
         description="Select a folder containing .minecraft, versions/, or instance.cfg",
     )
 
+    @classmethod
+    def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        return True if allowed else _set_poll_denied(cls, reason)
+
     def invoke(self, context, event):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         if not self.directory or not Path(self.directory).is_dir():
             self.report({'WARNING'}, "Please select a valid directory")
             return {'CANCELLED'}
@@ -315,11 +395,18 @@ class MOZI_OT_remove_custom_instance_dir(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            return _set_poll_denied(cls, reason)
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         curr_inst = _resolve_selected_instance(prefs)
         return bool(curr_inst is not None and getattr(curr_inst, "is_custom_added", False))
 
     def execute(self, context):
+        allowed, reason = _check_pack_edit_allowed(context)
+        if not allowed:
+            self.report({"WARNING"}, reason)
+            return {"CANCELLED"}
         prefs = _get_ui_delegate("_safe_get_prefs", _safe_get_prefs)(context)
         curr_inst = _resolve_selected_instance(prefs)
         if curr_inst is None or not getattr(curr_inst, "is_custom_added", False):

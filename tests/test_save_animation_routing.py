@@ -85,7 +85,12 @@ class TestSaveAnimationRouting(unittest.TestCase):
         def fake_runner_init(self_runner, operator, context, task, reporter, on_success, title):
             nonlocal captured_task
             captured_task = task
-            self_runner.start = lambda: {"RUNNING_MODAL"}
+            def _fake_start():
+                cb = getattr(self_runner, "on_cleanup", None)
+                if callable(cb):
+                    cb()
+                return {"RUNNING_MODAL"}
+            self_runner.start = _fake_start
 
         with patch("MoziToolKit.operators.save.op_import_save.resolve_operator_world_dir", return_value=mock_path), \
              patch("MoziToolKit.utils.system.dependencies.get_prefs", return_value=prefs), \
@@ -156,7 +161,12 @@ class TestSaveAnimationRouting(unittest.TestCase):
         def fake_runner_init(self_runner, operator, context, task, reporter, on_success, title):
             nonlocal captured_task
             captured_task = task
-            self_runner.start = lambda: {"RUNNING_MODAL"}
+            def _fake_start():
+                cb = getattr(self_runner, "on_cleanup", None)
+                if callable(cb):
+                    cb()
+                return {"RUNNING_MODAL"}
+            self_runner.start = _fake_start
 
         mock_world_dir = types.SimpleNamespace(exists=lambda: True, resolve=lambda: Path("/fake/world"))
         mock_reg = types.SimpleNamespace(get_world_dir=lambda *args: mock_world_dir)

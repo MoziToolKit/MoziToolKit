@@ -21,10 +21,13 @@ from ...bridge.save import (
     load_and_mesh_minecraft_save,
 )
 from ...utils.assets import (
+    begin_cache_task,
     can_execute_asset_pipeline,
-    prepare_asset_context,
     check_asset_cache_status,
+    end_cache_task,
     ensure_pipeline_assets_ready_sync,
+    is_cache_read_blocked,
+    prepare_asset_context,
     run_task_with_asset_guard,
 )
 from ...utils.save import (
@@ -195,6 +198,11 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             if hasattr(cls, "poll_message_set"):
                 cls.poll_message_set(reason)
             return False
+        blocked, lock_reason = is_cache_read_blocked(prefs)
+        if blocked:
+            if hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(lock_reason)
+            return False
         return True
 
     def apply_yefira_selection(self, context=None) -> bool:
@@ -362,6 +370,10 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         if not can_run:
             self.report({"WARNING"}, reason)
             return {"CANCELLED"}
+        blocked, lock_reason = is_cache_read_blocked(prefs)
+        if blocked:
+            self.report({"WARNING"}, lock_reason)
+            return {"CANCELLED"}
 
         # Asset readiness gate. Precompilation and asset loading touch bpy, so they
         # must run here on the main thread; the AsyncTask below receives only
@@ -393,9 +405,17 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
 
         # Synchronous fallback for CLI / tests when run_async is explicitly False
         if not self.run_async:
+            task_token = None
+            task_guard = None
             try:
                 from ...utils.progress import blender_progress_scope
 
+                task_token, task_guard = begin_cache_task(
+                    prefs,
+                    exclusive=False,
+                    reason=f"Importing {self.dimension}",
+                    cache_dir=asset_context.get("cache_dir"),
+                )
                 with blender_progress_scope(context, total=100, title=f"Import {self.dimension}") as reporter:
                     obj, stats = import_save_to_blender(
                         world_dir=path,
@@ -423,8 +443,21 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 logger.exception("Failed importing Minecraft world save")
                 self.report({"ERROR"}, f"Save import failed: {e}")
                 return {"CANCELLED"}
+            finally:
+                end_cache_task(task_token, task_guard)
 
         # Asynchronous non-blocking modal execution (UI mode) with asset guard
+        try:
+            task_token, task_guard = begin_cache_task(
+                prefs,
+                exclusive=False,
+                reason=f"Importing {self.dimension}",
+                cache_dir=asset_context.get("cache_dir"),
+            )
+        except Exception as e:
+            self.report({"WARNING"}, str(e))
+            return {"CANCELLED"}
+
         task = AsyncTask(
             target=run_task_with_asset_guard,
             kwargs={
@@ -496,15 +529,20 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             _report_import_result(self, self.dimension, stats)
 
         reporter = BlenderProgressReporter(context=context, total=100, title=f"Import {self.dimension}")
-        self._runner = ModalTaskRunner(
-            operator=self,
-            context=context,
-            task=task,
-            reporter=reporter,
-            on_success=on_success,
-            title=f"Import {self.dimension}",
-        )
-        return self._runner.start()
+        try:
+            self._runner = ModalTaskRunner(
+                operator=self,
+                context=context,
+                task=task,
+                reporter=reporter,
+                on_success=on_success,
+                title=f"Import {self.dimension}",
+            )
+            self._runner.on_cleanup = lambda: end_cache_task(task_token, task_guard)
+            return self._runner.start()
+        except Exception:
+            end_cache_task(task_token, task_guard)
+            raise
 
     def modal(self, context, event):
         if self._runner is not None:

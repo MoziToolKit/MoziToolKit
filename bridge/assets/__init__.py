@@ -9,12 +9,14 @@ and geometric meshing are handled entirely within libmtk.
 from __future__ import annotations
 
 from .cache import (
+    acquire_cache_lock,
     check_cache_dirty,
     ensure_atlas_textures_extracted,
     evaluate_stack_readiness,
     get_active_cache_package_path,
     get_cache_dir,
     get_cache_fingerprint,
+    get_cache_lock_status,
     get_cache_manifest,
     get_cache_timestamp,
     get_cached_texture_f32,
@@ -64,4 +66,6 @@ __all__ = [
     "get_cache_timestamp",
     "check_cache_dirty",
     "get_cache_dir",
+    "acquire_cache_lock",
+    "get_cache_lock_status",
 ]

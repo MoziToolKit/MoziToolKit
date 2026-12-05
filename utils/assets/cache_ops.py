@@ -95,6 +95,13 @@ def clear_cache(prefs=None, on_invalidate_callback=None) -> int:
     """Empties all compiled caches in the cache directory and returns the total bytes freed."""
     global _cached_cache_stats, _cached_cache_stats_path
 
+    from .guard import is_cache_write_blocked
+
+    cache_path = get_cache_dir(prefs)
+    blocked, lock_reason = is_cache_write_blocked(prefs, cache_dir=str(cache_path))
+    if blocked:
+        raise RuntimeError(lock_reason)
+
     invalidate_asset_cache_memory()
 
     if on_invalidate_callback is not None:
@@ -103,7 +110,6 @@ def clear_cache(prefs=None, on_invalidate_callback=None) -> int:
         except Exception:
             pass
 
-    cache_path = get_cache_dir(prefs)
     freed_bytes = 0
 
     from ...bridge.engine import get_libmtk

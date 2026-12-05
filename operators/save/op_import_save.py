@@ -15,10 +15,12 @@ from bpy.props import BoolProperty, EnumProperty, IntVectorProperty, StringPrope
 from bpy_extras.io_utils import ImportHelper
 
 from ...utils.materials.builder.atlas_refresh import reload_atlas_images
+from ...bridge.meshing_options import parse_region_chunks
 from ...bridge.world import prepare_world_mesh_context
 from ...bridge.save import (
     inspect_minecraft_save,
     load_and_mesh_minecraft_save,
+    start_save_region_stream,
 )
 from ...utils.assets import (
     begin_cache_task,
@@ -32,6 +34,7 @@ from ...utils.assets import (
 )
 from ...utils.save import (
     apply_imported_save_to_blender,
+    apply_streamed_save_to_blender,
     import_save_to_blender,
     load_yefira_selection,
     resolve_world_directory,
@@ -402,6 +405,8 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
 
         force_import = getattr(self, "force", False)
         unknown_strat = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE") if prefs else "FALLBACK_CUBE"
+        region_chunks_prop = getattr(self, "region_chunks", "4")
+        rc = parse_region_chunks(region_chunks_prop, default=0)
 
         # Synchronous fallback for CLI / tests when run_async is explicitly False
         if not self.run_async:
@@ -435,6 +440,8 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                         force=force_import,
                         unknown_block_strategy=unknown_strat,
                         progress_callback=reporter.on_progress,
+                        region_chunks=rc,
+                        stream_regions=False,
                     )
 
                 _report_import_result(self, self.dimension, stats)
@@ -458,42 +465,52 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             self.report({"WARNING"}, str(e))
             return {"CANCELLED"}
 
+        target_kwargs: Dict[str, Any] = {
+            "world_dir": path,
+            "dimension": self.dimension,
+            "min_block": min_c,
+            "max_block": max_c,
+            "prefs": prefs,
+            "enable_ao": self.enable_ao,
+            "mesh_fluids": self.mesh_fluids,
+            "weld_mode": self.weld_mode,
+            "origin_centered": self.origin_centered,
+            "enable_ctm": self.enable_ctm,
+            "enable_animated_textures": self.enable_animated_textures,
+            "smooth_biome_blend": getattr(self, "smooth_biome_blend", True),
+            "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", True),
+            "model_db": mesh_context["model_db"],
+            "atlas": mesh_context["atlas"],
+            "biome_resolver": mesh_context["biome_resolver"],
+            "colormaps": mesh_context.get("colormaps"),
+            "ctm_solver": mesh_context["ctm_solver"] if self.enable_ctm else None,
+            "num_threads": mesh_context["num_threads"],
+            "skin_cache_dir": mesh_context.get("skin_cache_dir"),
+            "cache_package_path": mesh_context.get("cache_package_path"),
+            "resolve_prefs": False,
+            "resolve_ctm": False,
+            "force": force_import,
+            "unknown_block_strategy": unknown_strat,
+        }
+        if rc >= 1:
+            target_func = start_save_region_stream
+            target_kwargs["region_chunks"] = rc
+            target_kwargs["include_point_cloud"] = True
+        else:
+            target_func = load_and_mesh_minecraft_save
+
         task = AsyncTask(
             target=run_task_with_asset_guard,
             kwargs={
-                "target_func": load_and_mesh_minecraft_save,
-                "target_kwargs": {
-                    "world_dir": path,
-                    "dimension": self.dimension,
-                    "min_block": min_c,
-                    "max_block": max_c,
-                    "prefs": prefs,
-                    "enable_ao": self.enable_ao,
-                    "mesh_fluids": self.mesh_fluids,
-                    "weld_mode": self.weld_mode,
-                    "origin_centered": self.origin_centered,
-                    "enable_ctm": self.enable_ctm,
-                    "enable_animated_textures": self.enable_animated_textures,
-                    "smooth_biome_blend": getattr(self, "smooth_biome_blend", True),
-                    "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", True),
-                    "model_db": mesh_context["model_db"],
-                    "atlas": mesh_context["atlas"],
-                    "biome_resolver": mesh_context["biome_resolver"],
-                    "colormaps": mesh_context.get("colormaps"),
-                    "ctm_solver": mesh_context["ctm_solver"] if self.enable_ctm else None,
-                    "num_threads": mesh_context["num_threads"],
-                    "skin_cache_dir": mesh_context.get("skin_cache_dir"),
-                    "cache_package_path": mesh_context.get("cache_package_path"),
-                    "resolve_prefs": False,
-                    "resolve_ctm": False,
-                    "force": force_import,
-                    "unknown_block_strategy": unknown_strat,
-                },
+                "target_func": target_func,
+                "target_kwargs": target_kwargs,
                 "prefs": prefs,
                 "task_title": f"Import {self.dimension}",
                 "asset_context": asset_context,
             },
         )
+
+        dim_label = self.dimension
 
         def on_success(result_tuple):
             result, did_precompile = result_tuple
@@ -502,6 +519,56 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     reload_atlas_images(prefs)
                 except Exception:
                     pass
+            if rc >= 1:
+                stream_task, meta, elapsed_ms = result
+
+                def _on_stream_done(stream_stats: Dict[str, Any]) -> None:
+                    err = stream_stats.get("error")
+                    if err:
+                        logger.error("Save region stream error for '%s': %s", dim_label, err)
+                    else:
+                        logger.info(
+                            "Completed save stream '%s' (%s): %d regions, %d faces",
+                            meta.get("level_name", ""),
+                            dim_label,
+                            int(stream_stats.get("region_count", 0)),
+                            int(stream_stats.get("face_count", 0)),
+                        )
+
+                obj, stats = apply_streamed_save_to_blender(
+                    stream_task=stream_task,
+                    meta=meta,
+                    elapsed_ms=elapsed_ms,
+                    world_dir=path,
+                    dimension=dim_label,
+                    min_block=min_c,
+                    max_block=max_c,
+                    context=context,
+                    prefs=prefs,
+                    origin_centered=self.origin_centered,
+                    enable_ao=self.enable_ao,
+                    mesh_fluids=self.mesh_fluids,
+                    weld_mode=self.weld_mode,
+                    enable_ctm=self.enable_ctm,
+                    enable_animated_textures=self.enable_animated_textures,
+                    smooth_biome_blend=self.smooth_biome_blend,
+                    enable_greedy_meshing=self.enable_greedy_meshing,
+                    atlas=mesh_context.get("atlas"),
+                    colormaps=mesh_context.get("colormaps"),
+                    models=mesh_context.get("model_db"),
+                    region_chunks=rc,
+                    stream_regions=True,
+                    on_complete=_on_stream_done,
+                )
+                if stats.get("streaming"):
+                    self.report(
+                        {"INFO"},
+                        f"Streaming '{stats['level_name']}' ({dim_label}) across {stats['region_count']} regions...",
+                    )
+                else:
+                    _report_import_result(self, dim_label, stats)
+                return
+
             mesh_data, meta, storage, elapsed_ms = result
             obj, stats = apply_imported_save_to_blender(
                 mesh_data=mesh_data,
@@ -509,7 +576,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 storage=storage,
                 elapsed_ms=elapsed_ms,
                 world_dir=path,
-                dimension=self.dimension,
+                dimension=dim_label,
                 min_block=min_c,
                 max_block=max_c,
                 context=context,
@@ -524,9 +591,9 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 enable_greedy_meshing=self.enable_greedy_meshing,
                 atlas=mesh_context.get("atlas"),
                 models=mesh_context.get("model_db"),
-                region_chunks=getattr(self, "region_chunks", "4"),
+                region_chunks=rc,
             )
-            _report_import_result(self, self.dimension, stats)
+            _report_import_result(self, dim_label, stats)
 
         reporter = BlenderProgressReporter(context=context, total=100, title=f"Import {self.dimension}")
         try:

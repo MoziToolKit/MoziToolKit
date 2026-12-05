@@ -88,7 +88,8 @@ def _resolve_unique_save_container_name(base_name: str, bpy_module: Any) -> str:
     return f"{base_name}_{idx:02d}"
 
 
-def apply_imported_save_to_blender(
+def _apply_save_assembly(
+    *,
     mesh_data: Any,
     meta: Dict[str, Any],
     storage: Any,
@@ -115,15 +116,9 @@ def apply_imported_save_to_blender(
     models: Optional[Any] = None,
     region_chunks: Any = "0",
     stream_regions: bool = True,
+    stream_task: Optional[Any] = None,
+    on_stream_complete: Optional[Any] = None,
 ) -> Tuple[Any, Dict[str, Any]]:
-    """
-    Main-thread Blender scene injector for pre-meshed Minecraft save geometry.
-    Adheres to the Unified World Empty Container architecture:
-      Container Root (Empty, mtk:is_container=True, mtk:container_type="SAVE")
-      ├── World Mesh (Mesh, <Container>_Mesh)
-      └── Point Cloud (Mesh, <Container>_VoxelCloud, hidden by default)
-    """
-
     if context is None:
         context = bpy.context
 
@@ -193,11 +188,11 @@ def apply_imported_save_to_blender(
         "mtk_last_refreshed": float(now_ts),
     }
 
-    if dynamic_entity_atlases is None:
+    if dynamic_entity_atlases is None and mesh_data is not None:
         dynamic_entity_atlases = resolve_dynamic_entity_atlases(mesh_data)
 
     def mat_binder(m_obj: Any) -> Any:
-        used_chunk_ids = mesh_data.used_materials() if hasattr(mesh_data, "used_materials") else None
+        used_chunk_ids = mesh_data.used_materials() if (mesh_data is not None and hasattr(mesh_data, "used_materials")) else None
         ensure_world_materials(
             m_obj,
             prefs=prefs,
@@ -205,7 +200,7 @@ def apply_imported_save_to_blender(
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dynamic_entity_atlases,
             clean_unused_slots=True,
-            material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False),
+            material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False) if mesh_data is not None else False,
         )
 
     save_bounds = (
@@ -216,6 +211,24 @@ def apply_imported_save_to_blender(
         max_block[1] - min_block[1] + 1,
         max_block[2] - min_block[2] + 1,
     )
+
+    def _sync_save_props_on_targets(targets: List[Any]) -> None:
+        for target in targets:
+            sanitize_save_privacy(target)
+        try:
+            from ...operators.save.properties import sync_save_properties_from_object
+            for target in targets:
+                if target and hasattr(target, "mozi_save"):
+                    sync_save_properties_from_object(target.mozi_save, target)
+        except Exception:
+            pass
+
+    def _handle_stream_done(stream_stats: Dict[str, Any]) -> None:
+        targets = [root_obj] + list(stream_stats.get("mesh_objects") or ())
+        _sync_save_props_on_targets(targets)
+        if on_stream_complete is not None:
+            on_stream_complete(stream_stats)
+
     req = VoxelWorldAssemblyRequest(
         container_type="SAVE",
         root_name=container_name,
@@ -223,6 +236,7 @@ def apply_imported_save_to_blender(
         storage=storage,
         container_id=save_uuid,
         atlas=atlas,
+        colormaps=colormaps,
         dynamic_entity_atlases=dynamic_entity_atlases,
         origin_centered=origin_centered,
         bounds=save_bounds,
@@ -238,24 +252,34 @@ def apply_imported_save_to_blender(
         metadata_props=metadata_props,
         region_chunks=rc,
         stream_regions=bool(stream_regions and rc >= 1),
+        stream_task=stream_task,
+        on_stream_complete=_handle_stream_done if (rc >= 1) else on_stream_complete,
     )
 
     res = assemble_voxel_world(req)
     root_obj = res["root_obj"]
     mesh_obj = res["mesh_obj"]
+    mesh_objects = list(res.get("mesh_objects") or ([mesh_obj] if mesh_obj else []))
     cloud_obj = res["cloud_obj"]
+    cloud_objects = list(res.get("cloud_objects") or ([cloud_obj] if cloud_obj else []))
     inject_ms = res["inject_ms"]
     materials_ms = res["materials_ms"]
     cloud_ms = res["cloud_ms"]
     host_ms = res["host_ms"]
 
     b_mesh = getattr(mesh_obj, "data", None)
-    cloud_count = len(cloud_obj.data.vertices) if cloud_obj and hasattr(cloud_obj, "data") and hasattr(cloud_obj.data, "vertices") else 0
-    used_chunk_ids = mesh_data.used_materials() if hasattr(mesh_data, "used_materials") else None
+    cloud_count = sum(
+        len(c.data.vertices)
+        for c in cloud_objects
+        if c is not None and getattr(c, "data", None) is not None and hasattr(c.data, "vertices")
+    )
+    used_chunk_ids = mesh_data.used_materials() if (mesh_data is not None and hasattr(mesh_data, "used_materials")) else None
 
     # Profiling & Diagnostics
     append_stage_to_last_profile(
-        "blender_mesh_injection", inject_ms, getattr(mesh_data, "vertex_count", None)
+        "blender_mesh_injection",
+        inject_ms,
+        getattr(mesh_data, "vertex_count", None) if mesh_data is not None else res.get("vertex_count"),
     )
     append_stage_to_last_profile(
         "blender_material_binding",
@@ -265,20 +289,10 @@ def apply_imported_save_to_blender(
     if cloud_obj is not None:
         append_stage_to_last_profile("blender_voxel_cloud_sync", cloud_ms, cloud_count)
 
-    # Privacy sanitization
-    for target in (root_obj, mesh_obj):
-        sanitize_save_privacy(target)
+    _sync_save_props_on_targets([root_obj] + mesh_objects)
 
-    # Initialize MoziSaveProperties on root container if available
-    try:
-        from ...operators.save.properties import sync_save_properties_from_object
-        if root_obj and hasattr(root_obj, "mozi_save"):
-            sync_save_properties_from_object(root_obj.mozi_save, root_obj)
-        if mesh_obj and hasattr(mesh_obj, "mozi_save"):
-            sync_save_properties_from_object(mesh_obj.mozi_save, mesh_obj)
-    except Exception:
-        pass
-
+    vert_count = int(res.get("vertex_count") or (len(b_mesh.vertices) if b_mesh and hasattr(b_mesh, "vertices") else 0))
+    face_count = int(res.get("face_count") or (len(b_mesh.polygons) if b_mesh and hasattr(b_mesh, "polygons") else 0))
     mesh_child_name = getattr(mesh_obj, "name", f"{container_name}_Mesh")
     stats = {
         "object_name": getattr(root_obj, "name", base_container_name),
@@ -289,16 +303,143 @@ def apply_imported_save_to_blender(
         "version_name": meta["version_name"],
         "data_version": meta["data_version"],
         "is_pre_flattening": bool(meta.get("is_pre_flattening", int(meta.get("data_version", 0)) < 1451)),
-        "vertex_count": len(b_mesh.vertices) if b_mesh and hasattr(b_mesh, "vertices") else 0,
-        "polygon_count": len(b_mesh.polygons) if b_mesh and hasattr(b_mesh, "polygons") else 0,
+        "vertex_count": vert_count,
+        "polygon_count": face_count,
         "voxel_count": cloud_count,
+        "region_count": int(res.get("region_count", len(mesh_objects))),
         "elapsed_ms": round(elapsed_ms, 2),
         "host_ms": round(host_ms, 2),
         "total_ms": round(elapsed_ms + host_ms, 2),
         "save_uuid": save_uuid,
+        "streaming": bool(res.get("streaming", False)),
+        "stream_session": res.get("stream_session"),
     }
 
     return root_obj, stats
+
+
+def apply_imported_save_to_blender(
+    mesh_data: Any,
+    meta: Dict[str, Any],
+    storage: Any,
+    elapsed_ms: float,
+    world_dir: str | Path,
+    dimension: str = "overworld",
+    min_block: Tuple[int, int, int] = (-64, -64, -64),
+    max_block: Tuple[int, int, int] = (64, 320, 64),
+    context: Optional[Any] = None,
+    prefs=None,
+    atlas: Optional[Any] = None,
+    origin_centered: bool = True,
+    reuse_existing: bool = False,
+    enable_ao: bool = True,
+    mesh_fluids: bool = True,
+    weld_mode: str = "manifold",
+    target_root: Optional[Any] = None,
+    enable_ctm: bool = True,
+    enable_animated_textures: bool = True,
+    smooth_biome_blend: bool = True,
+    enable_greedy_meshing: bool = True,
+    dynamic_entity_atlases: Optional[Any] = None,
+    colormaps: Optional[Any] = None,
+    models: Optional[Any] = None,
+    region_chunks: Any = "0",
+    stream_regions: bool = True,
+) -> Tuple[Any, Dict[str, Any]]:
+    """
+    Main-thread Blender scene injector for pre-meshed Minecraft save geometry.
+    Adheres to the Unified World Empty Container architecture:
+      Container Root (Empty, mtk:is_container=True, mtk:container_type="SAVE")
+      ├── World Mesh (Mesh, <Container>_Mesh)
+      └── Point Cloud (Mesh, <Container>_VoxelCloud, hidden by default)
+    """
+    return _apply_save_assembly(
+        mesh_data=mesh_data,
+        meta=meta,
+        storage=storage,
+        elapsed_ms=elapsed_ms,
+        world_dir=world_dir,
+        dimension=dimension,
+        min_block=min_block,
+        max_block=max_block,
+        context=context,
+        prefs=prefs,
+        atlas=atlas,
+        origin_centered=origin_centered,
+        reuse_existing=reuse_existing,
+        enable_ao=enable_ao,
+        mesh_fluids=mesh_fluids,
+        weld_mode=weld_mode,
+        target_root=target_root,
+        enable_ctm=enable_ctm,
+        enable_animated_textures=enable_animated_textures,
+        smooth_biome_blend=smooth_biome_blend,
+        enable_greedy_meshing=enable_greedy_meshing,
+        dynamic_entity_atlases=dynamic_entity_atlases,
+        colormaps=colormaps,
+        models=models,
+        region_chunks=region_chunks,
+        stream_regions=stream_regions,
+    )
+
+
+def apply_streamed_save_to_blender(
+    stream_task: Any,
+    meta: Dict[str, Any],
+    elapsed_ms: float,
+    world_dir: str | Path,
+    dimension: str = "overworld",
+    min_block: Tuple[int, int, int] = (-64, -64, -64),
+    max_block: Tuple[int, int, int] = (64, 320, 64),
+    context: Optional[Any] = None,
+    prefs=None,
+    atlas: Optional[Any] = None,
+    origin_centered: bool = True,
+    reuse_existing: bool = False,
+    enable_ao: bool = True,
+    mesh_fluids: bool = True,
+    weld_mode: str = "manifold",
+    target_root: Optional[Any] = None,
+    enable_ctm: bool = True,
+    enable_animated_textures: bool = True,
+    smooth_biome_blend: bool = True,
+    enable_greedy_meshing: bool = True,
+    colormaps: Optional[Any] = None,
+    models: Optional[Any] = None,
+    region_chunks: Any = "4",
+    stream_regions: bool = True,
+    on_complete: Optional[Any] = None,
+) -> Tuple[Any, Dict[str, Any]]:
+    """Main-thread Blender injector consuming a rolling-context `RegionStreamTask`."""
+    return _apply_save_assembly(
+        mesh_data=None,
+        meta=meta,
+        storage=None,
+        elapsed_ms=elapsed_ms,
+        world_dir=world_dir,
+        dimension=dimension,
+        min_block=min_block,
+        max_block=max_block,
+        context=context,
+        prefs=prefs,
+        atlas=atlas,
+        origin_centered=origin_centered,
+        reuse_existing=reuse_existing,
+        enable_ao=enable_ao,
+        mesh_fluids=mesh_fluids,
+        weld_mode=weld_mode,
+        target_root=target_root,
+        enable_ctm=enable_ctm,
+        enable_animated_textures=enable_animated_textures,
+        smooth_biome_blend=smooth_biome_blend,
+        enable_greedy_meshing=enable_greedy_meshing,
+        colormaps=colormaps,
+        models=models,
+        region_chunks=region_chunks,
+        stream_regions=stream_regions,
+        stream_task=stream_task,
+        on_stream_complete=on_complete,
+    )
 
 
 def import_save_to_blender(
@@ -323,13 +464,18 @@ def import_save_to_blender(
     enable_greedy_meshing: Optional[bool] = None,
     force: bool = False,
     unknown_block_strategy: Optional[str] = None,
+    region_chunks: Any = "0",
+    stream_regions: bool = True,
 ) -> Tuple[Any, Dict[str, Any]]:
     """
-    Full synchronous end-to-end Minecraft save importer pipeline for Blender:
-    1. Loads and meshes voxel selection via bridge.save.load_and_mesh_minecraft_save
-    2. Injects geometry, binds materials, creates companion point cloud via apply_imported_save_to_blender.
+    Full end-to-end Minecraft save importer pipeline for Blender:
+    - When `region_chunks >= 1`: uses rolling-context `.mca` streaming via
+      `bridge.save.start_save_region_stream` + `apply_streamed_save_to_blender`.
+    - When `region_chunks == 0`: uses monolithic `load_and_mesh_minecraft_save`
+      + `apply_imported_save_to_blender`.
     """
-    from ...bridge.save import load_and_mesh_minecraft_save
+    from ...bridge.meshing_options import parse_region_chunks
+    from ...bridge.save import load_and_mesh_minecraft_save, start_save_region_stream
 
     anim_tex_enabled = enable_animated_textures
     if anim_tex_enabled is None:
@@ -366,6 +512,56 @@ def import_save_to_blender(
         sync_system_proxies()
     except Exception:
         pass
+
+    rc = parse_region_chunks(region_chunks, default=0)
+    if rc >= 1:
+        stream_task, meta, elapsed_ms = start_save_region_stream(
+            world_dir=world_dir,
+            dimension=dimension,
+            min_block=min_block,
+            max_block=max_block,
+            region_chunks=rc,
+            include_point_cloud=True,
+            prefs=prefs,
+            model_db=model_db,
+            atlas=atlas,
+            biome_resolver=biome_resolver,
+            enable_ao=enable_ao,
+            mesh_fluids=mesh_fluids,
+            weld_mode=weld_mode,
+            origin_centered=origin_centered,
+            enable_ctm=enable_ctm,
+            enable_animated_textures=anim_tex_enabled,
+            smooth_biome_blend=smooth_blend_enabled,
+            enable_greedy_meshing=greedy_enabled,
+            skin_cache_dir=skin_cache_dir,
+            force=force,
+            unknown_block_strategy=unknown_block_strategy,
+        )
+        return apply_streamed_save_to_blender(
+            stream_task=stream_task,
+            meta=meta,
+            elapsed_ms=elapsed_ms,
+            world_dir=world_dir,
+            dimension=dimension,
+            min_block=min_block,
+            max_block=max_block,
+            context=context,
+            prefs=prefs,
+            atlas=atlas,
+            origin_centered=origin_centered,
+            reuse_existing=reuse_existing,
+            enable_ao=enable_ao,
+            mesh_fluids=mesh_fluids,
+            weld_mode=weld_mode,
+            enable_ctm=enable_ctm,
+            enable_animated_textures=anim_tex_enabled,
+            smooth_biome_blend=smooth_blend_enabled,
+            enable_greedy_meshing=greedy_enabled,
+            models=model_db,
+            region_chunks=rc,
+            stream_regions=stream_regions,
+        )
 
     mesh_data, meta, storage, elapsed_ms = load_and_mesh_minecraft_save(
         world_dir=world_dir,
@@ -411,11 +607,14 @@ def import_save_to_blender(
         enable_animated_textures=anim_tex_enabled,
         smooth_biome_blend=smooth_blend_enabled,
         enable_greedy_meshing=greedy_enabled,
+        region_chunks=rc,
+        stream_regions=stream_regions,
     )
 
 
 __all__ = [
     "apply_imported_save_to_blender",
+    "apply_streamed_save_to_blender",
     "import_save_to_blender",
     "sanitize_save_privacy",
     "_stamp_save_mesh_origin",

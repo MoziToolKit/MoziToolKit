@@ -137,8 +137,12 @@ class RegionStreamSession:
                 pass
             self._reporter = None
 
-        # Prune stale regions not present in the completed stream
-        if not self.cancelled:
+        stream_error = getattr(self.stream_task, "error", None)
+        if stream_error:
+            logger.error("RegionStreamTask failed for '%s': %s", self.root_name, stream_error)
+
+        # Prune stale regions not present in the completed stream (skip mesh prune if worker errored)
+        if not self.cancelled and not stream_error:
             prune_stale_regions(
                 self.root,
                 self.seen_coords,
@@ -160,6 +164,7 @@ class RegionStreamSession:
             "materials_ms": self.materials_ms,
             "total_ms": (time.perf_counter() - self.t_start) * 1000.0,
             "cancelled": self.cancelled,
+            "error": stream_error,
         }
         if self.on_complete is not None:
             try:
@@ -276,7 +281,10 @@ class RegionStreamSession:
                 if item is None:
                     break
                 self._ingest_item(item)
-        return self._finalize()
+        stats = self._finalize()
+        if stats.get("error"):
+            raise RuntimeError(str(stats["error"]))
+        return stats
 
     def cancel(self) -> None:
         """Cancels active streaming and stops the background Rust worker."""
@@ -294,6 +302,7 @@ def start_region_stream(
     voxel_world: Any,
     region_chunks: int,
     *,
+    stream_task: Optional[Any] = None,
     center_chunk: Optional[Tuple[int, int]] = None,
     sync_point_cloud: bool = True,
     buffer_capacity: int = 4,
@@ -301,19 +310,21 @@ def start_region_stream(
     **kwargs: Any,
 ) -> Dict[str, Any]:
     """
-    Canonical SSOT entry point to stream regions from any `VoxelWorld` into `root`.
+    Canonical SSOT entry point to stream regions from any `VoxelWorld` or pre-created
+    `RegionStreamTask` into `root`.
 
     - When `progressive=True` (interactive Blender UI): registers a 12ms frame-budgeted timer
       and returns immediately with `{"streaming": True, "session": session, ...}`.
     - When `progressive=False` (headless / tests / `run_async=False`): drains synchronously
       and returns the finalized stats dict.
     """
-    stream_task = voxel_world.start_region_stream(
-        int(region_chunks),
-        center_chunk=center_chunk,
-        include_point_cloud=sync_point_cloud,
-        buffer_capacity=buffer_capacity,
-    )
+    if stream_task is None:
+        stream_task = voxel_world.start_region_stream(
+            int(region_chunks),
+            center_chunk=center_chunk,
+            include_point_cloud=sync_point_cloud,
+            buffer_capacity=buffer_capacity,
+        )
     session = RegionStreamSession(
         root,
         stream_task,

@@ -150,6 +150,11 @@ class SyncBridgeSession(SyncLifecycleMixin):
             return int(self._session.rebuild_sections_only())
         return 0
 
+    def clear_section_mesh_cache(self) -> None:
+        """Clears cached section meshes so subsequent region streams use rolling context."""
+        if self._session is not None and hasattr(self._session, "clear_section_mesh_cache"):
+            self._session.clear_section_mesh_cache()
+
     def active_regions(self, region_chunks: int, center_chunk=None):
         """Lists active `(rx, rz)` region coordinates from the native LiveSyncSession."""
         if self._session is not None and hasattr(self._session, "active_regions"):

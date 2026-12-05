@@ -130,6 +130,7 @@ def mesh_voxel_storage(
     smooth_biome_blend: Optional[bool] = None,
     enable_greedy_meshing: Optional[bool] = None,
     sections_only: bool = False,
+    defer_meshing: bool = False,
 ) -> Tuple[Any, float]:
     """
     Meshes a VoxelStorage volume with full model resolution, atlas UV remapping,
@@ -285,7 +286,10 @@ def mesh_voxel_storage(
             _WORLD_SESSIONS[world_session_key] = _WORLD_SESSIONS.pop(world_session_key)
             dirty_count = cached_world.sync_from_storage(storage)
             if sections_only:
-                if dirty_count > 0:
+                if defer_meshing:
+                    if dirty_count > 0 and hasattr(cached_world, "clear_section_mesh_cache"):
+                        cached_world.clear_section_mesh_cache()
+                elif dirty_count > 0:
                     if progress_callback is not None:
                         from ..progress import wrap_progress_callback
                         cached_world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
@@ -338,11 +342,12 @@ def mesh_voxel_storage(
                 "config_signature": config_signature,
             }
             if sections_only:
-                if progress_callback is not None:
-                    from ..progress import wrap_progress_callback
-                    cached_world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
-                else:
-                    cached_world.rebuild_sections_only()
+                if not defer_meshing:
+                    if progress_callback is not None:
+                        from ..progress import wrap_progress_callback
+                        cached_world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
+                    else:
+                        cached_world.rebuild_sections_only()
                 mesh_data = None
             elif progress_callback is not None:
                 from ..progress import wrap_progress_callback
@@ -364,11 +369,12 @@ def mesh_voxel_storage(
             except Exception:
                 pass
         if sections_only:
-            if progress_callback is not None:
-                from ..progress import wrap_progress_callback
-                world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
-            else:
-                world.rebuild_sections_only()
+            if not defer_meshing:
+                if progress_callback is not None:
+                    from ..progress import wrap_progress_callback
+                    world.rebuild_sections_only(callback=wrap_progress_callback(progress_callback))
+                else:
+                    world.rebuild_sections_only()
             mesh_data = None
         elif progress_callback is not None:
             from ..progress import wrap_progress_callback

@@ -108,6 +108,7 @@ class VoxelWorldAssemblyRequest:
     metadata_props: Dict[str, Any] = field(default_factory=dict)
     region_chunks: int = 0
     voxel_world: Optional[Any] = None
+    stream_task: Optional[Any] = None
     stream_regions: bool = False
     region_material_binder: Optional[Callable[[Any, Any], Any]] = None
     on_stream_complete: Optional[Callable[[Dict[str, Any]], None]] = None
@@ -275,7 +276,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
         from .streamer import start_region_stream
 
         voxel_world = req.voxel_world
-        if voxel_world is None and req.storage is not None:
+        if req.stream_task is None and voxel_world is None and req.storage is not None:
             from ...bridge.world.mesher import mesh_voxel_storage
 
             mp = req.metadata_props or {}
@@ -293,11 +294,14 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                 smooth_biome_blend=bool(mp.get("mtk_smooth_biome_blend", True)),
                 enable_greedy_meshing=bool(mp.get("mtk_enable_greedy_meshing", True)),
                 sections_only=True,
+                defer_meshing=True,
                 resolve_prefs=(req.package_reader is None),
                 resolve_ctm=(req.package_reader is None and bool(mp.get("mtk_enable_ctm", True))),
             )
 
-        if voxel_world is not None and hasattr(voxel_world, "start_region_stream"):
+        if req.stream_task is not None or (
+            voxel_world is not None and hasattr(voxel_world, "start_region_stream")
+        ):
             safe_set_custom_prop(root_obj, "mtk_region_chunks", str(req.region_chunks))
             for k, v in req.metadata_props.items():
                 safe_set_custom_prop(root_obj, k, v)
@@ -331,6 +335,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                 root_obj,
                 voxel_world,
                 req.region_chunks,
+                stream_task=req.stream_task,
                 center_chunk=req.center_chunk,
                 sync_point_cloud=req.sync_point_cloud,
                 progressive=req.stream_regions,

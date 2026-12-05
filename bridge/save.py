@@ -47,11 +47,28 @@ def inspect_minecraft_save(path: str | Path) -> Dict[str, Any]:
     }
 
 
-def load_and_mesh_minecraft_save(
+def _level_meta_to_dict(level_meta: Any) -> Dict[str, Any]:
+    return {
+        "level_name": level_meta.level_name,
+        "version_name": level_meta.version_name,
+        "data_version": level_meta.data_version,
+        "spawn": level_meta.spawn,
+        "time": level_meta.time,
+        "day_time": level_meta.day_time,
+        "hardcore": level_meta.hardcore,
+        "game_type": level_meta.game_type,
+        "dimensions": level_meta.dimensions,
+        "is_pre_flattening": level_meta.is_pre_flattening,
+    }
+
+
+def _resolve_save_call_kwargs(
+    mtk: Any,
+    *,
     world_dir: str | Path,
-    dimension: str = "overworld",
-    min_block: Tuple[int, int, int] = (-64, -64, -64),
-    max_block: Tuple[int, int, int] = (64, 320, 64),
+    dimension: str,
+    min_block: Tuple[int, int, int],
+    max_block: Tuple[int, int, int],
     prefs=None,
     model_db: Optional[Any] = None,
     atlas: Optional[Any] = None,
@@ -61,7 +78,6 @@ def load_and_mesh_minecraft_save(
     weld_mode: str = "manifold",
     origin_centered: bool = True,
     num_threads: Optional[int] = None,
-    progress_callback: Optional[Any] = None,
     enable_ctm: bool = True,
     enable_animated_textures: Optional[bool] = None,
     ctm_solver: Optional[Any] = None,
@@ -74,12 +90,7 @@ def load_and_mesh_minecraft_save(
     unknown_block_strategy: Optional[str] = None,
     smooth_biome_blend: Optional[bool] = None,
     enable_greedy_meshing: Optional[bool] = None,
-) -> Tuple[Any, Dict[str, Any], Any, float]:
-    """
-    Directly streams and meshes a bounded 3D selection from an Anvil save.
-    Returns (mesh_data, level_meta_dict, storage, elapsed_ms).
-    """
-    mtk = require_libmtk("load_and_mesh_minecraft_save")
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     target_path = str(Path(world_dir).resolve())
 
     # Auto-resolve pipeline assets if not supplied. AsyncTask callers pass all
@@ -89,6 +100,9 @@ def load_and_mesh_minecraft_save(
         model_db = model_db or cached_mdb
         atlas = atlas or cached_atlas
         biome_resolver = biome_resolver or cached_resolver
+
+    if resolve_prefs and colormaps is None:
+        colormaps = get_world_pipeline_colormaps(prefs)
 
     if resolve_prefs and cache_package_path is None:
         from .assets import get_active_cache_package_path
@@ -146,23 +160,6 @@ def load_and_mesh_minecraft_save(
         unknown_block_strategy=unknown_block_strategy,
     )
 
-    wrapped_cb = None
-    if progress_callback is not None:
-        from .progress import wrap_progress_callback
-        wrapped_cb = wrap_progress_callback(progress_callback)
-
-    t0 = time.perf_counter()
-    call_kwargs: Dict[str, Any] = {
-        "world_dir": target_path,
-        "dimension": dimension,
-        "min_block": min_block,
-        "max_block": max_block,
-        "config": config,
-        "model_db": model_db,
-        "num_threads": num_threads,
-        "callback": wrapped_cb,
-        "force": force,
-    }
     if skin_cache_dir is None:
         try:
             from .assets import get_cache_dir
@@ -172,38 +169,205 @@ def load_and_mesh_minecraft_save(
         except Exception as e:
             logger.debug("Failed configuring skin cache dir in save bridge: %s", e)
 
+    call_kwargs: Dict[str, Any] = {
+        "world_dir": target_path,
+        "dimension": dimension,
+        "min_block": min_block,
+        "max_block": max_block,
+        "config": config,
+        "model_db": model_db,
+        "num_threads": num_threads,
+        "force": force,
+    }
     if skin_cache_dir is not None:
         call_kwargs["skin_cache_dir"] = skin_cache_dir
-
     if cache_package_path is not None:
         call_kwargs["cache_package_path"] = cache_package_path
 
+    resolved_assets = {
+        "model_db": model_db,
+        "atlas": atlas,
+        "biome_resolver": biome_resolver,
+        "colormaps": colormaps,
+    }
+    return call_kwargs, resolved_assets
+
+
+def load_and_mesh_minecraft_save(
+    world_dir: str | Path,
+    dimension: str = "overworld",
+    min_block: Tuple[int, int, int] = (-64, -64, -64),
+    max_block: Tuple[int, int, int] = (64, 320, 64),
+    prefs=None,
+    model_db: Optional[Any] = None,
+    atlas: Optional[Any] = None,
+    biome_resolver: Optional[Any] = None,
+    enable_ao: bool = True,
+    mesh_fluids: bool = True,
+    weld_mode: str = "manifold",
+    origin_centered: bool = True,
+    num_threads: Optional[int] = None,
+    progress_callback: Optional[Any] = None,
+    enable_ctm: bool = True,
+    enable_animated_textures: Optional[bool] = None,
+    ctm_solver: Optional[Any] = None,
+    skin_cache_dir: Optional[str] = None,
+    cache_package_path: Optional[str] = None,
+    resolve_prefs: bool = True,
+    resolve_ctm: bool = True,
+    colormaps: Optional[Any] = None,
+    force: bool = False,
+    unknown_block_strategy: Optional[str] = None,
+    smooth_biome_blend: Optional[bool] = None,
+    enable_greedy_meshing: Optional[bool] = None,
+) -> Tuple[Any, Dict[str, Any], Any, float]:
+    """
+    Directly streams and meshes a bounded 3D selection from an Anvil save.
+    Returns (mesh_data, level_meta_dict, storage, elapsed_ms).
+    """
+    mtk = require_libmtk("load_and_mesh_minecraft_save")
+    call_kwargs, _ = _resolve_save_call_kwargs(
+        mtk,
+        world_dir=world_dir,
+        dimension=dimension,
+        min_block=min_block,
+        max_block=max_block,
+        prefs=prefs,
+        model_db=model_db,
+        atlas=atlas,
+        biome_resolver=biome_resolver,
+        enable_ao=enable_ao,
+        mesh_fluids=mesh_fluids,
+        weld_mode=weld_mode,
+        origin_centered=origin_centered,
+        num_threads=num_threads,
+        enable_ctm=enable_ctm,
+        enable_animated_textures=enable_animated_textures,
+        ctm_solver=ctm_solver,
+        skin_cache_dir=skin_cache_dir,
+        cache_package_path=cache_package_path,
+        resolve_prefs=resolve_prefs,
+        resolve_ctm=resolve_ctm,
+        colormaps=colormaps,
+        force=force,
+        unknown_block_strategy=unknown_block_strategy,
+        smooth_biome_blend=smooth_biome_blend,
+        enable_greedy_meshing=enable_greedy_meshing,
+    )
+
+    wrapped_cb = None
+    if progress_callback is not None:
+        from .progress import wrap_progress_callback
+        wrapped_cb = wrap_progress_callback(progress_callback)
+    call_kwargs["callback"] = wrapped_cb
+
+    t0 = time.perf_counter()
     mesh_data, level_meta, storage = mtk.load_and_mesh_minecraft_save(**call_kwargs)
-    t1 = time.perf_counter()
-    elapsed_ms = (t1 - t0) * 1000.0
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     if mesh_data.profile is not None:
         from .diagnostics import record_operation_profile
 
         record_operation_profile(f"Import Save ({dimension})", mesh_data.profile)
 
-    meta_dict = {
-        "level_name": level_meta.level_name,
-        "version_name": level_meta.version_name,
-        "data_version": level_meta.data_version,
-        "spawn": level_meta.spawn,
-        "time": level_meta.time,
-        "day_time": level_meta.day_time,
-        "hardcore": level_meta.hardcore,
-        "game_type": level_meta.game_type,
-        "dimensions": level_meta.dimensions,
-        "is_pre_flattening": level_meta.is_pre_flattening,
-    }
+    return mesh_data, _level_meta_to_dict(level_meta), storage, elapsed_ms
 
-    return mesh_data, meta_dict, storage, elapsed_ms
+
+def start_save_region_stream(
+    world_dir: str | Path,
+    dimension: str = "overworld",
+    min_block: Tuple[int, int, int] = (-64, -64, -64),
+    max_block: Tuple[int, int, int] = (64, 320, 64),
+    region_chunks: int = 4,
+    center_chunk: Optional[Tuple[int, int]] = None,
+    include_point_cloud: bool = True,
+    buffer_capacity: int = 4,
+    prefs=None,
+    model_db: Optional[Any] = None,
+    atlas: Optional[Any] = None,
+    biome_resolver: Optional[Any] = None,
+    enable_ao: bool = True,
+    mesh_fluids: bool = True,
+    weld_mode: str = "manifold",
+    origin_centered: bool = True,
+    num_threads: Optional[int] = None,
+    progress_callback: Optional[Any] = None,
+    enable_ctm: bool = True,
+    enable_animated_textures: Optional[bool] = None,
+    ctm_solver: Optional[Any] = None,
+    skin_cache_dir: Optional[str] = None,
+    cache_package_path: Optional[str] = None,
+    resolve_prefs: bool = True,
+    resolve_ctm: bool = True,
+    colormaps: Optional[Any] = None,
+    force: bool = False,
+    unknown_block_strategy: Optional[str] = None,
+    smooth_biome_blend: Optional[bool] = None,
+    enable_greedy_meshing: Optional[bool] = None,
+) -> Tuple[Any, Dict[str, Any], float]:
+    """
+    Starts a bounded rolling-context save region stream directly from Anvil `.mca` files
+    without loading or caching the full selection upfront.
+    Returns `(stream_task, level_meta_dict, setup_ms)`.
+    """
+    mtk = require_libmtk("start_save_region_stream")
+    call_kwargs, _ = _resolve_save_call_kwargs(
+        mtk,
+        world_dir=world_dir,
+        dimension=dimension,
+        min_block=min_block,
+        max_block=max_block,
+        prefs=prefs,
+        model_db=model_db,
+        atlas=atlas,
+        biome_resolver=biome_resolver,
+        enable_ao=enable_ao,
+        mesh_fluids=mesh_fluids,
+        weld_mode=weld_mode,
+        origin_centered=origin_centered,
+        num_threads=num_threads,
+        enable_ctm=enable_ctm,
+        enable_animated_textures=enable_animated_textures,
+        ctm_solver=ctm_solver,
+        skin_cache_dir=skin_cache_dir,
+        cache_package_path=cache_package_path,
+        resolve_prefs=resolve_prefs,
+        resolve_ctm=resolve_ctm,
+        colormaps=colormaps,
+        force=force,
+        unknown_block_strategy=unknown_block_strategy,
+        smooth_biome_blend=smooth_biome_blend,
+        enable_greedy_meshing=enable_greedy_meshing,
+    )
+    call_kwargs["region_chunks"] = int(region_chunks)
+    call_kwargs["center_chunk"] = center_chunk
+    call_kwargs["include_point_cloud"] = bool(include_point_cloud)
+    call_kwargs["buffer_capacity"] = int(buffer_capacity)
+
+    t0 = time.perf_counter()
+    stream_task, level_meta = mtk.start_save_region_stream(**call_kwargs)
+    setup_ms = (time.perf_counter() - t0) * 1000.0
+    if progress_callback is not None:
+        try:
+            from .progress import ProgressReport
+
+            total_regions = max(1, int(getattr(stream_task, "total_regions", 1)))
+            progress_callback(
+                ProgressReport(
+                    stage="stream_regions",
+                    current=0,
+                    total=total_regions,
+                    message=f"Streaming {total_regions} regions ({dimension})",
+                    percent=100.0,
+                )
+            )
+        except Exception:
+            pass
+    return stream_task, _level_meta_to_dict(level_meta), setup_ms
 
 
 __all__ = [
     "inspect_minecraft_save",
     "load_and_mesh_minecraft_save",
+    "start_save_region_stream",
 ]

@@ -119,8 +119,11 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
                     did_reload = True
             except Exception as exc:
                 logger.warning("Failed updating Live Sync meshing config during rebuild: %s", exc)
-        if region_chunks >= 1 and hasattr(session, "rebuild_sections_only"):
-            session.rebuild_sections_only()
+        if region_chunks >= 1 and hasattr(session, "start_region_stream"):
+            if hasattr(session, "clear_section_mesh_cache"):
+                session.clear_section_mesh_cache()
+            elif hasattr(session, "rebuild_sections_only"):
+                session.rebuild_sections_only()
             return session, did_reload
         mesh_data = session.get_world_mesh()
         return mesh_data, did_reload

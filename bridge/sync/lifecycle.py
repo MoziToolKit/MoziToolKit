@@ -36,17 +36,19 @@ class SyncLifecycleMixin:
         enable_ao: Optional[bool],
         mesh_fluids: Optional[bool],
         biome_resolver: Optional[Any],
-        custom_aliases: Optional[Any],
-        num_threads: Optional[int],
-        auth_token: Optional[str],
-        enable_animated_textures: Optional[bool],
-        colormaps: Optional[Any],
-        smooth_biome_blend: Optional[bool],
+        custom_aliases: Optional[Any] = None,
+        num_threads: Optional[int] = None,
+        auth_token: Optional[str] = None,
+        enable_animated_textures: Optional[bool] = None,
+        colormaps: Optional[Any] = None,
+        smooth_biome_blend: Optional[bool] = None,
         prefs: Optional[Any] = None,
         weld_mode: Optional[str] = None,
         origin_centered: Optional[bool] = None,
         enable_ctm: Optional[bool] = None,
         enable_greedy_meshing: Optional[bool] = None,
+        unknown_block_strategy: Optional[str] = None,
+        region_chunks: Optional[Any] = None,
     ) -> Tuple[Optional[Any], Optional[str], Optional[Any]]:
         sync_mod = _get_sync_mod()
         if sync_mod is not None:
@@ -95,6 +97,7 @@ class SyncLifecycleMixin:
                 "enable_ao": enable_ao,
                 "mesh_fluids": mesh_fluids,
                 "weld_mode": weld_mode,
+                "region_chunks": region_chunks,
                 "origin_centered": origin_centered,
                 "enable_ctm": enable_ctm,
                 "enable_animated_textures": enable_animated_textures,
@@ -113,11 +116,12 @@ class SyncLifecycleMixin:
                 else None
             )
 
-        unknown_block_strategy = (
-            getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
-            if prefs is not None
-            else None
-        )
+        if unknown_block_strategy is None:
+            unknown_block_strategy = (
+                getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
+                if prefs is not None
+                else None
+            )
 
         self._model_db = model_db
         self._atlas = atlas
@@ -489,6 +493,8 @@ class SyncLifecycleMixin:
         weld_mode: Optional[str] = None,
         num_threads: Optional[int] = None,
         biome_resolver: Optional[Any] = None,
+        custom_aliases: Optional[Any] = None,
+        colormaps: Optional[Any] = None,
         auth_token: Optional[str] = None,
         prefs: Optional[Any] = None,
         enable_animated_textures: Optional[bool] = None,
@@ -507,19 +513,22 @@ class SyncLifecycleMixin:
     ) -> bool:
         """Unified connect entrypoint: verifies fast-reconnect in Rust and falls back to full baseline."""
         config, clean_token, mtk = self._prepare_config(
+            url=url,
             model_db=model_db,
             atlas=atlas,
             enable_ao=enable_ao,
             mesh_fluids=mesh_fluids,
-            origin_centered=origin_centered,
-            weld_mode=weld_mode,
-            num_threads=num_threads,
             biome_resolver=biome_resolver,
+            custom_aliases=custom_aliases,
+            num_threads=num_threads,
             auth_token=auth_token,
-            prefs=prefs,
             enable_animated_textures=enable_animated_textures,
-            enable_ctm=enable_ctm,
+            colormaps=colormaps,
             smooth_biome_blend=smooth_biome_blend,
+            prefs=prefs,
+            weld_mode=weld_mode,
+            origin_centered=origin_centered,
+            enable_ctm=enable_ctm,
             enable_greedy_meshing=enable_greedy_meshing,
             unknown_block_strategy=unknown_block_strategy,
             region_chunks=region_chunks,

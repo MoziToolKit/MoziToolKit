@@ -142,6 +142,66 @@ class TestSyncSessionLifecycle(unittest.TestCase):
             self.assertEqual(scene.mozi_sync.connection_status, "DISCONNECTED")
             self.assertFalse(scene.mozi_sync.is_streaming)
 
+    def test_connect_auto_accepts_full_resolved_meshing_options(self):
+        if not is_sync_available():
+            self.skipTest("Native libmtk LiveSyncSession not available")
+
+        from MoziToolKit.bridge.meshing_options import resolve_meshing_options
+        from MoziToolKit.bridge.world import get_world_pipeline_assets
+
+        model_db, atlas, biome_resolver = get_world_pipeline_assets()
+        mesh_opts = resolve_meshing_options(explicit={"region_chunks": "4"})
+
+        session = SyncBridgeSession()
+        started = session.connect_auto(
+            url="ws://127.0.0.1:59997",
+            auto_reconnect=False,
+            max_reconnect_attempts=1,
+            model_db=model_db,
+            atlas=atlas,
+            biome_resolver=biome_resolver,
+            unknown_block_strategy="FALLBACK_CUBE",
+            **mesh_opts,
+        )
+        try:
+            self.assertTrue(started, f"connect_auto failed: {session.last_error}")
+            self.assertTrue(session.is_active)
+            self.assertEqual(session.region_chunks, 4)
+        finally:
+            session.stop()
+
+    def test_sync_connect_operator_execute_remote_ws(self):
+        if not is_sync_available():
+            self.skipTest("Native libmtk LiveSyncSession not available")
+
+        container = bpy.data.objects.new("Yefira_Test_ConnectAuto", None)
+        container["mtk:is_container"] = True
+        container["mtk:container_type"] = "SYNC"
+        container["mtk:is_yefira_world"] = True
+        bpy.context.scene.collection.objects.link(container)
+        if hasattr(container, "mozi_sync"):
+            container.mozi_sync.sync_mode = "REMOTE_WS"
+            container.mozi_sync.url = "ws://127.0.0.1:59996"
+
+        reports = []
+
+        class _OpHarness:
+            target_container = container.name
+
+            def report(self, level, msg):
+                reports.append((set(level), str(msg)))
+
+        try:
+            res = MOZI_OT_sync_connect.execute(_OpHarness(), bpy.context)
+            self.assertEqual(res, {"FINISHED"}, f"Unexpected result: {res}, reports={reports}")
+            session = get_sync_bridge_session()
+            self.assertTrue(session.is_active)
+        finally:
+            stop_sync_timer()
+            reset_sync_bridge_session()
+            if container.name in bpy.data.objects:
+                bpy.data.objects.remove(container, do_unlink=True)
+
 
 if __name__ == "__main__":
     unittest.main()

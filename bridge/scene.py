@@ -37,7 +37,6 @@ def read_scene_package(
     path: str | Path,
     origin_centered: bool = True,
     z_up: bool = True,
-    region_chunks: Any = "0",
 ) -> Dict[str, Any]:
     """
     Reads an .mtkscene package into memory using unified reader.unpack():
@@ -78,6 +77,7 @@ def load_and_mesh_scene_package(
     enable_ctm: bool = True,
     force: bool = False,
     unknown_block_strategy: Optional[str] = None,
+    region_chunks: Any = "0",
 ) -> Dict[str, Any]:
     """
     High-level headless scene loader: reads .mtkscene, reconstructs VoxelStorage,

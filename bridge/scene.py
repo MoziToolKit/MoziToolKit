@@ -197,20 +197,16 @@ def export_scene_package(
     elif resolved_enable_ctm is not None:
         resolved_enable_ctm = bool(resolved_enable_ctm)
 
-    export_options = {
-        "max_atlas_size": opts.get("max_atlas_size", max_atlas_size),
-        "mip_level": opts.get("mip_level", mip_level),
-        "dynamic_entity_atlases": opts.get("dynamic_entity_atlases", dynamic_entity_atlases),
-        "ctm_solver": resolved_ctm_solver,
-        "enable_ctm": resolved_enable_ctm,
-        "dynamic_entity_slots": opts.get("dynamic_entity_slots", dynamic_entity_slots),
-    }
-
     meta = mtk.export_scene_package(
         output_path=str(out_p),
         point_cloud=point_cloud,
         asset_cache=cache,
-        options=export_options,
+        max_atlas_size=int(opts.get("max_atlas_size", max_atlas_size)),
+        mip_level=int(opts.get("mip_level", mip_level)),
+        dynamic_entity_atlases=opts.get("dynamic_entity_atlases", dynamic_entity_atlases),
+        dynamic_entity_slots=opts.get("dynamic_entity_slots", dynamic_entity_slots),
+        ctm_solver=resolved_ctm_solver,
+        enable_ctm=resolved_enable_ctm,
     )
 
     return meta.to_dict()

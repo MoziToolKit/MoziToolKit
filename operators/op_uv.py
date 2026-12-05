@@ -10,6 +10,7 @@ import numpy as np
 
 from ..bridge import batch_analyze_transparent_faces
 from ..bridge.uv import scale_mesh_uvs_inplace as rust_scale_mesh_uvs_inplace
+from ..i18n import tr
 from ..utils.mesh import (
     SELECTION_ACTION_ITEMS,
     SELECTION_SCOPE_ITEMS,
@@ -17,6 +18,7 @@ from ..utils.mesh import (
     bmesh_context,
     find_face_image,
     get_target_faces,
+    is_external_mesh,
     poll_edit_mesh,
     set_select_mode,
     process_mesh_fluid_uv_repairs,
@@ -249,11 +251,49 @@ class MOZI_OT_repair_fluid_uv(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(context.active_object and context.active_object.type == "MESH")
+        obj = getattr(context, "active_object", None)
+        if not is_external_mesh(obj):
+            if obj is not None and getattr(obj, "type", "") == "MESH" and hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(
+                    tr("MTK-generated meshes do not need Fluid UV repair (use Rebuild Voxel Mesh instead).")
+                )
+            return False
+        return True
+
+    def draw(self, context):
+        layout = self.layout
+        warn = layout.box()
+        warn.alert = True
+        warn.label(text=tr("Legacy External Mesh Tool (jmc2obj)"), icon="ERROR")
+        col = warn.column(align=True)
+        col.scale_y = 0.85
+        col.label(text=tr("MTK-generated and Mineways meshes do not require Fluid UV repair."))
+        col.label(text=tr("Use only for inverted sloped fluid UVs from legacy exporters like jmc2obj."))
+
+        layout.prop(self, "selection_scope")
+        layout.prop(self, "force")
+        layout.prop(self, "min_slope_threshold")
+
+    def invoke(self, context, event):
+        obj = getattr(context, "active_object", None)
+        if not is_external_mesh(obj):
+            self.report(
+                {"WARNING"},
+                tr("MTK-generated meshes do not need Fluid UV repair (use Rebuild Voxel Mesh instead)."),
+            )
+            return {"CANCELLED"}
+        wm = getattr(context, "window_manager", None)
+        if wm is not None and hasattr(wm, "invoke_props_dialog"):
+            return wm.invoke_props_dialog(self, width=420)
+        return self.execute(context)
 
     def execute(self, context):
         obj = context.active_object
-        if not obj or obj.type != "MESH":
+        if not is_external_mesh(obj):
+            self.report(
+                {"WARNING"},
+                tr("MTK-generated meshes do not need Fluid UV repair (use Rebuild Voxel Mesh instead)."),
+            )
             return {"CANCELLED"}
 
         if context.mode == "EDIT_MESH":

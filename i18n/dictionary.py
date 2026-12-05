@@ -1161,6 +1161,29 @@ translations_dict = {
         ('*', 'Asset cache in use'): '资产缓存使用中',
         ('*', 'Modifying asset cache'): '正在修改资产缓存',
         ('*', 'Cache is locked by another process'): '缓存正被另一个进程锁定',
+
+        # --- Fluid UV Origin Guard & Pixel Split UV-Span Gates ---
+        ('*', 'Legacy External Mesh Tool (jmc2obj)'): '早期外部网格专用工具 (jmc2obj)',
+        ('*', 'MTK-generated and Mineways meshes do not require Fluid UV repair.'): 'MTK 生成的网格与 Mineways 导出的网格通常无需修复流体 UV。',
+        ('*', 'Use only for inverted sloped fluid UVs from legacy exporters like jmc2obj.'): '仅适用于 jmc2obj 等早期外部导出器导致的倾斜流体 UV 倒置问题。',
+        ('*', 'MTK-generated meshes do not need Fluid UV repair (use Rebuild Voxel Mesh instead).'): 'MTK 生成的网格无需使用流体 UV 修复（请直接使用“重建体素网格”）。',
+        ('*', 'Confirmation Step'): '确认步骤',
+        ('*', 'Internal progressive confirmation step for high-pixel-span UV regions'): '用于高像素跨度 UV 区域的内部递进确认步骤',
+        ('*', 'Adaptive Pixel Split blocked: UV-covered pixel span'): '自适应像素切分已拦截：UV 覆盖像素跨度',
+        ('*', 'Adaptive Pixel Split blocked: estimated output'): '自适应像素切分已拦截：预估输出面数',
+        ('*', 'exceeds hard limit of'): '超过硬性上限',
+        ('*', 'faces'): '面',
+        ('*', 'Confirm'): '确认',
+        ('*', 'Final Confirm'): '最终确认',
+        ('*', 'High UV pixel coverage detected!'): '检测到高分辨率 UV 像素覆盖！',
+        ('*', 'Covered UV Span'): 'UV 覆盖像素跨度',
+        ('*', 'Estimated Output'): '预估输出',
+        ('*', 'Recommended only for <= 128x128 pixel-art UV regions.'): '仅建议用于 <= 128×128 像素风格的低模 UV 区域。',
+        ('*', 'Are you sure you want to subdivide dense UV pixels?'): '确定要按高密度贴图像素切分网格吗？',
+        ('*', 'This creates one polygon per texture pixel and may freeze Blender.'): '该操作将为每个贴图像素生成一个多边形，可能导致 Blender 卡顿甚至无响应。',
+        ('*', 'Click OK to execute Adaptive Pixel Split.'): '再次点击“确定”以正式执行自适应像素切分。',
+        ('*', 'Last warning before modifying mesh topology.'): '修改网格拓扑前的最后一次安全提示。',
+        ('*', 'Adaptive Pixel Split requires 3-step confirmation for UV pixel span'): '当前 UV 像素跨度需要三次确认后才可执行自适应像素切分',
     }
 }
 

@@ -75,7 +75,6 @@ class TestBakerVoxelFixes(unittest.TestCase):
         # 2. VoxelWorld construction
         atlas = libmtk_py.unstable.testing.AtlasBuilder().build(self.stack, "blocks")
         db = self.baker.bake_all(self.stack, atlas)
-        culler = libmtk_py.FaceCuller()
         config = libmtk_py.MesherConfig(enable_ao=True, mesh_fluids=True, z_up_coordinates=True)
 
         storage = libmtk_py.VoxelStorage()
@@ -83,7 +82,7 @@ class TestBakerVoxelFixes(unittest.TestCase):
         storage.set_block(1, 1, 1, "minecraft:water_cauldron[level=3]")
         storage.set_block(4, 1, 1, "minecraft:lava_cauldron")
 
-        mesh = mesh_world(storage, config, culler, db)
+        mesh = mesh_world(storage, config, model_db=db)
         self.assertEqual(mesh.quad_count, 59 * 2, "VoxelWorld must construct both cauldrons without omitting liquid content")
 
 

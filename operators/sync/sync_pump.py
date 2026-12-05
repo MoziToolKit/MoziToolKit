@@ -4,11 +4,12 @@ Live Sync main-thread event pump, timer scheduler, and viewport mesh dispatch.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import logging
 import sys
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 import bpy
 
@@ -178,7 +179,7 @@ class LiveRegionPumpState:
     """Encapsulated frame-budgeted Live Sync region mesh & point cloud ingestion state."""
 
     mesh_queue: Dict[Any, Any] = field(default_factory=dict)
-    cloud_queue: List[Tuple[int, int]] = field(default_factory=list)
+    cloud_queue: Deque[Tuple[int, int]] = field(default_factory=deque)
     region_chunks: int = 0
     generation: int = 0
     full_sync_seen: Optional[Set[Tuple[int, int]]] = None
@@ -495,7 +496,7 @@ def _sync_timer_tick() -> Optional[float]:
 
     if _REGION_PUMP.mesh_queue:
         try:
-            from ...utils.world.regions import apply_region_meshes_delta
+            from ...utils.world.regions import ingest_single_region, iter_world_mesh_children
             from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
 
             rc = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 4) or 4)
@@ -506,16 +507,19 @@ def _sync_timer_tick() -> Optional[float]:
             total_mat_ms = 0.0
             total_updated_verts = 0
             total_updated_cnt = 0
-            last_res = None
+            did_ingest = False
 
             while _REGION_PUMP.mesh_queue:
                 coord = next(iter(_REGION_PUMP.mesh_queue))
                 mesh_opt = _REGION_PUMP.mesh_queue.pop(coord)
-                res = apply_region_meshes_delta(
+                rx_i, rz_i = int(coord[0]), int(coord[1])
+                step = ingest_single_region(
                     active_container,
-                    {coord: mesh_opt},
-                    rc,
-                    is_full_sync=False,
+                    rx_i,
+                    rz_i,
+                    mesh_data=mesh_opt,
+                    sync_mesh=True,
+                    sync_point_cloud=False,
                     atlas=getattr(session, "atlas", None),
                     session=session,
                     geometry_origin=ORIGIN_SYNC_WORLD,
@@ -523,13 +527,23 @@ def _sync_timer_tick() -> Optional[float]:
                     clean_unused_slots=False,
                     expected_fingerprint=expected_fp,
                 )
-                last_res = res
-                total_inject_ms += res["inject_ms"]
-                total_mat_ms += res["materials_ms"]
-                total_updated_verts += res["updated_verts"]
-                total_updated_cnt += res["updated_count"]
+                did_ingest = True
+                total_inject_ms += step["inject_ms"]
+                total_mat_ms += step["materials_ms"]
+                total_updated_verts += step["updated_verts"]
+                if step["mesh_obj"] is not None:
+                    total_updated_cnt += 1
                 if (time.perf_counter() - t_budget) >= budget_sec:
                     break
+
+            last_res = None
+            if did_ingest:
+                all_meshes = iter_world_mesh_children(active_container)
+                last_res = {
+                    "region_count": len(all_meshes),
+                    "vertex_count": sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None)),
+                    "face_count": sum(len(m.data.polygons) for m in all_meshes if getattr(m, "data", None)),
+                }
 
             if last_res is not None:
                 try:
@@ -736,7 +750,7 @@ def _sync_timer_tick() -> Optional[float]:
             rc_cloud = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 4) or 4)
             t_cloud_budget = time.perf_counter()
             while _REGION_PUMP.cloud_queue:
-                rx, rz = _REGION_PUMP.cloud_queue.pop(0)
+                rx, rz = _REGION_PUMP.cloud_queue.popleft()
                 c_data = session.extract_region_point_cloud(rx, rz, rc_cloud)
                 ingest_single_region(
                     active_container,
@@ -797,7 +811,7 @@ def _sync_timer_tick() -> Optional[float]:
                 if storage_non_empty > 0 and (non_empty_count == 0 or storage_non_empty >= non_empty_count):
                     rc = getattr(session, "region_chunks", 0) or 0
                     if rc >= 1:
-                        _enqueue_region_cloud_sync(active_container, session, rc)
+                        _REGION_PUMP.enqueue_cloud_sync(active_container, session, rc)
                     else:
                         from ...utils.point_cloud import ensure_voxel_child_cloud
                         ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)

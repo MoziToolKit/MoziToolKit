@@ -11,34 +11,15 @@ from typing import List, Optional, Tuple, Any
 from .engine import require_libmtk
 
 
-def calculate_uv_area(uvs: List[Tuple[float, float]]) -> float:
-    mtk = require_libmtk("calculate_uv_area")
-    return mtk.calculate_uv_area(uvs)
-
-
-def get_uv_bounds(uvs: List[Tuple[float, float]]) -> Tuple[float, float, float, float, float, float]:
-    mtk = require_libmtk("get_uv_bounds")
-    return mtk.get_uv_bounds(uvs)
-
-
-def get_uv_center(uvs: List[Tuple[float, float]]) -> Tuple[float, float]:
-    mtk = require_libmtk("get_uv_center")
-    return mtk.get_uv_center(uvs)
-
-
-def scale_uv(uvs: List[Tuple[float, float]], scale_factor: float) -> List[Tuple[float, float]]:
-    mtk = require_libmtk("scale_uv")
-    return mtk.scale_uv(uvs, scale_factor)
-
-
-def get_fluid_top_uvs(is_flowing: bool = True, rotation: float = 0.0) -> List[Tuple[float, float]]:
-    mtk = require_libmtk("get_fluid_top_uvs")
-    return mtk.get_fluid_top_uvs(is_flowing, rotation)
-
-
-def get_fluid_side_uvs(h_left_top: float, h_right_top: float) -> List[Tuple[float, float]]:
-    mtk = require_libmtk("get_fluid_side_uvs")
-    return mtk.get_fluid_side_uvs(h_left_top, h_right_top)
+def scale_mesh_uvs_inplace(
+    uvs: Any,
+    face_loop_starts: Any,
+    face_loop_totals: Any,
+    scale_factor: float,
+) -> int:
+    """Batch in-place UV scaling around each face's geometric center."""
+    mtk = require_libmtk("scale_mesh_uvs_inplace")
+    return mtk.scale_mesh_uvs_inplace(uvs, face_loop_starts, face_loop_totals, scale_factor)
 
 
 def repair_mesh_fluid_uv_inplace(

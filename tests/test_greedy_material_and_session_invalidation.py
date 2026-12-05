@@ -56,7 +56,6 @@ class TestWorldSessionConfigInvalidation(unittest.TestCase):
     def _run_cached_mesh(self, fake_mtk, **kwargs):
         with (
             patch.object(world_mesher, "require_libmtk", return_value=fake_mtk),
-            patch.object(world_mesher, "get_shared_face_culler", return_value=object()),
             patch.object(world_mesher, "get_cache_fingerprint", return_value="fp_const"),
             patch.object(world_mesher, "get_cache_timestamp", return_value=1234.0),
         ):

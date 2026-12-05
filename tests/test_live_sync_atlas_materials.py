@@ -619,7 +619,7 @@ class TestLiveSyncAtlasMaterials(unittest.TestCase):
             weld_mode="manifold",
             atlas=atlas,
         )
-        session = mtk_py.LiveSyncSession(config=cfg, culler=mtk_py.FaceCuller(), model_db=model_db)
+        session = mtk_py.LiveSyncSession(config=cfg, model_db=model_db)
 
         def submit_and_wait_mesh(min_pos, palette, voxels):
             server.poll_events()

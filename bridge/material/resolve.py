@@ -98,7 +98,10 @@ def resolve_chunk_texture_sources(
             if package_reader is not None:
                 try:
                     tex_id = f"atlas/textures/{file_name}"
-                    w, h, buf = package_reader.read_texture_rgba(tex_id, flip_v=False)
+                    if hasattr(package_reader, "read_texture_f32"):
+                        w, h, buf = package_reader.read_texture_f32(tex_id, flip_v=True)
+                    else:
+                        w, h, buf = package_reader.read_texture_rgba(tex_id, flip_v=False)
                     source = (w, h, buf)
                 except Exception:
                     pass

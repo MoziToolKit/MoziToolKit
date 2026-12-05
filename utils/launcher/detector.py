@@ -390,23 +390,39 @@ def filter_functional_mods(
 ) -> Tuple[List[Any], List[Any]]:
     """
     Separates mods containing blockstates, models, or textures from purely functional mods
-    (e.g. Sodium, Iris, Cloth Config). Evaluated on-demand when ingesting a specific instance.
+    (e.g. Sodium, Iris, Cloth Config) using parallel Rayon probing in Rust.
     Returns: (asset_mods, functional_mods)
     """
+    if not mod_paths:
+        return [], []
+
+    from ...bridge.engine import get_libmtk
+
+    mtk = get_libmtk()
     asset_mods: List[Any] = []
     functional_mods: List[Any] = []
+
+    if mtk is not None and hasattr(mtk, "probe_packs_batch"):
+        path_strs = [str(entry.path if hasattr(entry, "path") else Path(entry)) for entry in mod_paths]
+        probes = mtk.probe_packs_batch(path_strs)
+        for entry, probe in zip(mod_paths, probes):
+            if probe.get("error"):
+                asset_mods.append(entry)
+            elif probe.get("has_block_assets") or probe.get("has_renderable_assets"):
+                asset_mods.append(entry)
+            else:
+                functional_mods.append(entry)
+        return asset_mods, functional_mods
 
     for entry in mod_paths:
         p = entry.path if hasattr(entry, "path") else Path(entry)
         try:
             probe = detect_pack_kind(p)
-            # If the mod has blockstates, block models, or block textures, keep it!
             if probe.has_block_assets or probe.has_renderable_assets:
                 asset_mods.append(entry)
             else:
                 functional_mods.append(entry)
         except Exception:
-            # Fallback to keeping it if detection failed
             asset_mods.append(entry)
 
     return asset_mods, functional_mods

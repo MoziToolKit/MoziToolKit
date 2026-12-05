@@ -86,100 +86,70 @@ def load_and_mesh_scene_package(
     Returns dictionary with mesh_data, point_cloud, storage, metadata, atlas, and reader.
     """
     t0 = time.perf_counter()
-    data = read_scene_package(path, origin_centered=origin_centered, z_up=z_up)
-    point_cloud = data["point_cloud"]
-    models = data["models"]
-    atlas = data["atlas"]
-    reader = data["reader"]
-    metadata = data["metadata"]
-    biome_resolver = data.get("biome_resolver")
-    colormaps = data.get("colormaps")
-    ctm_solver = data.get("ctm_solver") if enable_ctm else None
-    has_pkg_ctm = ctm_solver is not None
-
-    storage = point_cloud.to_storage()
-
-    degraded = False
-    if models is None or atlas is None:
-        if not allow_host_fallback:
-            raise ValueError(
-                f"Scene package '{path}' is incomplete: missing required models or atlas chunks. "
-                "Host fallback is disabled."
-            )
-        logger.warning(
-            "Scene package '%s' is incomplete (missing models or atlas); falling back to host cache assets.",
-            path,
-        )
-        degraded = True
-    elif biome_resolver is None and allow_host_fallback:
-        degraded = True
-
-    from .world import scan_unknown_blocks
-    unknown_blocks = scan_unknown_blocks(storage, model_db=models, atlas=atlas, prefs=prefs)
-    if not force and unknown_blocks:
-        raise ValueError(
-            f"Found {len(unknown_blocks)} unknown block(s) without models or textures: "
-            f"{', '.join(unknown_blocks)}. To proceed with fallback cubes, set force=True."
-        )
-
-    # Mesh voxel volume using package-embedded models and atlas
-    from .meshing_options import parse_region_chunks
+    mtk = require_libmtk("load_and_mesh_scene_package")
+    from .meshing_options import parse_region_chunks, resolve_meshing_options
+    from .world import build_mesher_config, get_world_pipeline_assets, get_world_pipeline_colormaps
+    from .assets import get_configured_ctm_solver
 
     rc = parse_region_chunks(region_chunks, default=0)
-    resolve_prefs = allow_host_fallback and (models is None or atlas is None or biome_resolver is None)
-    resolve_ctm = enable_ctm and allow_host_fallback and (not has_pkg_ctm)
-    mesh_or_world, mesher_ms = mesh_voxel_storage(
-        storage=storage,
-        model_db=models,
-        atlas=atlas,
-        biome_resolver=biome_resolver,
-        colormaps=colormaps,
-        ctm_solver=ctm_solver,
+    resolved_opts = resolve_meshing_options(
+        explicit={
+            "enable_ao": enable_ao,
+            "mesh_fluids": mesh_fluids,
+            "weld_mode": weld_mode,
+            "origin_centered": origin_centered,
+            "enable_animated_textures": enable_animated_textures,
+            "smooth_biome_blend": smooth_biome_blend,
+            "enable_greedy_meshing": enable_greedy_meshing,
+            "enable_ctm": enable_ctm,
+        },
         prefs=prefs,
-        enable_ao=enable_ao,
-        mesh_fluids=mesh_fluids,
-        weld_mode=weld_mode,
-        origin_centered=origin_centered,
-        enable_animated_textures=enable_animated_textures,
-        smooth_biome_blend=smooth_biome_blend,
-        enable_greedy_meshing=enable_greedy_meshing,
-        num_threads=num_threads,
-        resolve_prefs=resolve_prefs,
-        resolve_ctm=resolve_ctm,
-        unknown_block_strategy=unknown_block_strategy,
+        log=logger,
+    )
+
+    fb_models = fb_atlas = fb_biome = fb_colormaps = fb_ctm = None
+    if allow_host_fallback:
+        fb_models, fb_atlas, fb_biome = get_world_pipeline_assets(prefs)
+        fb_colormaps = get_world_pipeline_colormaps(prefs)
+        if enable_ctm:
+            fb_ctm = get_configured_ctm_solver(prefs)
+
+    config = build_mesher_config(
+        mtk,
+        enable_ao=resolved_opts["enable_ao"],
+        mesh_fluids=resolved_opts["mesh_fluids"],
         z_up=z_up,
+        origin_centered=resolved_opts["origin_centered"],
+        weld_mode=resolved_opts["weld_mode"],
+        num_threads=num_threads,
+        enable_animated_textures=resolved_opts["enable_animated_textures"],
+        smooth_biome_blend=resolved_opts["smooth_biome_blend"],
+        enable_greedy_meshing=resolved_opts["enable_greedy_meshing"],
+        unknown_block_strategy=unknown_block_strategy,
+    )
+
+    resolved_path = str(Path(path).resolve())
+    res = mtk.load_and_mesh_scene_package(
+        resolved_path,
+        config=config,
+        fallback_model_db=fb_models,
+        fallback_atlas=fb_atlas,
+        fallback_biome_resolver=fb_biome,
+        fallback_colormaps=fb_colormaps,
+        fallback_ctm_solver=fb_ctm,
+        allow_host_fallback=allow_host_fallback,
+        enable_ctm=enable_ctm,
+        force=force,
         sections_only=(rc >= 1),
+        num_threads=num_threads,
+        origin_centered=origin_centered,
+        z_up=z_up,
     )
     total_ms = (time.perf_counter() - t0) * 1000.0
-    mesh_data = None if rc >= 1 else mesh_or_world
-    voxel_world = mesh_or_world if rc >= 1 else None
-
-    dynamic_entity_slots = data.get("dynamic_entity_slots")
-    if mesh_data is not None and not mesh_data.dynamic_entity_slots and dynamic_entity_slots:
-        try:
-            mesh_data.dynamic_entity_slots = dynamic_entity_slots
-        except Exception:
-            pass
-
-    return {
-        "mesh_data": mesh_data,
-        "voxel_world": voxel_world,
-        "region_chunks": rc,
-        "point_cloud": point_cloud,
-        "storage": storage,
-        "metadata": metadata,
-        "models": models,
-        "atlas": atlas,
-        "biome_resolver": biome_resolver,
-        "colormaps": colormaps,
-        "dynamic_entity_slots": dynamic_entity_slots,
-        "ctm_solver": ctm_solver,
-        "reader": reader,
-        "scene_path": str(Path(path).resolve()),
-        "degraded": degraded,
-        "mesher_ms": mesher_ms,
-        "total_ms": total_ms,
-    }
+    res["region_chunks"] = rc
+    res["scene_path"] = resolved_path
+    res["total_ms"] = total_ms
+    return res
 
 
 def export_scene_package(

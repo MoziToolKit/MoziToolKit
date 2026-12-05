@@ -128,7 +128,6 @@ def generate_debug_world_mesh(
         world = mtk.VoxelWorld.from_storage(
             storage=storage,
             config=config,
-            culler=culler,
             model_db=None,
             num_threads=num_threads,
         )

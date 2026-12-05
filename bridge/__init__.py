@@ -101,23 +101,16 @@ from .texture import (
     batch_analyze_transparent_faces,
 )
 from .uv import (
-    calculate_uv_area,
-    get_fluid_side_uvs,
-    get_fluid_top_uvs,
-    get_uv_bounds,
-    get_uv_center,
     repair_mesh_fluid_uv_inplace,
-    scale_uv,
+    scale_mesh_uvs_inplace,
 )
 from .world import (
     clear_world_sessions,
-    get_shared_face_culler,
     get_world_pipeline_assets,
     get_world_pipeline_colormaps,
     invalidate_world_pipeline_assets,
     mesh_voxel_storage,
     prepare_world_mesh_context,
-    reset_shared_face_culler,
 )
 
 __all__ = [
@@ -172,13 +165,8 @@ __all__ = [
     # Texture
     "batch_analyze_transparent_faces",
     # UV
-    "calculate_uv_area",
-    "get_fluid_side_uvs",
-    "get_fluid_top_uvs",
-    "get_uv_bounds",
-    "get_uv_center",
     "repair_mesh_fluid_uv_inplace",
-    "scale_uv",
+    "scale_mesh_uvs_inplace",
     # Material
     "is_material_bridge_available",
     "BiomeResolver",
@@ -195,9 +183,7 @@ __all__ = [
     "load_debug_world_storage",
     "generate_debug_world_mesh",
     "build_debug_world_data",
-    # World (Mesh generation & FaceCuller)
-    "get_shared_face_culler",
-    "reset_shared_face_culler",
+    # World (Mesh generation)
     "invalidate_world_pipeline_assets",
     "get_world_pipeline_assets",
     "get_world_pipeline_colormaps",

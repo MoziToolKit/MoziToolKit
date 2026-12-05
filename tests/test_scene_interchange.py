@@ -567,21 +567,28 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
         self.assertEqual(len(ctm_sprites), 0, f"Expected no CTM sub-tiles, got: {ctm_sprites}")
 
     def test_11_incomplete_package_fallback_policy(self):
-        """Verifies allow_host_fallback gate: False raises clear ValueError; True falls back and marks degraded=True."""
+        """Verifies allow_host_fallback gate: False forwards strict mode; True forwards host fallback assets."""
         scene_path = self._ensure_exported_scene()
-        real_data = read_scene_package(scene_path)
+        calls = []
 
-        # Mock an incomplete package missing models
-        incomplete_data = dict(real_data)
-        incomplete_data["models"] = None
+        def _fake_native_loader(path, **kwargs):
+            calls.append(kwargs)
+            if not kwargs.get("allow_host_fallback"):
+                raise ValueError(f"Scene package '{path}' is incomplete: missing required models or atlas chunks.")
+            self.assertIsNotNone(kwargs.get("fallback_model_db"))
+            self.assertIsNotNone(kwargs.get("fallback_atlas"))
+            return {
+                "mesh_data": object(),
+                "voxel_world": None,
+                "degraded": True,
+                "mesher_ms": 1.0,
+            }
 
-        with patch("MoziToolKit.bridge.scene.read_scene_package", return_value=incomplete_data):
-            # Strict mode (default): must raise ValueError
+        with patch.object(self.mtk, "load_and_mesh_scene_package", side_effect=_fake_native_loader):
             with self.assertRaises(ValueError) as ctx:
                 load_and_mesh_scene_package(scene_path, allow_host_fallback=False)
             self.assertIn("incomplete", str(ctx.exception).lower())
 
-            # Fallback mode: succeeds with host prefs and degraded=True
             res = load_and_mesh_scene_package(
                 scene_path,
                 prefs=self.mock_prefs,
@@ -589,6 +596,7 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
             )
             self.assertTrue(res.get("degraded"))
             self.assertIsNotNone(res["mesh_data"])
+            self.assertEqual(len(calls), 2)
 
     def test_12_isolated_colormaps_and_dynamic_entity_slots(self):
         """Verifies dynamic_entity_slots roundtrip and pure colormap passing without host fallback."""

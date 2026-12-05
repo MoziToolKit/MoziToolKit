@@ -209,11 +209,18 @@ def get_or_create_region_mesh(
 ) -> Any:
     """Gets or creates a region surface Mesh object `{root}_Mesh_R_{rx}_{rz}` under MESH_GROUP."""
     mesh_group = get_or_create_group_empty(root, ROLE_MESH_GROUP, collection=collection)
+    obj_name = f"{root.name}_Mesh_R_{rx}_{rz}"
+    fast_hit = bpy.data.objects.get(obj_name)
+    if (
+        fast_hit is not None
+        and getattr(fast_hit, "parent", None) == mesh_group
+        and getattr(fast_hit, "type", "") == "MESH"
+        and get_region_coord(fast_hit) == (rx, rz)
+    ):
+        return fast_hit
     for ch in getattr(mesh_group, "children", []):
         if getattr(ch, "type", "") == "MESH" and get_region_coord(ch) == (rx, rz):
             return ch
-
-    obj_name = f"{root.name}_Mesh_R_{rx}_{rz}"
     b_mesh = bpy.data.meshes.new(obj_name)
     obj = bpy.data.objects.new(obj_name, b_mesh)
     obj.parent = mesh_group
@@ -242,11 +249,18 @@ def get_or_create_region_cloud(
 ) -> Any:
     """Gets or creates a region VoxelPointCloud object `{root}_Cloud_R_{rx}_{rz}` under CLOUD_GROUP."""
     cloud_group = get_or_create_group_empty(root, ROLE_CLOUD_GROUP, collection=collection)
+    obj_name = f"{root.name}_Cloud_R_{rx}_{rz}"
+    fast_hit = bpy.data.objects.get(obj_name)
+    if (
+        fast_hit is not None
+        and getattr(fast_hit, "parent", None) == cloud_group
+        and getattr(fast_hit, "type", "") == "MESH"
+        and get_region_coord(fast_hit) == (rx, rz)
+    ):
+        return fast_hit
     for ch in getattr(cloud_group, "children", []):
         if getattr(ch, "type", "") == "MESH" and get_region_coord(ch) == (rx, rz):
             return ch
-
-    obj_name = f"{root.name}_Cloud_R_{rx}_{rz}"
     b_mesh = bpy.data.meshes.new(obj_name)
     _safe_set(b_mesh, "mtk_is_voxel_cloud", True)
     _safe_set(b_mesh, "mtk:is_voxel_cloud", True)

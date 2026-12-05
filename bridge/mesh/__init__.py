@@ -37,7 +37,6 @@ from .dna import (
     inject_face_materials_dna,
     inject_topology_dna,
     inject_uvs_dna,
-    inject_vertex_normals_dna,
     inject_vertex_positions_dna,
 )
 from .extract import extract_mesh_data, extract_mesh_data_dna
@@ -163,19 +162,12 @@ def inject_mesh_data(
                 return False
         sub_stages.append(("inject_positions", (time.perf_counter() - t_stage) * 1000.0, v_count))
 
-    # Normals injection
+    # Normals injection (Blender 4.2+ evaluates point-domain normals dynamically; use safe-path)
     if update_normals:
         t_stage = time.perf_counter()
-        norm_injected = False
-        if allow_dna:
-            try:
-                norm_injected = inject_vertex_normals_dna(mesh, mesh_data)
-            except Exception as e:
-                logger.debug("DNA direct normals injection fallback: %s", e)
-        if not norm_injected:
-            if not inject_vertex_normals_standard(mesh, mesh_data):
-                logger.error("Failed to inject vertex normals into mesh %s", getattr(mesh, "name", "<unnamed>"))
-                return False
+        if not inject_vertex_normals_standard(mesh, mesh_data):
+            logger.error("Failed to inject vertex normals into mesh %s", getattr(mesh, "name", "<unnamed>"))
+            return False
         sub_stages.append(("inject_normals", (time.perf_counter() - t_stage) * 1000.0, v_count))
 
     # UVs injection

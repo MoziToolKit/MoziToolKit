@@ -297,10 +297,8 @@ class SyncLifecycleMixin:
                     logger.debug("Failed reusing existing session, creating new: %s", e)
                     self._session = None
 
-            culler = mtk.FaceCuller()
             self._session = mtk.LiveSyncSession(
                 config=config,
-                culler=culler,
                 model_db=model_db,
             )
             rc = parse_region_chunks(
@@ -433,10 +431,8 @@ class SyncLifecycleMixin:
                     logger.debug("Failed reusing existing session for start_with_cache, creating new: %s", e)
                     self._session = None
 
-            culler = mtk.FaceCuller()
             self._session = mtk.LiveSyncSession(
                 config=config,
-                culler=culler,
                 model_db=model_db,
             )
             rc = parse_region_chunks(
@@ -465,7 +461,12 @@ class SyncLifecycleMixin:
             self._connection_status = "DISCONNECTED"
             return False
 
-    def check_and_reload_dirty_cache(self, prefs=None, force: bool = False) -> bool:
+    def check_and_reload_dirty_cache(
+        self,
+        prefs=None,
+        force: bool = False,
+        options: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """
         Checks whether the on-disk asset cache has been modified or recompiled.
         If dirty (or force=True):
@@ -538,15 +539,25 @@ class SyncLifecycleMixin:
         self._cached_manifest_timestamp = current_ts
 
         if self._session is not None and mtk is not None:
+            explicit_opts = {k: self._config_params.get(k) for k in MESHING_OPTION_KEYS}
+            if options:
+                explicit_opts.update(options)
             resolved_opts = resolve_meshing_options(
-                explicit={k: self._config_params.get(k) for k in MESHING_OPTION_KEYS},
+                explicit=explicit_opts,
                 prefs=prefs,
                 log=logger,
             )
             num_threads = self._config_params.get("num_threads", None)
-            unknown_strategy = self._config_params.get("unknown_block_strategy")
+            unknown_strategy = (
+                options.get("unknown_block_strategy")
+                if options and options.get("unknown_block_strategy") is not None
+                else self._config_params.get("unknown_block_strategy")
+            )
             if unknown_strategy is None and prefs is not None:
                 unknown_strategy = getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
+            self._config_params.update(resolved_opts)
+            if unknown_strategy is not None:
+                self._config_params["unknown_block_strategy"] = unknown_strategy
             ctm_solver = (
                 get_configured_ctm_solver(prefs)
                 if (resolved_opts["enable_ctm"] and get_configured_ctm_solver is not None)

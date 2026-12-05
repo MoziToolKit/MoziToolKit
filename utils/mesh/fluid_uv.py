@@ -17,11 +17,7 @@ import bpy
 import bmesh
 from mathutils import Vector
 
-from ...bridge.uv import (
-    repair_mesh_fluid_uv_inplace,
-    get_fluid_top_uvs,
-    get_fluid_side_uvs,
-)
+from ...bridge.uv import repair_mesh_fluid_uv_inplace
 
 
 def is_fluid_texture_name(name: Optional[str]) -> bool:
@@ -40,60 +36,6 @@ def is_flowing_fluid_texture(name: Optional[str]) -> bool:
     is_fluid = "water" in name_clean or "lava" in name_clean
     is_flow = "flow" in name_clean or "flowing" in name_clean
     return is_fluid and is_flow
-
-
-def repair_face_fluid_uv(
-    face,
-    uv_layer,
-    force: bool = False,
-    min_slope_threshold: float = 0.005,
-) -> bool:
-    """Check and repair inverted fluid UV on a single BMesh quad face."""
-    if face is None or uv_layer is None or len(face.verts) != 4:
-        return False
-
-    loops = list(face.loops)
-    positions = np.empty(12, dtype=np.float32)
-    uvs = np.empty(8, dtype=np.float32)
-    for i, l in enumerate(loops):
-        positions[i * 3 : i * 3 + 3] = (l.vert.co.x, l.vert.co.y, l.vert.co.z)
-        uvs[i * 2 : i * 2 + 2] = (l[uv_layer].uv.x, l[uv_layer].uv.y)
-
-    orig_v = uvs[1::2].copy()
-    count = repair_mesh_fluid_uv_inplace(
-        positions=positions,
-        loop_verts=np.arange(4, dtype=np.uint32),
-        face_loop_starts=np.array([0], dtype=np.uint32),
-        face_loop_totals=np.array([4], dtype=np.uint32),
-        uvs=uvs,
-        force=force,
-        min_slope_threshold=min_slope_threshold,
-    )
-    if count > 0:
-        for i, l in enumerate(loops):
-            if uvs[i * 2 + 1] != orig_v[i]:
-                l[uv_layer].uv.y = float(uvs[i * 2 + 1])
-        return True
-    return False
-
-
-def repair_polygon_fluid_uv(
-    polygon,
-    mesh,
-    uv_layer,
-    force: bool = False,
-    min_slope_threshold: float = 0.005,
-) -> bool:
-    """Repair inverted fluid UV on a standard bpy.types.MeshPolygon."""
-    if polygon is None or mesh is None or uv_layer is None or len(polygon.loop_indices) != 4:
-        return False
-    return _process_raw_mesh_fluid_uv_repairs(
-        mesh,
-        uv_layer=uv_layer,
-        target_faces=[polygon],
-        force=force,
-        min_slope_threshold=min_slope_threshold,
-    ) > 0
 
 
 def _process_bmesh_fluid_uv_repairs(

@@ -14,12 +14,6 @@ from .core import (
     poll_mesh_object,
     set_select_mode,
 )
-from .uv import (
-    UVBounds,
-    calculate_face_uv_area,
-    get_face_uv_bounds,
-    get_face_uv_center,
-)
 from .texture import (
     find_albedo_image_from_material,
     find_face_image,
@@ -27,8 +21,6 @@ from .texture import (
 from .fluid_uv import (
     is_fluid_texture_name,
     is_flowing_fluid_texture,
-    repair_face_fluid_uv,
-    repair_polygon_fluid_uv,
     process_mesh_fluid_uv_repairs,
     process_bmesh_fluid_uv_repairs,
     process_raw_mesh_fluid_uv_repairs,
@@ -69,16 +61,10 @@ __all__ = [
     "poll_edit_mesh",
     "poll_mesh_object",
     "set_select_mode",
-    "UVBounds",
-    "calculate_face_uv_area",
-    "get_face_uv_bounds",
-    "get_face_uv_center",
     "find_albedo_image_from_material",
     "find_face_image",
     "is_fluid_texture_name",
     "is_flowing_fluid_texture",
-    "repair_face_fluid_uv",
-    "repair_polygon_fluid_uv",
     "process_mesh_fluid_uv_repairs",
     "process_bmesh_fluid_uv_repairs",
     "process_raw_mesh_fluid_uv_repairs",

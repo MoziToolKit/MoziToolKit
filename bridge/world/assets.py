@@ -32,37 +32,6 @@ _WORLD_PIPELINE_ASSETS_CACHE: Optional[Tuple[Any, Any, Any]] = None
 # 300-400 ms when no cache matched (the exact case where the memo never engaged).
 _WORLD_PIPELINE_SIGNATURE: Optional[Tuple[Any, ...]] = None
 
-# Reused across rebuilds: the Rust `FaceCuller` owns a state-string keyed metadata
-# cache, so constructing a fresh instance per call forces it to re-derive cull
-# metadata for every unique blockstate. The cull modes are fixed here, so a single
-# instance is safe for the whole session.
-_SHARED_FACE_CULLER: Optional[Any] = None
-_SHARED_FACE_CULLER_OWNER: Optional[Any] = None
-
-
-def get_shared_face_culler(mtk: Optional[Any] = None) -> Optional[Any]:
-    """Returns a process-wide `FaceCuller` instance (or None when unavailable).
-
-    The instance is tied to the native module that created it, so reloading the
-    extension produces a fresh culler instead of reusing a stale native object.
-    """
-    global _SHARED_FACE_CULLER, _SHARED_FACE_CULLER_OWNER
-    mtk = mtk or get_libmtk()
-    if mtk is None:
-        return None
-    if _SHARED_FACE_CULLER is not None and _SHARED_FACE_CULLER_OWNER is mtk:
-        return _SHARED_FACE_CULLER
-    _SHARED_FACE_CULLER = mtk.FaceCuller()
-    _SHARED_FACE_CULLER_OWNER = mtk
-    return _SHARED_FACE_CULLER
-
-
-def reset_shared_face_culler() -> None:
-    """Drops the shared culler so the next call rebuilds (and re-warms) its cache."""
-    global _SHARED_FACE_CULLER, _SHARED_FACE_CULLER_OWNER
-    _SHARED_FACE_CULLER = None
-    _SHARED_FACE_CULLER_OWNER = None
-
 
 def invalidate_world_pipeline_assets() -> None:
     """Invalidates in-memory cached pipeline assets tuple."""

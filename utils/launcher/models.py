@@ -207,3 +207,49 @@ class DiscoveredInstance:
             "extra": self.extra,
             "custom_source_dir": str(self.custom_source_dir) if self.custom_source_dir else None,
         }
+
+
+def instance_from_native_dict(raw: Dict[str, Any]) -> DiscoveredInstance:
+    """Hydrates a `DiscoveredInstance` from a Rust `mtk-resource::launcher` dict."""
+    packs = [
+        DiscoveredResourcePack(
+            path=Path(p["path"]),
+            name=str(p.get("name", "")),
+            enabled=bool(p.get("enabled", True)),
+            priority=int(p.get("priority", 0)),
+        )
+        for p in raw.get("resource_packs", [])
+    ]
+    mods = [
+        DiscoveredMod(
+            path=Path(m["path"]),
+            name=str(m.get("name", "")),
+            enabled=bool(m.get("enabled", True)),
+        )
+        for m in raw.get("mods", [])
+    ]
+    skipped = [
+        DiscoveredMod(
+            path=Path(m["path"]),
+            name=str(m.get("name", "")),
+            enabled=bool(m.get("enabled", True)),
+        )
+        for m in raw.get("skipped_functional_mods", [])
+    ]
+    c_jar = raw.get("client_jar")
+    c_src = raw.get("custom_source_dir")
+    return DiscoveredInstance(
+        name=str(raw.get("name", "")),
+        launcher_kind=str(raw.get("launcher_kind", LAUNCHER_CUSTOM)),
+        isolation_mode=str(raw.get("isolation_mode", ISOLATION_ISOLATED)),
+        game_dir=Path(raw["game_dir"]),
+        minecraft_version=str(raw.get("minecraft_version", "")),
+        loader=str(raw.get("loader", LOADER_VANILLA)),
+        client_jar=Path(c_jar) if c_jar else None,
+        resource_packs=packs,
+        mods=mods,
+        skipped_functional_mods=skipped,
+        icon_key=raw.get("icon_key"),
+        extra=dict(raw.get("extra", {})),
+        custom_source_dir=Path(c_src) if c_src else None,
+    )

@@ -26,6 +26,14 @@ DEFAULT_EMISSION_STRENGTH = 5.0
 DEFAULT_SUBSURFACE_SCALE = 0.1
 
 
+def _read_setting(settings: Any, key: str, default: Any) -> Any:
+    if settings is None:
+        return default
+    if isinstance(settings, dict):
+        return settings.get(key, default)
+    return getattr(settings, key, default)
+
+
 def resolve_material_shading_config(
     render_engine: Optional[str] = None,
     disable_subsurface: Optional[bool] = None,
@@ -49,9 +57,7 @@ def resolve_material_shading_config(
         except Exception:
             settings = None
 
-    pref_engine = render_engine or (
-        getattr(settings, "render_engine", "AUTO") if settings else "AUTO"
-    )
+    pref_engine = render_engine or _read_setting(settings, "render_engine", "AUTO")
     if pref_engine == "AUTO":
         detected_engine = "CYCLES"
         if bpy.context and hasattr(bpy.context, "scene") and bpy.context.scene:
@@ -65,7 +71,7 @@ def resolve_material_shading_config(
     final_disable_sss = (
         bool(disable_subsurface)
         if disable_subsurface is not None
-        else bool(getattr(settings, "disable_subsurface", False) if settings else False)
+        else bool(_read_setting(settings, "disable_subsurface", False))
     )
 
     final_emission = (
@@ -74,16 +80,14 @@ def resolve_material_shading_config(
         else DEFAULT_EMISSION_STRENGTH
     )
 
-    subsurface_method = (
-        getattr(settings, "subsurface_method", "BURLEY") if settings else "BURLEY"
-    )
+    subsurface_method = _read_setting(settings, "subsurface_method", "BURLEY")
     if subsurface_method not in {"BURLEY", "RANDOM_WALK"}:
         subsurface_method = "BURLEY"
 
     final_enable_vertex_ao = (
         bool(enable_vertex_ao)
         if enable_vertex_ao is not None
-        else bool(getattr(settings, "enable_vertex_ao", True) if settings else True)
+        else bool(_read_setting(settings, "enable_vertex_ao", True))
     )
 
     return {

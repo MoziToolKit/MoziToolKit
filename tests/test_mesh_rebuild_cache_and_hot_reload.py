@@ -629,7 +629,6 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
         cloud = storage.to_point_cloud(cfg)
         native_session = self.mtk.LiveSyncSession(
             config=cfg,
-            culler=self.mtk.FaceCuller(),
             model_db=model_db,
         )
         native_session.load_from_point_cloud(cloud)

@@ -21,7 +21,6 @@ from ..config_validation import (
 )
 from ..engine import require_libmtk
 from .assets import (
-    get_shared_face_culler,
     get_world_pipeline_assets,
     get_world_pipeline_colormaps,
 )
@@ -233,8 +232,6 @@ def mesh_voxel_storage(
         if unknown_block_strategy is not None:
             config.unknown_block_strategy = unknown_block_strategy
 
-    culler = get_shared_face_culler(mtk)
-
     if skin_cache_dir is None:
         try:
             from ..assets import get_cache_dir
@@ -314,7 +311,6 @@ def mesh_voxel_storage(
             cached_world = mtk.VoxelWorld.from_storage(
                 storage=storage,
                 config=config,
-                culler=culler,
                 model_db=model_db,
                 num_threads=num_threads,
             )
@@ -359,7 +355,6 @@ def mesh_voxel_storage(
         world = mtk.VoxelWorld.from_storage(
             storage=storage,
             config=config,
-            culler=culler,
             model_db=model_db,
             num_threads=num_threads,
         )

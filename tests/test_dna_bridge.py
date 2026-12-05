@@ -156,7 +156,6 @@ class TestDnaBridge(unittest.TestCase):
         from MoziToolKit.bridge.mesh.dna import (
             inject_topology_dna,
             inject_vertex_positions_dna,
-            inject_vertex_normals_dna,
             inject_uvs_dna,
             inject_color_attributes_dna,
             inject_custom_attribute_dna,
@@ -172,7 +171,6 @@ class TestDnaBridge(unittest.TestCase):
         try:
             self.assertFalse(inject_topology_dna(mesh, None, 4, False, 6))
             self.assertFalse(inject_vertex_positions_dna(mesh, None))
-            self.assertFalse(inject_vertex_normals_dna(mesh, None))
             self.assertFalse(inject_uvs_dna(mesh, None))
             self.assertFalse(inject_color_attributes_dna(mesh, None))
             self.assertFalse(inject_custom_attribute_dna(mesh, b"1234", "INT", 1))

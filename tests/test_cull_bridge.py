@@ -31,9 +31,8 @@ class TestVoxelCullBridge(unittest.TestCase):
         grid[16] = 2
         libmtk_py.unstable.testing.voxel_set_section_snapshot(storage, 0, 0, 0, 0, 0, 0, 16, 16, 16, palette, grid)
 
-        culler = libmtk_py.FaceCuller()
         config = libmtk_py.MesherConfig()
-        mesh = mesh_world(storage, config=config, culler=culler)
+        mesh = mesh_world(storage, config=config)
 
         # Stone top face under kelp must NOT be culled (stone must have all 6 faces rendered)
         self.assertGreaterEqual(mesh.face_count, 6)

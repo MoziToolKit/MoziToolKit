@@ -179,19 +179,6 @@ def inject_vertex_positions_dna(mesh: Any, mesh_data: Any) -> bool:
     return False
 
 
-def inject_vertex_normals_dna(mesh: Any, mesh_data: Any) -> bool:
-    """
-    Direct vertex normals injection stub.
-
-    In Blender 4.2+, point-domain normals are evaluated dynamically by the
-    evaluation graph and not stored as a writable CustomData layer. Custom
-    normals must be written via split corner normals or standard channels.
-    Returns False immediately to trigger official safe-path handling with zero overhead.
-    """
-    _ = (mesh, mesh_data)
-    return False
-
-
 def inject_face_materials_dna(mesh: Any, mesh_data: Any) -> bool:
     """
     Directly injects polygon material indices via hardware-accelerated memory write.

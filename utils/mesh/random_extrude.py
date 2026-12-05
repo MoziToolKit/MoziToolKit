@@ -278,7 +278,7 @@ def process_random_extrude_mesh_batch(
     if not extruded_faces:
         return 0, 0
 
-    centers = [(f.calc_center_median().x, f.calc_center_median().y, f.calc_center_median().z) for f in extruded_faces]
+    centers = [(c.x, c.y, c.z) for f in extruded_faces for c in (f.calc_center_median(),)]
 
     # Generate heights via Rust
     heights = generate_random_extrude_heights(

@@ -17,12 +17,10 @@ from ..assets import (
     get_configured_ctm_solver,
 )
 from .assets import (
-    get_shared_face_culler,
     get_world_pipeline_assets,
     get_world_pipeline_colormaps,
     invalidate_world_pipeline_assets,
     prepare_world_mesh_context,
-    reset_shared_face_culler,
 )
 from .mesher import build_mesher_config, mesh_voxel_storage, scan_unknown_blocks
 from .session import (
@@ -38,8 +36,6 @@ from .session import (
 )
 
 __all__ = [
-    "get_shared_face_culler",
-    "reset_shared_face_culler",
     "invalidate_world_pipeline_assets",
     "get_world_pipeline_assets",
     "get_world_pipeline_colormaps",

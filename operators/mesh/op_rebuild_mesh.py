@@ -92,7 +92,13 @@ def _execute_live_rebuild(operator, context, prefs, status, session, root_contai
         if not hasattr(session, "check_and_reload_dirty_cache"):
             return False
         try:
-            return bool(session.check_and_reload_dirty_cache(prefs=target_prefs, force=force_reload))
+            return bool(
+                session.check_and_reload_dirty_cache(
+                    prefs=target_prefs,
+                    force=force_reload,
+                    options=flags,
+                )
+            )
         except Exception as exc:
             logger.warning("Failed dirty cache check during live rebuild: %s", exc)
             return False

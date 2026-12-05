@@ -16,7 +16,6 @@ from .assets import get_configured_ctm_solver
 from .engine import get_libmtk, has_libmtk, require_libmtk
 from .world import (
     build_mesher_config,
-    get_shared_face_culler,
     get_world_pipeline_assets,
     get_world_pipeline_colormaps,
 )
@@ -147,8 +146,6 @@ def load_and_mesh_minecraft_save(
         unknown_block_strategy=unknown_block_strategy,
     )
 
-    culler = get_shared_face_culler(mtk)
-
     wrapped_cb = None
     if progress_callback is not None:
         from .progress import wrap_progress_callback
@@ -161,7 +158,6 @@ def load_and_mesh_minecraft_save(
         "min_block": min_block,
         "max_block": max_block,
         "config": config,
-        "culler": culler,
         "model_db": model_db,
         "num_threads": num_threads,
         "callback": wrapped_cb,

@@ -231,6 +231,21 @@ class RegionStreamSession:
 
     def drain_sync(self, timeout_sec: float = 300.0) -> Dict[str, Any]:
         """Synchronously drains all streamed regions (for headless / `run_async=False` callers)."""
+        if hasattr(self.stream_task, "drain_all"):
+            items, timed_out = self.stream_task.drain_all(int(timeout_sec * 1000))
+            for item in items:
+                self._ingest_item(item)
+            if timed_out:
+                self.cancelled = True
+                logger.warning(
+                    "RegionStreamSession.drain_sync timed out after %.1fs for '%s' (%d/%d regions)",
+                    timeout_sec,
+                    self.root_name,
+                    int(self.stream_task.completed_regions),
+                    int(self.stream_task.total_regions),
+                )
+            return self._finalize()
+
         deadline = time.monotonic() + timeout_sec
         timed_out = False
         while not self.stream_task.is_finished():

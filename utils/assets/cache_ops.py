@@ -54,15 +54,23 @@ def get_cache_stats(prefs=None, force_refresh: bool = False) -> Dict[str, Any]:
     total_size = 0
     file_count = 0
 
+    from ...bridge.engine import get_libmtk
+
+    mtk = get_libmtk()
     if cache_path.exists():
-        for root, _, files in os.walk(cache_path):
-            for f in files:
-                fp = Path(root) / f
-                try:
-                    total_size += fp.stat().st_size
-                    file_count += 1
-                except Exception:
-                    pass
+        if mtk is not None and hasattr(mtk, "cache_dir_stats"):
+            stats = mtk.cache_dir_stats(path_str)
+            total_size = int(stats.get("total_bytes", 0))
+            file_count = int(stats.get("file_count", 0))
+        else:
+            for root, _, files in os.walk(cache_path):
+                for f in files:
+                    fp = Path(root) / f
+                    try:
+                        total_size += fp.stat().st_size
+                        file_count += 1
+                    except Exception:
+                        pass
 
     if total_size < 1024:
         size_str = f"{total_size} B"
@@ -98,35 +106,24 @@ def clear_cache(prefs=None, on_invalidate_callback=None) -> int:
     cache_path = get_cache_dir(prefs)
     freed_bytes = 0
 
-    def _item_size(p: Path) -> int:
-        if p.is_file():
-            try:
-                return p.stat().st_size
-            except Exception:
-                return 0
-        total = 0
-        try:
-            for root, _, files in os.walk(p):
-                for f in files:
-                    try:
-                        total += (Path(root) / f).stat().st_size
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        return total
+    from ...bridge.engine import get_libmtk
 
+    mtk = get_libmtk()
     if cache_path.exists():
-        for item in list(cache_path.iterdir()):
-            size = _item_size(item)
-            try:
-                if item.is_dir():
-                    shutil.rmtree(item, ignore_errors=False)
-                else:
-                    item.unlink()
-                freed_bytes += size
-            except Exception as exc:
-                logger.warning("Failed to remove cache entry %s: %s", item, exc)
+        if mtk is not None and hasattr(mtk, "cache_dir_stats") and hasattr(mtk, "clear_cache_dir"):
+            before = int(mtk.cache_dir_stats(str(cache_path)).get("total_bytes", 0))
+            mtk.clear_cache_dir(str(cache_path))
+            after = int(mtk.cache_dir_stats(str(cache_path)).get("total_bytes", 0))
+            freed_bytes = max(0, before - after)
+        else:
+            for item in list(cache_path.iterdir()):
+                try:
+                    if item.is_dir():
+                        shutil.rmtree(item, ignore_errors=False)
+                    else:
+                        item.unlink()
+                except Exception as exc:
+                    logger.warning("Failed to remove cache entry %s: %s", item, exc)
 
     _cached_cache_stats = None
     _cached_cache_stats_path = None

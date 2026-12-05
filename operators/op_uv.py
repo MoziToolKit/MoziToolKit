@@ -9,7 +9,7 @@ from bpy.props import FloatProperty, EnumProperty, BoolProperty
 import numpy as np
 
 from ..bridge import batch_analyze_transparent_faces
-from ..bridge.uv import scale_uv as rust_scale_uv
+from ..bridge.uv import scale_mesh_uvs_inplace as rust_scale_mesh_uvs_inplace
 from ..utils.mesh import (
     SELECTION_ACTION_ITEMS,
     SELECTION_SCOPE_ITEMS,
@@ -75,15 +75,38 @@ class MOZI_OT_scale_uv(bpy.types.Operator):
                 self.report({"WARNING"}, "No faces available to scale UV.")
                 return {"CANCELLED"}
 
-            for face in target_faces:
-                if not face.loops:
-                    continue
-                uvs = [(loop[uv_layer].uv.x, loop[uv_layer].uv.y) for loop in face.loops]
-                scaled_uvs = rust_scale_uv(uvs, self.scale_factor)
-                for loop, (u, v) in zip(face.loops, scaled_uvs):
-                    loop[uv_layer].uv.x = u
-                    loop[uv_layer].uv.y = v
-                scaled_faces_count += 1
+            valid_faces = [f for f in target_faces if f.loops]
+            if not valid_faces:
+                self.report({"WARNING"}, "No faces available to scale UV.")
+                return {"CANCELLED"}
+
+            total_loops = sum(len(f.loops) for f in valid_faces)
+            uvs_arr = np.empty(total_loops * 2, dtype=np.float32)
+            starts_arr = np.empty(len(valid_faces), dtype=np.uint32)
+            totals_arr = np.empty(len(valid_faces), dtype=np.uint32)
+
+            cursor = 0
+            for f_idx, face in enumerate(valid_faces):
+                loops = face.loops
+                n = len(loops)
+                starts_arr[f_idx] = cursor
+                totals_arr[f_idx] = n
+                for loop in loops:
+                    uv = loop[uv_layer].uv
+                    uvs_arr[cursor * 2] = uv.x
+                    uvs_arr[cursor * 2 + 1] = uv.y
+                    cursor += 1
+
+            scaled_faces_count = rust_scale_mesh_uvs_inplace(
+                uvs_arr, starts_arr, totals_arr, self.scale_factor
+            )
+
+            cursor = 0
+            for face in valid_faces:
+                for loop in face.loops:
+                    loop[uv_layer].uv.x = float(uvs_arr[cursor * 2])
+                    loop[uv_layer].uv.y = float(uvs_arr[cursor * 2 + 1])
+                    cursor += 1
 
         self.report({"INFO"}, f"Scaled UV for {scaled_faces_count} face(s) by factor {self.scale_factor:.3f}")
         return {"FINISHED"}
@@ -146,10 +169,14 @@ class MOZI_OT_select_transparent_faces(bpy.types.Operator):
                 self.report({"WARNING"}, "No faces found in specified selection scope.")
                 return {"CANCELLED"}
 
-            # Group faces by Image
+            # Group faces by Image (cache material_index -> Image to avoid per-face node-tree walks)
             image_groups: dict[bpy.types.Image, list[tuple[bpy.types.BMFace, list[tuple[float, float]]]]] = {}
+            mat_image_cache: dict[int, bpy.types.Image | None] = {}
             for face in target_faces:
-                img = find_face_image(face, obj, context)
+                mat_idx = face.material_index
+                if mat_idx not in mat_image_cache:
+                    mat_image_cache[mat_idx] = find_face_image(face, obj, context)
+                img = mat_image_cache[mat_idx]
                 if not img or img.size[0] <= 0 or img.size[1] <= 0:
                     continue
                 uvs = [(loop[uv_layer].uv.x, loop[uv_layer].uv.y) for loop in face.loops]

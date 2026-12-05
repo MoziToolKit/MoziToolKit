@@ -369,39 +369,48 @@ def update_object_biome(
                     except Exception:
                         pass
             elif len(obj.material_slots) > 0:
-                derived_keys = []
-                for poly in mesh.polygons:
-                    m_idx = poly.material_index
-                    mat = obj.material_slots[m_idx].material if m_idx < len(obj.material_slots) else None
-                    key = (mat.get("mtk_source_texture_key") or mat.get("mtk:material_id") or "") if mat else ""
-                    derived_keys.append(str(key))
-
-                if derived_keys and all(derived_keys):
-                    d_pal = list(dict.fromkeys(derived_keys))
-                    d_k2i = {k: i for i, k in enumerate(d_pal)}
-                    d_idx = np.fromiter((d_k2i[k] for k in derived_keys), dtype=np.uint32, count=len(derived_keys))
-                    biome_resolver = get_or_load_biome_resolver(pack_stack=effective_stack)
-                    packed_tint_data, tint_colors = compute_biome_tint_attributes_paletted(
-                        d_pal,
-                        d_idx,
-                        biome_preset=biome_name,
-                        resolver=biome_resolver,
-                        custom_temp=custom_temp,
-                        custom_humidity=custom_humidity,
-                        custom_grass=custom_grass,
-                        custom_foliage=custom_foliage,
-                        custom_dry_foliage=custom_dry_foliage,
-                        custom_water=custom_water,
-                        has_custom_grass=has_custom_grass,
-                        has_custom_foliage=has_custom_foliage,
-                        has_custom_dry_foliage=has_custom_dry_foliage,
-                    )
-                    apply_biome_tint_attributes(mesh, packed_tint_data, tint_colors)
-                    if hasattr(mesh, "__setitem__"):
-                        try:
-                            mesh["mtk:biome_tint_initialized"] = True
-                        except Exception:
-                            pass
+                num_polys = len(mesh.polygons)
+                slot_keys = [
+                    str((slot.material.get("mtk_source_texture_key") or slot.material.get("mtk:material_id") or ""))
+                    if slot.material
+                    else ""
+                    for slot in obj.material_slots
+                ]
+                if num_polys > 0 and slot_keys:
+                    mat_indices = np.empty(num_polys, dtype=np.int32)
+                    mesh.polygons.foreach_get("material_index", mat_indices)
+                    valid_mask = (mat_indices >= 0) & (mat_indices < len(slot_keys))
+                    used_slots = np.unique(mat_indices[valid_mask])
+                    if valid_mask.all() and all(slot_keys[int(s)] for s in used_slots):
+                        d_pal = list(dict.fromkeys(slot_keys[int(s)] for s in used_slots))
+                        d_k2i = {k: i for i, k in enumerate(d_pal)}
+                        slot_to_pal = np.array(
+                            [d_k2i.get(k, 0) for k in slot_keys],
+                            dtype=np.uint32,
+                        )
+                        d_idx = slot_to_pal[mat_indices]
+                        biome_resolver = get_or_load_biome_resolver(pack_stack=effective_stack)
+                        packed_tint_data, tint_colors = compute_biome_tint_attributes_paletted(
+                            d_pal,
+                            d_idx,
+                            biome_preset=biome_name,
+                            resolver=biome_resolver,
+                            custom_temp=custom_temp,
+                            custom_humidity=custom_humidity,
+                            custom_grass=custom_grass,
+                            custom_foliage=custom_foliage,
+                            custom_dry_foliage=custom_dry_foliage,
+                            custom_water=custom_water,
+                            has_custom_grass=has_custom_grass,
+                            has_custom_foliage=has_custom_foliage,
+                            has_custom_dry_foliage=has_custom_dry_foliage,
+                        )
+                        apply_biome_tint_attributes(mesh, packed_tint_data, tint_colors)
+                        if hasattr(mesh, "__setitem__"):
+                            try:
+                                mesh["mtk:biome_tint_initialized"] = True
+                            except Exception:
+                                pass
 
     obj["mtk:biome_preset"] = biome_name
     from ...world.hierarchy import resolve_root_container

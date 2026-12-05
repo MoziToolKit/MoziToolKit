@@ -110,14 +110,20 @@ def resolve_and_apply_world_biome_tint(
             source_keys = resolve_source_texture_keys(target_mesh)
 
     if not any(source_keys) and obj and len(getattr(obj, "material_slots", [])) > 0:
-        derived = []
-        for poly in target_mesh.polygons:
-            m_idx = poly.material_index
-            mat = obj.material_slots[m_idx].material if m_idx < len(obj.material_slots) else None
-            key = (mat.get("mtk_source_texture_key") or mat.get("mtk:material_id") or "") if mat else ""
-            derived.append(str(key))
-        if derived and all(derived):
-            source_keys = derived
+        num_polys = len(target_mesh.polygons)
+        slot_keys = [
+            str((slot.material.get("mtk_source_texture_key") or slot.material.get("mtk:material_id") or ""))
+            if slot.material
+            else ""
+            for slot in obj.material_slots
+        ]
+        if num_polys > 0 and slot_keys:
+            mat_indices = np.empty(num_polys, dtype=np.int32)
+            target_mesh.polygons.foreach_get("material_index", mat_indices)
+            if ((mat_indices >= 0) & (mat_indices < len(slot_keys))).all():
+                used_slots = np.unique(mat_indices)
+                if all(slot_keys[int(s)] for s in used_slots):
+                    source_keys = [slot_keys[int(i)] for i in mat_indices]
 
     has_coords = (
         hasattr(target_mesh, "attributes")

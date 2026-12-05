@@ -12,41 +12,17 @@ from bpy.props import BoolProperty
 logger = logging.getLogger("MoziToolKit.Operators.VoxelCloud")
 
 from ..utils.point_cloud import (
-    get_associated_parent_mesh,
-    get_associated_voxel_cloud,
-    is_voxel_cloud_visible,
+    are_world_clouds_visible,
+    resolve_world_point_clouds,
     set_voxel_cloud_visibility,
+    set_world_clouds_visibility,
 )
 from ..utils.system import register_menu_item
 
 
 def _resolve_world_and_cloud_set(context):
-    """Resolves (root, world_mesh_obj, primary_cloud, all_clouds) from current context selection."""
-    from ..utils.world.hierarchy import resolve_hierarchy
-    from ..utils.world.regions import get_region_coord, iter_world_cloud_children
-
-    ctx = resolve_hierarchy(context)
-    all_clouds = iter_world_cloud_children(ctx.root) if ctx.root is not None else []
-    if not all_clouds and ctx.point_cloud is not None:
-        all_clouds = [ctx.point_cloud]
-
-    # If the user selected a specific region mesh or region cloud, match its corresponding cloud
-    active = getattr(context, "active_object", None) if context is not None else None
-    primary_cloud = ctx.point_cloud
-    if active is not None and all_clouds:
-        if active in all_clouds:
-            primary_cloud = active
-        else:
-            active_coord = get_region_coord(active)
-            if active_coord is not None:
-                for c in all_clouds:
-                    if get_region_coord(c) == active_coord:
-                        primary_cloud = c
-                        break
-    if primary_cloud is None and all_clouds:
-        primary_cloud = all_clouds[0]
-
-    return ctx.root, ctx.primary_mesh, primary_cloud, all_clouds
+    """Delegates to the canonical point cloud SSOT `resolve_world_point_clouds`."""
+    return resolve_world_point_clouds(context)
 
 
 def _resolve_world_and_cloud_objects(context):
@@ -165,7 +141,7 @@ class MOZI_OT_toggle_voxel_cloud(bpy.types.Operator):
             return {"CANCELLED"}
 
         action = getattr(self, "action", "TOGGLE")
-        currently_visible = any(is_voxel_cloud_visible(c) for c in all_clouds)
+        currently_visible = are_world_clouds_visible(all_clouds)
         if action == "SHOW":
             new_state = True
         elif action == "HIDE":
@@ -179,8 +155,7 @@ class MOZI_OT_toggle_voxel_cloud(bpy.types.Operator):
             if active in all_clouds:
                 _exit_carve_mode(context, world_obj or root_obj, active)
 
-        for c_obj in all_clouds:
-            set_voxel_cloud_visibility(c_obj, new_state)
+        set_world_clouds_visibility(all_clouds, new_state)
 
         count = len(all_clouds)
         label = f"'{primary_cloud.name}'" if count == 1 else f"{count} region voxel clouds"

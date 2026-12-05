@@ -33,7 +33,10 @@ from ..point_cloud.dirty_tracker import (
     mark_cloud_clean,
     suppress_cloud_dirty_tracking,
 )
-from ..point_cloud.hierarchy import setup_voxel_mask_modifier
+from ..point_cloud.hierarchy import (
+    is_voxel_cloud_object,
+    setup_voxel_mask_modifier,
+)
 
 logger = logging.getLogger("MoziToolKit.World.Regions")
 
@@ -72,25 +75,26 @@ def is_sub_container(obj: Optional[Any]) -> bool:
 
 
 def resolve_root_from_object(obj: Optional[Any]) -> Optional[Any]:
-    """Walks up through MESH_GROUP/CLOUD_GROUP sub-containers to the Root Container Empty."""
+    """Walks up from any child mesh, point cloud, or MESH_GROUP/CLOUD_GROUP sub-container
+    to the owning Root Container Empty.
+
+    Returns the Root Container Empty if found, or `obj` itself when `obj` is already a
+    non-sub-container Empty; returns `None` if no enclosing Empty container exists.
+    """
     cur = obj
     seen: Set[int] = set()
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
-        if is_sub_container(cur):
-            cur = getattr(cur, "parent", None)
-            continue
-        return cur
+        if getattr(cur, "type", "") == "EMPTY":
+            if is_sub_container(cur):
+                cur = getattr(cur, "parent", None)
+                continue
+            return cur
+        cur = getattr(cur, "parent", None)
     return None
 
 
-def _is_cloud_object(obj: Any) -> bool:
-    if obj is None or getattr(obj, "type", "") != "MESH":
-        return False
-    if _safe_get(obj, "mtk_is_voxel_cloud") or _safe_get(obj, "mtk:is_voxel_cloud"):
-        return True
-    name = getattr(obj, "name", "")
-    return name.endswith("_VoxelCloud") or "_Cloud_R_" in name
+_is_cloud_object = is_voxel_cloud_object
 
 
 def find_group_empty(root: Optional[Any], role: str) -> Optional[Any]:
@@ -277,6 +281,37 @@ def remove_object_and_data(obj: Any) -> None:
             pass
 
 
+def prune_stale_regions(
+    root: Any,
+    active_coords: Iterable[Tuple[int, int]],
+    *,
+    prune_meshes: bool = True,
+    prune_clouds: bool = False,
+) -> int:
+    """Removes region Mesh and/or VoxelPointCloud children not present in `active_coords`."""
+    if root is None:
+        return 0
+    active_set = {(int(c[0]), int(c[1])) for c in active_coords}
+    removed = 0
+    if prune_meshes:
+        mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
+        if mesh_group is not None:
+            for ch in list(getattr(mesh_group, "children", [])):
+                coord = get_region_coord(ch)
+                if coord is not None and coord not in active_set:
+                    remove_object_and_data(ch)
+                    removed += 1
+    if prune_clouds:
+        cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+        if cloud_group is not None:
+            for ch in list(getattr(cloud_group, "children", [])):
+                coord = get_region_coord(ch)
+                if coord is not None and coord not in active_set:
+                    remove_object_and_data(ch)
+                    removed += 1
+    return removed
+
+
 def clear_region_groups(root: Any, *, clear_meshes: bool = True, clear_clouds: bool = True) -> None:
     """Removes MESH_GROUP and/or CLOUD_GROUP sub-containers and all their region children."""
     if clear_meshes:
@@ -318,9 +353,6 @@ def extract_world_point_cloud(obj: Any) -> Optional[Any]:
     if obj is None:
         return None
     root = resolve_root_from_object(obj)
-    if root is None or getattr(root, "type", "") != "EMPTY":
-        parent = getattr(obj, "parent", None)
-        root = resolve_root_from_object(parent) if parent is not None else None
 
     if root is not None and getattr(root, "type", "") == "EMPTY":
         clouds = iter_world_cloud_children(root)
@@ -366,13 +398,7 @@ def sync_region_clouds_from_session(
     clear_flat_unified_children(root, clear_meshes=False, clear_clouds=True)
     active_coords = session_or_world.active_regions(int(region_chunks))
     active_set = {(int(rx), int(rz)) for rx, rz in active_coords}
-
-    cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
-    if cloud_group is not None:
-        for ch in list(getattr(cloud_group, "children", [])):
-            c = get_region_coord(ch)
-            if c is not None and c not in active_set:
-                remove_object_and_data(ch)
+    prune_stale_regions(root, active_set, prune_meshes=False, prune_clouds=True)
 
     cloud_objects: List[Any] = []
     with suppress_cloud_dirty_tracking():
@@ -386,6 +412,12 @@ def sync_region_clouds_from_session(
                 setup_voxel_mask_modifier(c_obj, initial_hidden=initial_hidden, force_update=True)
                 mark_cloud_clean(c_obj)
                 cloud_objects.append(c_obj)
+            else:
+                cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
+                if cloud_group is not None:
+                    for ch in list(getattr(cloud_group, "children", [])):
+                        if get_region_coord(ch) == (int(rx), int(rz)):
+                            remove_object_and_data(ch)
     return cloud_objects
 
 
@@ -417,20 +449,8 @@ def sync_regions_to_blender(
     active_set = set(active_coords)
 
     # Remove obsolete region objects no longer in active_coords
+    prune_stale_regions(root, active_set, prune_meshes=True, prune_clouds=sync_point_cloud)
     mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
-    if mesh_group is not None:
-        for ch in list(getattr(mesh_group, "children", [])):
-            coord = get_region_coord(ch)
-            if coord is not None and coord not in active_set:
-                remove_object_and_data(ch)
-
-    if sync_point_cloud:
-        cloud_group = find_group_empty(root, ROLE_CLOUD_GROUP)
-        if cloud_group is not None:
-            for ch in list(getattr(cloud_group, "children", [])):
-                coord = get_region_coord(ch)
-                if coord is not None and coord not in active_set:
-                    remove_object_and_data(ch)
 
     total_verts = 0
     total_faces = 0
@@ -549,17 +569,12 @@ def apply_region_meshes_delta(
     """
     if is_full_sync:
         clear_flat_unified_children(root, clear_meshes=True, clear_clouds=False)
-        mesh_group = find_group_empty(root, ROLE_MESH_GROUP)
-        if mesh_group is not None:
-            active_set = {
-                (int(c[0]), int(c[1]))
-                for c, m in regions_dict.items()
-                if m is not None and getattr(m, "vertex_count", 0) > 0
-            }
-            for ch in list(getattr(mesh_group, "children", [])):
-                coord = get_region_coord(ch)
-                if coord is not None and coord not in active_set:
-                    remove_object_and_data(ch)
+        active_set = {
+            (int(c[0]), int(c[1]))
+            for c, m in regions_dict.items()
+            if m is not None and getattr(m, "vertex_count", 0) > 0
+        }
+        prune_stale_regions(root, active_set, prune_meshes=True, prune_clouds=False)
 
     inject_ms = 0.0
     materials_ms = 0.0
@@ -702,6 +717,7 @@ __all__ = [
     "get_or_create_region_mesh",
     "get_or_create_region_cloud",
     "remove_object_and_data",
+    "prune_stale_regions",
     "clear_region_groups",
     "clear_flat_unified_children",
     "extract_merged_storage_from_root",

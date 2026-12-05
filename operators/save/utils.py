@@ -1,38 +1,39 @@
 """
 Hierarchy and container helper utilities for Minecraft Save containers.
+
+Delegates all upward/downward hierarchy resolution to the canonical SSOT in
+`utils.world.hierarchy` so both Unified and Region-chunked multi-layer containers
+(`Root -> Meshes/VoxelClouds -> Mesh_R_x_z / Cloud_R_x_z`) resolve identically.
 """
 
 from __future__ import annotations
 
 from typing import Any, Optional, Tuple
 
-import bpy
+from ...utils.world.hierarchy import (
+    get_container_type,
+    is_mtk_container,
+    resolve_hierarchy,
+)
 
 
 def is_save_root_container(obj: Optional[Any]) -> bool:
     """Checks whether an object is a root Empty container for an imported Minecraft save."""
-    if not obj:
+    if not obj or not is_mtk_container(obj):
         return False
-    if getattr(obj, "type", "") != 'EMPTY':
-        return False
-    if hasattr(obj, "get"):
-        c_type = obj.get("mtk:container_type")
-        if c_type == "SAVE":
-            return True
-        if obj.get("mozi_save_uuid") is not None:
-            return True
-    return False
+    return get_container_type(obj) == "SAVE"
 
 
 def is_save_child_object(obj: Optional[Any]) -> bool:
-    """Checks whether an object is a child mesh or cloud belonging to a Save container."""
-    if not obj:
+    """Checks whether an object is any descendant (sub-container, mesh, or cloud) of a Save container."""
+    if not obj or is_save_root_container(obj):
         return False
-    if hasattr(obj, "get") and (obj.get("mtk:is_save_mesh") or obj.get("mozi_save_uuid")):
+    ctx = resolve_hierarchy(obj)
+    if ctx.root is not None and ctx.container_type == "SAVE":
         return True
-    parent = getattr(obj, "parent", None)
-    if parent and is_save_root_container(parent):
-        return True
+    if getattr(obj, "type", "") != "EMPTY" and hasattr(obj, "get"):
+        if obj.get("mtk:is_save_mesh") or obj.get("mozi_save_uuid"):
+            return True
     return False
 
 
@@ -40,52 +41,18 @@ def resolve_save_container(
     obj: Optional[Any],
 ) -> Tuple[Optional[Any], Optional[Any], Optional[Any]]:
     """
-    Resolves (root_container, mesh_child, cloud_child) for any object
-    belonging to a Minecraft Save container hierarchy.
+    Resolves `(root_container, mesh_child, cloud_child)` for any object
+    belonging to a Minecraft Save container hierarchy (Unified or Region-chunked).
     """
     if not obj:
         return None, None, None
 
-    root = None
-    if is_save_root_container(obj):
-        root = obj
-    else:
-        parent = getattr(obj, "parent", None)
-        if parent and is_save_root_container(parent):
-            root = parent
+    ctx = resolve_hierarchy(obj)
+    if ctx.root is not None and ctx.container_type == "SAVE":
+        return ctx.root, ctx.primary_mesh, ctx.point_cloud
 
-    if root is None:
-        # Fallback: check if active object itself is a standalone save mesh
-        if hasattr(obj, "get") and obj.get("mozi_save_uuid"):
-            return None, obj, None
-        return None, None, None
+    # Standalone save mesh without an enclosing root container
+    if getattr(obj, "type", "") == "MESH" and hasattr(obj, "get") and obj.get("mozi_save_uuid"):
+        return None, obj, ctx.point_cloud
 
-    mesh_child = None
-    cloud_child = None
-
-    for ch in getattr(root, "children", []):
-        ch_type = getattr(ch, "type", "")
-        if ch_type == "MESH":
-            is_cloud = False
-            if hasattr(ch, "get"):
-                is_cloud = bool(ch.get("mtk_is_voxel_cloud"))
-            if not is_cloud and getattr(ch, "name", "").endswith("_VoxelCloud"):
-                is_cloud = True
-
-            if is_cloud:
-                cloud_child = ch
-            else:
-                if mesh_child is None:
-                    mesh_child = ch
-
-    if mesh_child is None and bpy and hasattr(bpy, "data") and hasattr(bpy.data, "objects"):
-        cand = bpy.data.objects.get(f"{root.name}_Mesh")
-        if cand and getattr(cand, "type", "") == "MESH":
-            mesh_child = cand
-
-    if cloud_child is None and bpy and hasattr(bpy, "data") and hasattr(bpy.data, "objects"):
-        cand = bpy.data.objects.get(f"{root.name}_VoxelCloud")
-        if cand and getattr(cand, "type", "") == "MESH":
-            cloud_child = cand
-
-    return root, mesh_child, cloud_child
+    return None, None, None

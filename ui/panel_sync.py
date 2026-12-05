@@ -353,7 +353,7 @@ class MOZI_PT_live_sync(bpy.types.Panel):
     @classmethod
     def poll(cls, context):
         obj = getattr(context, "object", None)
-        if not obj or obj.type == 'EMPTY':
+        if not obj or is_yefira_root_object(obj):
             return False
         return is_yefira_world_object(obj)
 

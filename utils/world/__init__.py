@@ -19,6 +19,7 @@ from .assembler import (
 from .hierarchy import (
     HierarchyContext,
     resolve_hierarchy,
+    resolve_root_container,
     is_mtk_container,
     get_container_type,
     resolve_target_meshes,
@@ -49,6 +50,7 @@ __all__ = [
     "update_world_mesh",
     "HierarchyContext",
     "resolve_hierarchy",
+    "resolve_root_container",
     "is_mtk_container",
     "get_container_type",
     "resolve_target_meshes",

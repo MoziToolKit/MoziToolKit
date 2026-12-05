@@ -51,16 +51,15 @@ def is_mtk_object(obj: Optional[bpy.types.Object]) -> bool:
     if not obj:
         return False
     if getattr(obj, "type", "") == "EMPTY":
-        from ...world.hierarchy import is_mtk_container
-        return is_mtk_container(obj)
+        from ...world.hierarchy import resolve_root_container
+        return resolve_root_container(obj) is not None
     if obj.type != "MESH" or obj.data is None:
         return False
     if obj.get("mtk:provenance_schema_version") is not None or obj.get("mtk:biome_preset") is not None:
         return True
-    if obj.parent and getattr(obj.parent, "type", "") == "EMPTY":
-        from ...world.hierarchy import is_mtk_container
-        if is_mtk_container(obj.parent):
-            return True
+    from ...world.hierarchy import resolve_root_container
+    if resolve_root_container(obj) is not None:
+        return True
     mesh = obj.data
     attrs = mesh.attributes
     if any(
@@ -176,9 +175,11 @@ def update_object_biome(
             return False
 
         obj["mtk:biome_preset"] = "WORLD"
-        if getattr(obj, "parent", None) and getattr(obj.parent, "type", "") == "EMPTY":
+        from ...world.hierarchy import resolve_root_container
+        root_cont = resolve_root_container(obj)
+        if root_cont is not None and root_cont is not obj:
             try:
-                obj.parent["mtk:biome_preset"] = "WORLD"
+                root_cont["mtk:biome_preset"] = "WORLD"
             except Exception:
                 pass
         if hasattr(mesh, "update"):
@@ -403,9 +404,11 @@ def update_object_biome(
                             pass
 
     obj["mtk:biome_preset"] = biome_name
-    if getattr(obj, "parent", None) and getattr(obj.parent, "type", "") == "EMPTY":
+    from ...world.hierarchy import resolve_root_container
+    root_cont = resolve_root_container(obj)
+    if root_cont is not None and root_cont is not obj:
         try:
-            obj.parent["mtk:biome_preset"] = biome_name
+            root_cont["mtk:biome_preset"] = biome_name
         except Exception:
             pass
     if hasattr(mesh, "update"):

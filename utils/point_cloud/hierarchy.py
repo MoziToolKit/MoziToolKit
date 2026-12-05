@@ -5,7 +5,7 @@ Hierarchy, masking, and object relationship management for Voxel Point Clouds.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any, Iterable, List, Optional, Tuple
 
 import bpy
 
@@ -13,6 +13,21 @@ from ...bridge.point_cloud import inject_voxel_point_cloud, storage_to_point_clo
 from ...bridge.point_cloud.constants import MASK_MODIFIER_NAME, VOXEL_VERTEX_GROUP
 
 logger = logging.getLogger("MoziToolKit.Utils.PointCloud.Hierarchy")
+
+
+def is_voxel_cloud_object(obj: Optional[Any]) -> bool:
+    """Canonical SSOT predicate identifying a Voxel Point Cloud Mesh (Unified or Region)."""
+    if obj is None or getattr(obj, "type", "") != "MESH":
+        return False
+    getter = getattr(obj, "get", None)
+    if callable(getter):
+        try:
+            if getter("mtk_is_voxel_cloud") or getter("mtk:is_voxel_cloud"):
+                return True
+        except Exception:
+            pass
+    name = getattr(obj, "name", "")
+    return name.endswith("_VoxelCloud") or "_Cloud_R_" in name
 
 
 def setup_voxel_mask_modifier(
@@ -137,8 +152,86 @@ def is_voxel_cloud_visible(
     return not mod.invert_vertex_group
 
 
+def set_world_clouds_visibility(
+    clouds: Iterable[Any],
+    visible: bool,
+    modifier_name: str = MASK_MODIFIER_NAME,
+) -> int:
+    """Batch-sets Mask modifier visibility across all clouds of a world (Unified or Region)."""
+    updated = 0
+    for c_obj in clouds:
+        if set_voxel_cloud_visibility(c_obj, visible, modifier_name=modifier_name):
+            updated += 1
+    return updated
+
+
+def are_world_clouds_visible(
+    clouds: Iterable[Any],
+    modifier_name: str = MASK_MODIFIER_NAME,
+) -> bool:
+    """Returns True if any cloud in `clouds` is currently visible in the viewport."""
+    return any(is_voxel_cloud_visible(c, modifier_name=modifier_name) for c in clouds)
+
+
+def count_world_cloud_voxels(clouds: Iterable[Any]) -> int:
+    """Returns total voxel point count across all clouds of a world."""
+    total = 0
+    for c_obj in clouds:
+        data = getattr(c_obj, "data", None)
+        if data is not None and hasattr(data, "vertices"):
+            total += len(data.vertices)
+    return total
+
+
+def resolve_world_point_clouds(
+    target: Any,
+) -> Tuple[Optional[Any], Optional[Any], Optional[Any], List[Any]]:
+    """
+    Canonical SSOT resolver for point cloud operations.
+    Accepts a `bpy.types.Context` or any `bpy.types.Object` (Root Container,
+    MESH_GROUP/CLOUD_GROUP sub-container, unified/region surface mesh, or
+    unified/region voxel point cloud) and returns:
+
+        `(root, primary_mesh, primary_cloud, all_clouds)`
+
+    When `target` (or `context.active_object`) is a specific region mesh or region cloud,
+    `primary_cloud` resolves to the matching `(rx, rz)` region cloud.
+    """
+    if target is None:
+        return None, None, None, []
+
+    from ..world.hierarchy import resolve_hierarchy
+    from ..world.regions import get_region_coord
+
+    ctx = resolve_hierarchy(target)
+    all_clouds: List[Any] = list(ctx.point_clouds)
+    if not all_clouds and ctx.point_cloud is not None:
+        all_clouds = [ctx.point_cloud]
+
+    active = (
+        getattr(target, "active_object", None) or getattr(target, "object", None)
+        if (hasattr(target, "active_object") or hasattr(target, "selected_objects"))
+        else target
+    )
+    primary_cloud = ctx.point_cloud
+    if active is not None and all_clouds:
+        if active in all_clouds:
+            primary_cloud = active
+        else:
+            active_coord = get_region_coord(active)
+            if active_coord is not None:
+                for c in all_clouds:
+                    if get_region_coord(c) == active_coord:
+                        primary_cloud = c
+                        break
+    if primary_cloud is None and all_clouds:
+        primary_cloud = all_clouds[0]
+
+    return ctx.root, ctx.primary_mesh, primary_cloud, all_clouds
+
+
 def get_associated_voxel_cloud(mesh_or_obj: Any) -> Optional[Any]:
-    """Resolves the associated Voxel Point Cloud object from a world mesh object or vice versa."""
+    """Resolves the associated Voxel Point Cloud object from any MTK object (Unified or Region)."""
     if mesh_or_obj is None:
         return None
 
@@ -146,49 +239,36 @@ def get_associated_voxel_cloud(mesh_or_obj: Any) -> Optional[Any]:
     if obj is None:
         return None
 
-    # If obj is already a voxel cloud
-    if obj.get("mtk_is_voxel_cloud"):
+    if is_voxel_cloud_object(obj):
         return obj
 
-    # Query from object custom property pointer
-    cloud_name = obj.get("mtk_voxel_cloud")
+    # Canonical hierarchy resolution (handles Root, sub-containers, region meshes, flat children)
+    _, _, primary_cloud, _ = resolve_world_point_clouds(obj)
+    if primary_cloud is not None:
+        return primary_cloud
+
+    # Standalone custom property or naming convention fallback
+    cloud_name = obj.get("mtk_voxel_cloud") if hasattr(obj, "get") else None
     if cloud_name and cloud_name in bpy.data.objects:
         cand = bpy.data.objects[cloud_name]
         if cand and cand.type == "MESH":
             return cand
 
-    # Query by convention: f"{obj.name}_VoxelCloud"
     conv_name = f"{obj.name}_VoxelCloud"
     if conv_name in bpy.data.objects:
         cand = bpy.data.objects[conv_name]
         if cand and cand.type == "MESH":
             return cand
 
-    # Query children
     for child in getattr(obj, "children", []):
-        if child.get("mtk_is_voxel_cloud") or child.name.endswith("_VoxelCloud"):
+        if is_voxel_cloud_object(child):
             return child
-
-    # Region-partitioned dual sub-container layout
-    try:
-        from ..world.regions import iter_world_cloud_children, resolve_root_from_object
-
-        cand_root = resolve_root_from_object(obj)
-        if cand_root is not None and getattr(cand_root, "type", "") != "EMPTY":
-            parent_obj = getattr(cand_root, "parent", None)
-            cand_root = resolve_root_from_object(parent_obj) if parent_obj is not None else None
-        if cand_root is not None and getattr(cand_root, "type", "") == "EMPTY":
-            clouds = iter_world_cloud_children(cand_root)
-            if clouds:
-                return clouds[0]
-    except Exception:
-        pass
 
     return None
 
 
 def get_associated_parent_mesh(cloud_or_mesh: Any) -> Optional[Any]:
-    """Resolves the parent world mesh object from an associated voxel point cloud."""
+    """Resolves the associated surface world mesh object from a voxel point cloud (Unified or Region)."""
     if cloud_or_mesh is None:
         return None
 
@@ -196,20 +276,26 @@ def get_associated_parent_mesh(cloud_or_mesh: Any) -> Optional[Any]:
     if obj is None:
         return None
 
-    # If already parent mesh (not a voxel cloud itself)
-    if not obj.get("mtk_is_voxel_cloud"):
+    if not is_voxel_cloud_object(obj):
         return obj
 
-    # Query parent hierarchy
+    # Canonical hierarchy resolution (handles Region mode CLOUD_GROUP -> MESH_GROUP matching by coord)
+    from ..world.hierarchy import resolve_hierarchy
+    from ..world.regions import get_region_coord
+
+    ctx = resolve_hierarchy(obj)
+    if ctx.child_meshes:
+        cloud_coord = get_region_coord(obj)
+        if cloud_coord is not None:
+            for m in ctx.child_meshes:
+                if get_region_coord(m) == cloud_coord:
+                    return m
+        return ctx.primary_mesh or ctx.child_meshes[0]
+
     if obj.parent and obj.parent.type == "MESH":
         return obj.parent
-    if obj.parent and getattr(obj.parent, "type", "") == "EMPTY":
-        for sibling in getattr(obj.parent, "children", []):
-            if sibling != obj and getattr(sibling, "type", "") == "MESH" and not sibling.get("mtk_is_voxel_cloud"):
-                return sibling
 
-    # Fallback to custom property pointer
-    world_name = obj.get("mtk_world_mesh")
+    world_name = obj.get("mtk_world_mesh") if hasattr(obj, "get") else None
     if world_name and world_name in bpy.data.objects:
         cand = bpy.data.objects[world_name]
         if cand and cand.type == "MESH":

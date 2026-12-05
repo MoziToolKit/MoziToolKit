@@ -141,6 +141,30 @@ def get_container_type(obj: Optional[Any]) -> Optional[str]:
     return None
 
 
+def resolve_root_container(obj: Optional[Any]) -> Optional[bpy.types.Object]:
+    """
+    Canonical SSOT upward resolver: climbs from any MTK object (Root Container,
+    MESH_GROUP / CLOUD_GROUP sub-container, unified/region surface mesh, or
+    unified/region voxel point cloud) to its owning MTK Root Container Empty.
+
+    Returns `None` if `obj` does not belong to an MTK container hierarchy.
+    """
+    if obj is None:
+        return None
+    cur = obj
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if getattr(cur, "type", "") == "EMPTY":
+            if is_sub_container(cur):
+                cur = getattr(cur, "parent", None)
+                continue
+            if is_mtk_container(cur):
+                return cur
+        cur = getattr(cur, "parent", None)
+    return None
+
+
 @dataclass
 class HierarchyContext:
     """Canonical representation of an active MoziToolKit hierarchy."""
@@ -149,15 +173,17 @@ class HierarchyContext:
     primary_mesh: Optional[bpy.types.Object] = None
     child_meshes: List[bpy.types.Object] = field(default_factory=list)
     point_cloud: Optional[bpy.types.Object] = None
+    point_clouds: List[bpy.types.Object] = field(default_factory=list)
     container_type: Optional[str] = None
     origin: str = ORIGIN_EXTERNAL
     is_container: bool = False
+    is_sub_container: bool = False
     is_mtk: bool = False
 
     @property
     def has_voxel_data(self) -> bool:
         """True if either a point cloud or in-memory session is active."""
-        return self.point_cloud is not None or self.container_type == "SYNC"
+        return bool(self.point_cloud is not None or self.point_clouds or self.container_type == "SYNC")
 
 
 def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
@@ -185,10 +211,11 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
         return HierarchyContext()
 
     obj_type = getattr(obj, "type", "")
+    was_sub_container = obj_type == "EMPTY" and is_sub_container(obj)
 
     # 2. Case A: Active object is an Empty Root Container (or MESH_GROUP/CLOUD_GROUP sub-container)
-    if obj_type == "EMPTY" and is_sub_container(obj):
-        resolved_root = resolve_root_from_object(obj)
+    if was_sub_container:
+        resolved_root = resolve_root_container(obj)
         if resolved_root is not None and resolved_root is not obj:
             obj = resolved_root
             obj_type = getattr(obj, "type", "")
@@ -210,6 +237,8 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
 
         if point_cloud is None:
             point_cloud = find_voxel_cloud(root)
+            if point_cloud is not None:
+                clouds = [point_cloud]
 
         primary_mesh = child_meshes[0] if child_meshes else None
         origin = classify_origin(root)
@@ -226,28 +255,32 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
             primary_mesh=primary_mesh,
             child_meshes=child_meshes,
             point_cloud=point_cloud,
+            point_clouds=clouds,
             container_type=c_type,
             origin=origin,
-            is_container=True,
+            is_container=not was_sub_container,
+            is_sub_container=was_sub_container,
             is_mtk=True,
         )
 
     # 3. Case B: Active object is a Companion Voxel Point Cloud
     if is_point_cloud(obj):
         point_cloud = obj
-        parent = getattr(obj, "parent", None)
-        root = resolve_root_from_object(parent) if parent is not None else None
-        if root is not None and not is_mtk_container(root):
-            root = None
+        root = resolve_root_container(obj)
 
         primary_mesh = None
         child_meshes: List[bpy.types.Object] = []
+        clouds: List[bpy.types.Object] = []
 
         if root is not None:
             child_meshes = iter_world_mesh_children(root)
+            clouds = iter_world_cloud_children(root)
+            if point_cloud not in clouds:
+                clouds.append(point_cloud)
             if child_meshes:
                 primary_mesh = child_meshes[0]
         else:
+            clouds = [point_cloud]
             w_name = _safe_get(obj, "mtk_world_mesh")
             if w_name and hasattr(bpy, "data") and hasattr(bpy.data, "objects"):
                 primary_mesh = bpy.data.objects.get(w_name)
@@ -269,29 +302,36 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
             primary_mesh=primary_mesh,
             child_meshes=child_meshes,
             point_cloud=point_cloud,
+            point_clouds=clouds,
             container_type=c_type,
             origin=origin,
             is_container=False,
+            is_sub_container=False,
             is_mtk=True,
         )
 
     # 4. Case C: Active object is a Surface Mesh
     if obj_type == "MESH":
-
-        parent = getattr(obj, "parent", None)
-        cand_root = resolve_root_from_object(parent) if parent is not None else None
-        root = cand_root if is_mtk_container(cand_root) else None
+        root = resolve_root_container(obj)
 
         child_meshes: List[bpy.types.Object] = []
-        point_cloud = find_voxel_cloud(obj)
+        clouds: List[bpy.types.Object] = []
+        point_cloud = None
 
         if root is not None:
             child_meshes = iter_world_mesh_children(root)
-            if point_cloud is None:
-                clouds = iter_world_cloud_children(root)
-                point_cloud = clouds[0] if clouds else find_voxel_cloud(root)
+            clouds = iter_world_cloud_children(root)
+            if clouds:
+                point_cloud = clouds[0]
+            else:
+                point_cloud = find_voxel_cloud(obj) or find_voxel_cloud(root)
+                if point_cloud is not None:
+                    clouds = [point_cloud]
         else:
             child_meshes = [obj]
+            point_cloud = find_voxel_cloud(obj)
+            if point_cloud is not None:
+                clouds = [point_cloud]
 
         primary_mesh = obj
         c_type = get_container_type(root) if root else None
@@ -315,9 +355,11 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
             primary_mesh=primary_mesh,
             child_meshes=child_meshes,
             point_cloud=point_cloud,
+            point_clouds=clouds,
             container_type=c_type,
             origin=origin,
             is_container=False,
+            is_sub_container=False,
             is_mtk=is_mtk,
         )
 

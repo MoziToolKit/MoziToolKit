@@ -11,9 +11,9 @@ import bpy
 from .ownership_hint import draw_mesh_origin_hint
 
 from ..utils.point_cloud import (
-    get_associated_voxel_cloud,
-    is_voxel_cloud_visible,
-    MASK_MODIFIER_NAME,
+    are_world_clouds_visible,
+    count_world_cloud_voxels,
+    resolve_world_point_clouds,
 )
 from ..i18n import tr
 from ..utils.mesh.ownership import ORIGIN_SAVE, classify_origin
@@ -21,10 +21,9 @@ from ..utils.system import get_prefs
 from .common import draw_vanilla_pack_warning
 
 
-def _resolve_target_cloud(context) -> tuple[Optional[bpy.types.Object], Optional[bpy.types.Object]]:
-    from ..utils.world.hierarchy import resolve_hierarchy
-    ctx = resolve_hierarchy(context)
-    return ctx.primary_mesh, ctx.point_cloud
+def _resolve_target_cloud(context):
+    _, primary_mesh, primary_cloud, _ = resolve_world_point_clouds(context)
+    return primary_mesh, primary_cloud
 
 
 class MOZI_PT_view3d_voxel_tools(bpy.types.Panel):
@@ -50,7 +49,7 @@ class MOZI_PT_view3d_voxel_tools(bpy.types.Panel):
             "Configure a Vanilla Client JAR in Preferences to enable voxel meshing and shading.",
         )
 
-        world_obj, cloud_obj = _resolve_target_cloud(context)
+        _, world_obj, cloud_obj, cloud_objs = resolve_world_point_clouds(context)
 
         # -------------------------------------------------------------
         # 1. Voxel Remesh & Point Cloud Section
@@ -75,21 +74,9 @@ class MOZI_PT_view3d_voxel_tools(bpy.types.Panel):
                 icon="ERROR",
             )
 
-        from ..utils.world.hierarchy import resolve_hierarchy
-        from ..utils.world.regions import iter_world_cloud_children
-
-        hctx = resolve_hierarchy(context)
-        cloud_objs = iter_world_cloud_children(hctx.root) if hctx.root is not None else []
-        if not cloud_objs and cloud_obj is not None:
-            cloud_objs = [cloud_obj]
-
         if cloud_objs:
-            v_count = sum(
-                len(c.data.vertices)
-                for c in cloud_objs
-                if getattr(c, "data", None) is not None and hasattr(c.data, "vertices")
-            )
-            visible = any(is_voxel_cloud_visible(c) for c in cloud_objs)
+            v_count = count_world_cloud_voxels(cloud_objs)
+            visible = are_world_clouds_visible(cloud_objs)
             is_carving = (
                 getattr(context, "mode", "OBJECT") == "EDIT_MESH"
                 and getattr(context, "active_object", None) in cloud_objs

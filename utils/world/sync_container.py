@@ -42,6 +42,10 @@ def is_yefira_root_object(obj: Optional[Any]) -> bool:
     """Identify whether a Blender object is a root Yefira live sync Empty container."""
     if not obj:
         return False
+    from .regions import is_sub_container
+
+    if is_sub_container(obj):
+        return False
     if safe_get_custom_prop(obj, "mtk:is_voxel_cloud") or safe_get_custom_prop(obj, "mtk_is_voxel_cloud"):
         return False
     if safe_get_custom_prop(obj, "mtk:is_yefira_mesh") or safe_get_custom_prop(obj, "mtk:is_section_mesh"):
@@ -63,26 +67,30 @@ def is_yefira_root_object(obj: Optional[Any]) -> bool:
         if obj_name == DEFAULT_WORLD_OBJECT_NAME or (obj_name.startswith("Yefira_World") and not obj_name.endswith(("_VoxelCloud", "_Mesh"))):
             return True
         for c in getattr(obj, "children", []):
-            if safe_get_custom_prop(c, "mtk:is_yefira_mesh") and True:
+            if safe_get_custom_prop(c, "mtk:is_yefira_mesh"):
                 return True
     return False
 
 
 def is_yefira_child_object(obj: Optional[Any]) -> bool:
-    """Identify whether a Blender object is a child section or point cloud of a Yefira container."""
-    if not obj:
+    """Identify whether a Blender object is any descendant (sub-container, mesh, or cloud) of a Yefira container."""
+    if not obj or is_yefira_root_object(obj):
         return False
     if (
         safe_get_custom_prop(obj, "mtk:is_yefira_mesh")
         or safe_get_custom_prop(obj, "mtk:is_section_mesh")
-        or safe_get_custom_prop(obj, "mtk_is_voxel_cloud")
-        or safe_get_custom_prop(obj, "mtk:is_voxel_cloud")
     ):
         return True
-    parent = getattr(obj, "parent", None)
-    if parent and is_yefira_root_object(parent):
-        if getattr(obj, "type", "") == "MESH" and (getattr(obj, "name", "").endswith("_Mesh") or safe_get_custom_prop(obj, "mtk:is_yefira_mesh")):
-            return True
+    from .hierarchy import resolve_root_container
+
+    root = resolve_root_container(obj)
+    if root is not None and is_yefira_root_object(root):
+        return True
+    if (
+        safe_get_custom_prop(obj, "mtk_is_voxel_cloud")
+        or safe_get_custom_prop(obj, "mtk:is_voxel_cloud")
+    ):
+        return root is None
     return False
 
 
@@ -144,21 +152,8 @@ def find_world_mesh_child(root_container: Optional[Any]) -> Optional[Any]:
     """Finds the primary world mesh child under the given root container (Unified or Region)."""
     if not root_container:
         return None
-    root_name = getattr(root_container, "name", "")
-    for child in getattr(root_container, "children", []):
-        if getattr(child, "type", "") != "MESH":
-            continue
-        if (
-            safe_get_custom_prop(child, "mtk_is_voxel_cloud")
-            or safe_get_custom_prop(child, "mtk:is_voxel_cloud")
-            or getattr(child, "name", "").endswith("_VoxelCloud")
-        ):
-            continue
-        if safe_get_custom_prop(child, "mtk:is_yefira_mesh"):
-            return child
-        if child.name == f"{root_name}_Mesh" or child.name.endswith("_Mesh"):
-            return child
     from .regions import iter_world_mesh_children
+
     meshes = iter_world_mesh_children(root_container)
     return meshes[0] if meshes else None
 
@@ -167,14 +162,8 @@ def find_voxel_cloud_child(root_container: Optional[Any]) -> Optional[Any]:
     """Finds the companion point cloud child under the given root container (Unified or Region)."""
     if not root_container:
         return None
-    for child in getattr(root_container, "children", []):
-        if (
-            safe_get_custom_prop(child, "mtk_is_voxel_cloud")
-            or safe_get_custom_prop(child, "mtk:is_voxel_cloud")
-            or getattr(child, "name", "").endswith("_VoxelCloud")
-        ):
-            return child
     from .regions import iter_world_cloud_children
+
     clouds = iter_world_cloud_children(root_container)
     return clouds[0] if clouds else None
 

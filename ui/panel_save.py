@@ -45,6 +45,9 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
         layout.label(text=tr("No active object"), icon='INFO')
         return
 
+    from ..utils.world.hierarchy import resolve_hierarchy
+
+    hctx = resolve_hierarchy(active_obj)
     root_obj, mesh_obj, cloud_obj = resolve_save_container(active_obj)
     target = root_obj or mesh_obj
     if not target or not hasattr(target, "get"):
@@ -66,7 +69,12 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
     box_hier = layout.box()
     if root_obj and active_obj != root_obj:
         row = box_hier.row(align=True)
-        child_icon = 'MESH_DATA' if getattr(active_obj, "type", "") == 'MESH' else 'POINTCLOUD_DATA'
+        if getattr(active_obj, "type", "") == 'EMPTY':
+            child_icon = 'EMPTY_AXIS'
+        elif active_obj in hctx.point_clouds:
+            child_icon = 'POINTCLOUD_DATA'
+        else:
+            child_icon = 'MESH_DATA'
         row.label(text=f"{tr('Child')}: {active_obj.name}", icon=child_icon)
 
         row_p = box_hier.row(align=True)
@@ -78,8 +86,18 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
         row = box_hier.row(align=True)
         row.label(text=f"{tr('Save Container')}: {name_str}", icon='EMPTY_AXIS')
 
-        m_name = mesh_obj.name if mesh_obj else tr("None")
-        c_name = cloud_obj.name if cloud_obj else tr("None")
+        mesh_count = len(hctx.child_meshes)
+        cloud_count = len(hctx.point_clouds)
+        m_name = (
+            f"{mesh_count} regions"
+            if mesh_count > 1
+            else (mesh_obj.name if mesh_obj else tr("None"))
+        )
+        c_name = (
+            f"{cloud_count} regions"
+            if cloud_count > 1
+            else (cloud_obj.name if cloud_obj else tr("None"))
+        )
         row_sub = box_hier.row(align=True)
         row_sub.scale_y = 0.85
         row_sub.label(text=f"Mesh: {m_name} | Cloud: {c_name}")
@@ -113,10 +131,18 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
     col_b.label(text=f"Max: ({max_coord[0]}, {max_coord[1]}, {max_coord[2]})")
     col_b.label(text=f"{tr('Size')}: {dx} × {dy} × {dz} ({vol:,} {tr('blocks')})", icon='INFO')
 
-    if mesh_obj and hasattr(mesh_obj, "data"):
-        b_mesh = mesh_obj.data
-        v_cnt = len(b_mesh.vertices) if hasattr(b_mesh, "vertices") else 0
-        p_cnt = len(b_mesh.polygons) if hasattr(b_mesh, "polygons") else 0
+    all_meshes = hctx.child_meshes if hctx.child_meshes else ([mesh_obj] if mesh_obj else [])
+    if all_meshes:
+        v_cnt = sum(
+            len(m.data.vertices)
+            for m in all_meshes
+            if getattr(m, "data", None) is not None and hasattr(m.data, "vertices")
+        )
+        p_cnt = sum(
+            len(m.data.polygons)
+            for m in all_meshes
+            if getattr(m, "data", None) is not None and hasattr(m.data, "polygons")
+        )
         col_b.label(text=f"{tr('Geometry')}: {v_cnt:,} {tr('vertices')}, {p_cnt:,} {tr('faces')}")
 
     # 3. Re-mesh & Selection Settings (Collapsible Subpanel)
@@ -253,7 +279,7 @@ class MOZI_PT_save_container_object(bpy.types.Panel):
     @classmethod
     def poll(cls, context):
         active = getattr(context, "active_object", None)
-        if not active or getattr(active, "type", "") == 'EMPTY':
+        if not active or is_save_root_container(active):
             return False
         return is_save_child_object(active)
 

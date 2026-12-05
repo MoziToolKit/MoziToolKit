@@ -438,20 +438,31 @@ def _sync_timer_tick() -> Optional[float]:
 
             if is_full:
                 _PENDING_REGION_QUEUE.clear()
-                _PENDING_REGION_FULL_SYNC_SEEN = set(regions_dict.keys())
+                _PENDING_REGION_FULL_SYNC_SEEN = {
+                    (int(c[0]), int(c[1]))
+                    for c, m in regions_dict.items()
+                    if m is not None and getattr(m, "vertex_count", 0) > 0
+                }
                 _PENDING_REGION_NEEDS_PRUNE = False
                 from ...utils.world.regions import clear_flat_unified_children
                 clear_flat_unified_children(active_container, clear_meshes=True, clear_clouds=False)
             elif _PENDING_REGION_FULL_SYNC_SEEN is not None:
-                _PENDING_REGION_FULL_SYNC_SEEN.update(regions_dict.keys())
+                for c, m in regions_dict.items():
+                    coord_key = (int(c[0]), int(c[1]))
+                    if m is not None and getattr(m, "vertex_count", 0) > 0:
+                        _PENDING_REGION_FULL_SYNC_SEEN.add(coord_key)
+                    else:
+                        _PENDING_REGION_FULL_SYNC_SEEN.discard(coord_key)
 
             _PENDING_REGION_RC = rc
             _PENDING_REGION_GEN = batch_gen
             for coord, mesh_opt in regions_dict.items():
                 _PENDING_REGION_QUEUE[coord] = mesh_opt
 
-    if needs_voxel_sync and _PENDING_REGION_FULL_SYNC_SEEN is not None:
-        _PENDING_REGION_NEEDS_PRUNE = True
+    if needs_voxel_sync:
+        rc_now = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 0) or 0)
+        if rc_now >= 1 or _PENDING_REGION_FULL_SYNC_SEEN is not None:
+            _PENDING_REGION_NEEDS_PRUNE = True
 
     if _PENDING_REGION_QUEUE:
         try:
@@ -530,17 +541,6 @@ def _sync_timer_tick() -> Optional[float]:
                     finish_progress_message(f"Regions ready ({last_res['region_count']} regions, {f_count:,} f)")
                     close_progress_reporter(delay_sec=1.5)
 
-            if not _PENDING_REGION_QUEUE and _PENDING_REGION_NEEDS_PRUNE and _PENDING_REGION_FULL_SYNC_SEEN is not None:
-                try:
-                    from ...utils.world.regions import list_region_mesh_objects, remove_blender_object_and_data
-                    for coord_key, old_obj in list_region_mesh_objects(active_container).items():
-                        if coord_key not in _PENDING_REGION_FULL_SYNC_SEEN:
-                            remove_blender_object_and_data(old_obj)
-                except Exception as exc:
-                    logger.debug("Failed pruning stale sync region meshes: %s", exc)
-                _PENDING_REGION_FULL_SYNC_SEEN = None
-                _PENDING_REGION_NEEDS_PRUNE = False
-
             if needs_voxel_sync:
                 try:
                     from ...utils.world.regions import sync_region_clouds_from_session
@@ -575,6 +575,8 @@ def _sync_timer_tick() -> Optional[float]:
                         record_operation_profile("Live Sync Mesh", latest_world_mesh.profile)
                     except Exception:
                         pass
+                from ...utils.world.regions import clear_region_groups
+                clear_region_groups(active_container, clear_meshes=True, clear_clouds=needs_voxel_sync)
                 get_mesh_obj_fn = _get_pump_delegate("get_or_create_world_mesh_object", get_or_create_world_mesh_object)
                 world_obj = get_mesh_obj_fn(bpy.context, root_container=active_container)
                 # Delta updates deliberately avoid copying the native storage; the
@@ -631,6 +633,66 @@ def _sync_timer_tick() -> Optional[float]:
         finally:
             if has_active_progress_reporter():
                 close_progress_reporter(delay_sec=1.5)
+
+    # Prune out-of-selection region meshes & clouds once the baseline region queue has drained
+    # (runs both when STREAM_FINISHED arrives on the same tick as the last region batch and
+    # when STREAM_FINISHED arrives on a subsequent tick after the queue is already empty).
+    if not _PENDING_REGION_QUEUE and _PENDING_REGION_NEEDS_PRUNE and active_container is not None:
+        try:
+            from ...utils.world.regions import iter_world_mesh_children, prune_stale_regions
+
+            rc_prune = _PENDING_REGION_RC or int(getattr(session, "region_chunks", 0) or 0)
+            storage_coords: Optional[set[tuple[int, int]]] = None
+            if rc_prune >= 1 and session is not None and hasattr(session, "active_regions"):
+                try:
+                    raw_coords = session.active_regions(rc_prune)
+                    storage_coords = {(int(c[0]), int(c[1])) for c in raw_coords}
+                except Exception:
+                    storage_coords = None
+
+            if storage_coords is not None and _PENDING_REGION_FULL_SYNC_SEEN is not None:
+                mesh_active_coords: Optional[set[tuple[int, int]]] = storage_coords & _PENDING_REGION_FULL_SYNC_SEEN
+                cloud_active_coords: Optional[set[tuple[int, int]]] = storage_coords
+            elif storage_coords is not None:
+                mesh_active_coords = storage_coords
+                cloud_active_coords = storage_coords
+            elif _PENDING_REGION_FULL_SYNC_SEEN is not None:
+                mesh_active_coords = set(_PENDING_REGION_FULL_SYNC_SEEN)
+                cloud_active_coords = set(_PENDING_REGION_FULL_SYNC_SEEN)
+            else:
+                mesh_active_coords = None
+                cloud_active_coords = None
+
+            removed = 0
+            if mesh_active_coords is not None:
+                removed += prune_stale_regions(
+                    active_container,
+                    mesh_active_coords,
+                    prune_meshes=True,
+                    prune_clouds=False,
+                )
+            if cloud_active_coords is not None:
+                removed += prune_stale_regions(
+                    active_container,
+                    cloud_active_coords,
+                    prune_meshes=False,
+                    prune_clouds=True,
+                )
+                if removed > 0:
+                    all_meshes = iter_world_mesh_children(active_container)
+                    v_count = sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None))
+                    f_count = sum(len(m.data.polygons) for m in all_meshes if getattr(m, "data", None))
+                    _sync_prop("point_count", v_count)
+                    _sync_prop("faces_count", f_count)
+                    logger.debug(
+                        "Pruned %d out-of-selection sync region object(s) from '%s'",
+                        removed,
+                        active_container.name,
+                    )
+        except Exception as exc:
+            logger.warning("Failed pruning stale sync region objects: %s", exc)
+        _PENDING_REGION_FULL_SYNC_SEEN = None
+        _PENDING_REGION_NEEDS_PRUNE = False
 
     if needs_voxel_sync and active_container is not None and session is not None:
         try:

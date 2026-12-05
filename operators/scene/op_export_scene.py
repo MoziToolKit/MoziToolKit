@@ -24,22 +24,22 @@ from ...utils.system.dependencies import get_prefs
 logger = logging.getLogger("MoziToolKit.Operators.Scene.Export")
 
 
+def _resolve_export_root(active_obj: Any, cloud_obj: Any) -> Optional[Any]:
+    from ...utils.world.regions import resolve_root_from_object
+
+    return resolve_root_from_object(active_obj) or resolve_root_from_object(cloud_obj)
+
+
 def _resolve_export_dynamic_entities(active_obj: Any, cloud_obj: Any) -> Optional[dict[int, bytes]]:
     """Resolves dynamic entity atlas buffers (0xFFF0) via bridge.world.resolve_dynamic_entity_atlases."""
-
-    # 1. Probe session key on active, cloud, or parent container
-    session_key = (
-        active_obj.get("mtk:session_key") or active_obj.get("mozi_save_uuid")
-        if hasattr(active_obj, "get")
-        else None
-    ) or (
-        cloud_obj.get("mtk:session_key") or cloud_obj.get("mozi_save_uuid")
-        if hasattr(cloud_obj, "get")
-        else None
-    )
-    if not session_key and hasattr(active_obj, "parent") and active_obj.parent:
-        p = active_obj.parent
-        session_key = (p.get("mtk:session_key") or p.get("mozi_save_uuid")) if hasattr(p, "get") else None
+    root_obj = _resolve_export_root(active_obj, cloud_obj)
+    session_key = None
+    for candidate in (active_obj, cloud_obj, root_obj):
+        if candidate is None or not hasattr(candidate, "get"):
+            continue
+        session_key = candidate.get("mtk:session_key") or candidate.get("mozi_save_uuid")
+        if session_key:
+            break
 
     if session_key:
         atlases = get_world_session_dynamic_entity_atlases(session_key)
@@ -80,8 +80,8 @@ def _embedded_dynamic_entity_slots(obj: Any) -> Optional[dict[str, tuple[int, in
 
 def _resolve_export_enable_ctm(active_obj: Any, cloud_obj: Any, prefs: Any) -> bool:
     """Resolve CTM enablement from the imported container, then preferences."""
-    parent = getattr(active_obj, "parent", None) if active_obj is not None else None
-    for obj in (active_obj, cloud_obj, parent):
+    root_obj = _resolve_export_root(active_obj, cloud_obj)
+    for obj in (active_obj, cloud_obj, root_obj):
         if obj is None or not hasattr(obj, "get"):
             continue
         raw = obj.get("mtk_enable_ctm")
@@ -93,19 +93,14 @@ def _resolve_export_enable_ctm(active_obj: Any, cloud_obj: Any, prefs: Any) -> b
 
 def _resolve_export_dynamic_entity_slots(active_obj: Any, cloud_obj: Any) -> Optional[dict[str, tuple[int, int]]]:
     """Resolves dynamic entity slot mapping via bridge.world.resolve_dynamic_entity_slots."""
-
-    session_key = (
-        active_obj.get("mtk:session_key") or active_obj.get("mozi_save_uuid")
-        if hasattr(active_obj, "get")
-        else None
-    ) or (
-        cloud_obj.get("mtk:session_key") or cloud_obj.get("mozi_save_uuid")
-        if hasattr(cloud_obj, "get")
-        else None
-    )
-    if not session_key and hasattr(active_obj, "parent") and active_obj.parent:
-        p = active_obj.parent
-        session_key = (p.get("mtk:session_key") or p.get("mozi_save_uuid")) if hasattr(p, "get") else None
+    root_obj = _resolve_export_root(active_obj, cloud_obj)
+    session_key = None
+    for candidate in (active_obj, cloud_obj, root_obj):
+        if candidate is None or not hasattr(candidate, "get"):
+            continue
+        session_key = candidate.get("mtk:session_key") or candidate.get("mozi_save_uuid")
+        if session_key:
+            break
 
     if session_key:
         slots = get_world_session_dynamic_entity_slots(session_key)
@@ -114,9 +109,7 @@ def _resolve_export_dynamic_entity_slots(active_obj: Any, cloud_obj: Any) -> Opt
 
     # Save/scene imports persist slots on the container hierarchy; use them when the
     # live VoxelWorld session has been evicted or was never registered (save imports).
-    parent = getattr(active_obj, "parent", None) if active_obj is not None else None
-    grandparent = getattr(parent, "parent", None) if parent is not None else None
-    for obj in (active_obj, cloud_obj, parent, grandparent):
+    for obj in (active_obj, cloud_obj, root_obj):
         slots = _embedded_dynamic_entity_slots(obj)
         if slots:
             return slots

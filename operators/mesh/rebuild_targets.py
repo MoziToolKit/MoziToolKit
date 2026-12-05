@@ -110,37 +110,26 @@ def resolve_mesh_rebuild_targets(
 
     # 1. Target is an Empty container root (or MESH_GROUP / CLOUD_GROUP sub-container)
     if getattr(active, "type", "") == 'EMPTY':
-        if is_sub_container(active):
-            true_root = resolve_root_from_object(active)
-            if true_root is not None:
-                return _resolve_mesh_rebuild_targets_from_root(true_root)
-        return _resolve_mesh_rebuild_targets_from_root(active)
+        true_root = resolve_root_from_object(active) if is_sub_container(active) else active
+        if true_root is not None:
+            return _resolve_mesh_rebuild_targets_from_root(true_root)
+        return None, None, None, "NONE"
 
     # 2. Target is a Mesh object
     if getattr(active, "type", "") == "MESH":
-        parent = getattr(active, "parent", None)
-        if parent and getattr(parent, "type", "") == 'EMPTY':
-            if is_sub_container(parent):
-                parent = resolve_root_from_object(parent)
-        if parent and getattr(parent, "type", "") == 'EMPTY':
-            is_cont = False
-            if hasattr(parent, "get"):
-                is_cont = bool(parent.get("mtk:is_container") or parent.get("mtk:is_yefira_world"))
-            if is_cont or parent.name.startswith("Save_") or parent.name.startswith("Yefira_World") or parent.name.startswith("[Scene]"):
-                c_root, c_mesh, c_cloud, c_type = _resolve_mesh_rebuild_targets_from_root(parent)
-                if getattr(active, "name", "").endswith("_VoxelCloud") or (hasattr(active, "get") and active.get("mtk_is_voxel_cloud")):
-                    c_cloud = active
-                else:
-                    c_mesh = active
-                return c_root, c_mesh, c_cloud, c_type
+        from ...utils.world.hierarchy import resolve_root_container
+        from ...utils.point_cloud.hierarchy import is_voxel_cloud_object
 
-        is_cloud = False
-        if hasattr(active, "get"):
-            is_cloud = bool(active.get("mtk_is_voxel_cloud"))
-        if not is_cloud and getattr(active, "name", "").endswith("_VoxelCloud"):
-            is_cloud = True
+        root_cont = resolve_root_container(active)
+        if root_cont is not None:
+            c_root, c_mesh, c_cloud, c_type = _resolve_mesh_rebuild_targets_from_root(root_cont)
+            if is_voxel_cloud_object(active):
+                c_cloud = active
+            else:
+                c_mesh = active
+            return c_root, c_mesh, c_cloud, c_type
 
-        if is_cloud:
+        if is_voxel_cloud_object(active):
             cloud_obj = active
             world_mesh = None
             if hasattr(active, "get"):

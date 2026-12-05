@@ -216,3 +216,300 @@ def test_ssot_assembler_region_stream_end_to_end(monkeypatch):
         clear_region_groups(root, clear_meshes=True, clear_clouds=True)
         if root.name in bpy.data.objects:
             bpy.data.objects.remove(root, do_unlink=True)
+
+
+def test_save_and_sync_multi_layer_container_ssot(monkeypatch):
+    """Verifies SAVE and SYNC multi-layer containers resolve cleanly from any descendant."""
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    import MoziToolKit.utils.world.regions as regions_mod
+    from MoziToolKit.operators.save.utils import (
+        is_save_child_object,
+        is_save_root_container,
+        resolve_save_container,
+    )
+    from MoziToolKit.utils.materials.biome.updater import is_mtk_object
+    from MoziToolKit.utils.world.hierarchy import resolve_root_container
+    from MoziToolKit.utils.world.sync_container import (
+        is_yefira_child_object,
+        is_yefira_root_object,
+        resolve_world_root_object,
+    )
+
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    storage = mtk.VoxelStorage()
+    storage.set_block(0, 0, 0, "minecraft:stone")
+    storage.set_block(64, 0, 0, "minecraft:dirt")
+    world = mtk.VoxelWorld.from_storage(storage, config=mtk.MesherConfig(origin_centered=False))
+    world.rebuild_sections_only()
+
+    save_root = _make_root("Save_MultiLayerTest")
+    save_root["mozi_save_uuid"] = "test-save-uuid-123"
+    sync_root = bpy.data.objects.new("Yefira_World_MultiLayerTest", None)
+    sync_root["mtk:is_container"] = True
+    sync_root["mtk:container_type"] = "SYNC"
+    sync_root["mtk:is_yefira_world"] = True
+    bpy.context.scene.collection.objects.link(sync_root)
+
+    try:
+        # 1. SAVE multi-layer hierarchy
+        sync_regions_to_blender(
+            save_root, world, region_chunks=4, sync_point_cloud=True, container_type="SAVE"
+        )
+        save_mg = find_group_empty(save_root, ROLE_MESH_GROUP)
+        save_cg = find_group_empty(save_root, ROLE_CLOUD_GROUP)
+        save_meshes = iter_world_mesh_children(save_root)
+        save_clouds = iter_world_cloud_children(save_root)
+        assert save_mg is not None and save_cg is not None
+        assert len(save_meshes) == 2 and len(save_clouds) == 2
+
+        assert is_save_root_container(save_root)
+        assert not is_save_child_object(save_root)
+        for child in (save_mg, save_cg, save_meshes[0], save_meshes[1], save_clouds[0], save_clouds[1]):
+            assert not is_save_root_container(child)
+            assert is_save_child_object(child)
+            assert resolve_root_container(child) == save_root
+            r, m, c = resolve_save_container(child)
+            assert r == save_root
+            assert m is not None
+            assert c is not None
+            assert is_mtk_object(child)
+
+        # 2. SYNC multi-layer hierarchy (including Yefira_World_* sub-container name guard)
+        sync_regions_to_blender(
+            sync_root, world, region_chunks=4, sync_point_cloud=True, container_type="SYNC"
+        )
+        sync_mg = find_group_empty(sync_root, ROLE_MESH_GROUP)
+        sync_cg = find_group_empty(sync_root, ROLE_CLOUD_GROUP)
+        sync_meshes = iter_world_mesh_children(sync_root)
+        sync_clouds = iter_world_cloud_children(sync_root)
+        assert sync_mg is not None and sync_cg is not None
+
+        assert is_yefira_root_object(sync_root)
+        assert not is_yefira_root_object(sync_mg)
+        assert not is_yefira_root_object(sync_cg)
+        for child in (sync_mg, sync_cg, sync_meshes[0], sync_clouds[0]):
+            assert is_yefira_child_object(child)
+            assert resolve_world_root_object(child) == sync_root
+            assert resolve_root_container(child) == sync_root
+    finally:
+        for r in (save_root, sync_root):
+            clear_region_groups(r, clear_meshes=True, clear_clouds=True)
+            if r.name in bpy.data.objects:
+                bpy.data.objects.remove(r, do_unlink=True)
+
+
+def test_point_cloud_ssot_region_mapping_and_visibility(monkeypatch):
+    """Verifies point cloud SSOT resolves matching (rx, rz) pairs and batch visibility."""
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    import MoziToolKit.utils.world.regions as regions_mod
+    from MoziToolKit.utils.point_cloud import (
+        are_world_clouds_visible,
+        count_world_cloud_voxels,
+        get_associated_parent_mesh,
+        get_associated_voxel_cloud,
+        resolve_world_point_clouds,
+        set_world_clouds_visibility,
+    )
+    from MoziToolKit.utils.world.regions import get_region_coord
+
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    storage = mtk.VoxelStorage()
+    storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
+    storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
+    world = mtk.VoxelWorld.from_storage(storage, config=mtk.MesherConfig(origin_centered=False))
+    world.rebuild_sections_only()
+
+    root = _make_root("TestPointCloudSSOT")
+    try:
+        sync_regions_to_blender(
+            root, world, region_chunks=4, sync_point_cloud=True, container_type="SAVE"
+        )
+        meshes_by_coord = {get_region_coord(m): m for m in iter_world_mesh_children(root)}
+        clouds_by_coord = {get_region_coord(c): c for c in iter_world_cloud_children(root)}
+        assert set(meshes_by_coord.keys()) == {(0, 0), (1, 0)}
+        assert set(clouds_by_coord.keys()) == {(0, 0), (1, 0)}
+
+        # Selecting a specific region mesh resolves its exact matching region cloud
+        for coord in ((0, 0), (1, 0)):
+            r, pm, pc, all_c = resolve_world_point_clouds(meshes_by_coord[coord])
+            assert r == root
+            assert pm == meshes_by_coord[coord]
+            assert pc == clouds_by_coord[coord]
+            assert len(all_c) == 2
+            assert get_associated_voxel_cloud(meshes_by_coord[coord]) == clouds_by_coord[coord]
+            assert get_associated_parent_mesh(clouds_by_coord[coord]) == meshes_by_coord[coord]
+
+        all_clouds = list(clouds_by_coord.values())
+        assert count_world_cloud_voxels(all_clouds) == 2
+        assert not are_world_clouds_visible(all_clouds)
+        assert set_world_clouds_visibility(all_clouds, True) == 2
+        assert are_world_clouds_visible(all_clouds)
+        assert set_world_clouds_visibility(all_clouds, False) == 2
+        assert not are_world_clouds_visible(all_clouds)
+    finally:
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)
+
+
+def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
+    """Verifies Live Sync pump prunes stale region meshes & point clouds on selection shrink/save switch."""
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    import MoziToolKit.operators.sync.sync_pump as sync_pump
+    import MoziToolKit.utils.world.regions as regions_mod
+    from MoziToolKit.operators.sync.properties import set_active_sync_container
+    from MoziToolKit.utils.world.regions import get_region_coord
+
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    def _build_world(blocks):
+        s = mtk.VoxelStorage()
+        for x, y, z, b in blocks:
+            s.set_block(x, y, z, b)
+        w = mtk.VoxelWorld.from_storage(s, config=mtk.MesherConfig(origin_centered=False))
+        w.rebuild_sections_only()
+        return s, w
+
+    s_large, w_large = _build_world([
+        (0, 0, 0, "minecraft:stone"),     # region (0, 0)
+        (64, 0, 0, "minecraft:dirt"),     # region (1, 0)
+        (128, 0, 0, "minecraft:oak_log"), # region (2, 0)
+    ])
+    s_small, w_small = _build_world([
+        (0, 0, 0, "minecraft:stone"),     # region (0, 0) only
+    ])
+    s_empty, w_empty = _build_world([])
+
+    class _StubSyncSession:
+        def __init__(self, storage, world, events_per_tick):
+            self.storage = storage
+            self.world = world
+            self.events_per_tick = list(events_per_tick)
+            self.is_active = True
+            self.is_connected = True
+            self.connection_status = "CONNECTED"
+            self.current_url = "ipc://test"
+            self.region_chunks = 4
+            self.atlas = None
+            self.manifest_fingerprint = None
+            self.server_uuid = ""
+            self.state_hash = 0
+
+        def poll_events(self):
+            return self.events_per_tick.pop(0) if self.events_per_tick else []
+
+        def active_regions(self, rc):
+            return self.world.active_regions(rc)
+
+        def extract_region_point_cloud(self, rx, rz, rc):
+            return self.world.extract_region_point_cloud(rx, rz, rc)
+
+        def get_storage(self):
+            return self.storage
+
+    root = bpy.data.objects.new("Yefira_World_PruneTest", None)
+    root["mtk:is_container"] = True
+    root["mtk:container_type"] = "SYNC"
+    root["mtk:is_yefira_world"] = True
+    bpy.context.scene.collection.objects.link(root)
+    set_active_sync_container(bpy.context.scene, root)
+
+    active_session = [None]
+    monkeypatch.setattr(
+        sync_pump,
+        "_get_pump_delegate",
+        lambda name, default: (
+            (lambda: active_session[0])
+            if name == "get_sync_bridge_session"
+            else ((lambda _scene: root) if name == "get_active_sync_container" else default)
+        ),
+    )
+
+    try:
+        sync_pump.stop_sync_timer()
+
+        # Phase 1: Large selection (3 regions)
+        large_regions = {c: w_large.assemble_region(c[0], c[1], 4) for c in w_large.active_regions(4)}
+        active_session[0] = _StubSyncSession(
+            s_large,
+            w_large,
+            [
+                [
+                    {
+                        "type": "REGION_MESHES_READY",
+                        "region_chunks": 4,
+                        "is_full_sync": True,
+                        "generation": 1,
+                        "regions": large_regions,
+                    },
+                    {"type": "STREAM_FINISHED", "built_sections": 3},
+                ],
+            ],
+        )
+        sync_pump._sync_timer_tick()
+        assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0)}
+        assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0), (1, 0), (2, 0)}
+
+        # Phase 2: Shrink selection / switch to smaller save (1 region), with STREAM_FINISHED
+        # arriving on a LATER tick after the region queue has already drained!
+        small_regions = {c: w_small.assemble_region(c[0], c[1], 4) for c in w_small.active_regions(4)}
+        active_session[0] = _StubSyncSession(
+            s_small,
+            w_small,
+            [
+                [
+                    {
+                        "type": "REGION_MESHES_READY",
+                        "region_chunks": 4,
+                        "is_full_sync": True,
+                        "generation": 2,
+                        "regions": small_regions,
+                    },
+                ],
+                [
+                    {"type": "STREAM_FINISHED", "built_sections": 1},
+                ],
+            ],
+        )
+        sync_pump._sync_timer_tick()
+        sync_pump._sync_timer_tick()
+        assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0)}
+        assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0)}
+
+        # Phase 3: Shrink to empty selection (0 regions)
+        active_session[0] = _StubSyncSession(
+            s_empty,
+            w_empty,
+            [
+                [
+                    {
+                        "type": "REGION_MESHES_READY",
+                        "region_chunks": 4,
+                        "is_full_sync": True,
+                        "generation": 3,
+                        "regions": {},
+                    },
+                    {"type": "STREAM_FINISHED", "built_sections": 0},
+                ],
+            ],
+        )
+        sync_pump._sync_timer_tick()
+        assert iter_world_mesh_children(root) == []
+        assert iter_world_cloud_children(root) == []
+    finally:
+        sync_pump.stop_sync_timer()
+        set_active_sync_container(bpy.context.scene, None)
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)

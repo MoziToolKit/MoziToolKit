@@ -129,6 +129,91 @@ def _resolve_world_bounds(
     return None
 
 
+def _finalize_world_assembly(
+    req: VoxelWorldAssemblyRequest,
+    *,
+    container_id: str,
+    root_obj: Optional[Any],
+    mesh_objects: List[Any],
+    cloud_objects: List[Any],
+    context: Optional[Any],
+) -> None:
+    """
+    Canonical SSOT post-assembly finalization shared by BOTH Region-Partitioned and Unified
+    assembly paths: dynamic entity slots, bounds/metadata stamping, `mozi_meshing` sync,
+    biome storage/colormap cache registration, and viewport activation.
+    """
+    primary_mesh = mesh_objects[0] if mesh_objects else None
+    primary_cloud = cloud_objects[0] if cloud_objects else None
+
+    # 1. Dynamic Entity Slot Persistence
+    slot_map = req.dynamic_entity_slots
+    if slot_map is None and req.mesh_data is not None:
+        slot_map = getattr(req.mesh_data, "dynamic_entity_slots", None)
+    slot_targets = [t for t in ([root_obj] + list(mesh_objects) + list(cloud_objects)) if t is not None]
+    persist_dynamic_entity_slots(slot_targets, slot_map)
+
+    bounds = _resolve_world_bounds(req, primary_cloud)
+
+    # 2. Metadata Custom Properties
+    now_ts = time.time()
+    meta_targets = [t for t in ([root_obj] + list(mesh_objects) + list(cloud_objects)) if t is not None]
+    for target in meta_targets:
+        safe_set_custom_prop(target, "mtk:container_id", str(container_id))
+        safe_set_custom_prop(target, "mtk:origin_centered", bool(req.origin_centered))
+        safe_set_custom_prop(target, "mtk_origin_centered", bool(req.origin_centered))
+        safe_set_custom_prop(target, "mtk:imported_at", float(now_ts))
+        safe_set_custom_prop(target, "mtk:biome_preset", "WORLD")
+        if bounds and len(bounds) == 6:
+            safe_set_custom_prop(target, "mtk_bounds", [int(x) for x in bounds])
+        for k, v in req.metadata_props.items():
+            safe_set_custom_prop(target, k, v)
+
+    # 3. Sync unified mozi_meshing SSOT PropertyGroup on root container
+    if root_obj is not None:
+        try:
+            from ...bridge.meshing_options import read_meshing_options_from_object
+            from ...operators.mesh.meshing_props import sync_object_meshing_props
+
+            resolved_opts = read_meshing_options_from_object(root_obj)
+            resolved_opts["origin_centered"] = bool(req.origin_centered)
+            resolved_opts["region_chunks"] = str(int(req.region_chunks))
+            sync_object_meshing_props(root_obj, resolved_opts, clear_dirty=True)
+        except Exception as exc:
+            logger.debug("Failed syncing mozi_meshing on %s: %s", getattr(root_obj, "name", ""), exc)
+
+    # 4. Register in-memory caches by immutable container_id and invalidate stale biome cache
+    container_id_str = str(container_id)
+    if req.storage is not None:
+        _biome_updater.register_object_storage(container_id_str, req.storage)
+
+    if req.colormaps is not None:
+        _biome_updater.register_object_colormaps(container_id_str, req.colormaps)
+
+    for m_obj in mesh_objects:
+        b_mesh = getattr(m_obj, "data", None)
+        if b_mesh is not None:
+            _biome_updater.invalidate_mesh_biome_cache(b_mesh)
+
+    # 5. Viewport activation
+    active_target = root_obj or primary_mesh
+    if active_target is not None and context and hasattr(context, "view_layer"):
+        try:
+            if root_obj is not None and active_target is root_obj:
+                for child_target in list(mesh_objects) + list(cloud_objects):
+                    if child_target is not None and child_target is not root_obj and hasattr(child_target, "select_set"):
+                        try:
+                            child_target.select_set(False)
+                        except Exception:
+                            pass
+            if hasattr(active_target, "select_set"):
+                active_target.select_set(True)
+            if hasattr(context.view_layer, "objects"):
+                context.view_layer.objects.active = active_target
+        except (RuntimeError, Exception):
+            pass
+
+
 def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
     """
     Core authoritative assembler for Blender voxel worlds:
@@ -217,6 +302,31 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
             for k, v in req.metadata_props.items():
                 safe_set_custom_prop(root_obj, k, v)
 
+            user_on_complete = req.on_stream_complete
+
+            def _on_region_stream_complete(stats: Dict[str, Any]) -> None:
+                _finalize_world_assembly(
+                    req,
+                    container_id=str(container_id),
+                    root_obj=root_obj,
+                    mesh_objects=list(stats.get("mesh_objects") or ()),
+                    cloud_objects=list(stats.get("cloud_objects") or ()),
+                    context=context,
+                )
+                if user_on_complete is not None:
+                    user_on_complete(stats)
+
+            # Pre-initialize root metadata, mozi_meshing SSOT, and biome caches immediately so
+            # UI panels and viewport activation work even while regions are still streaming in.
+            _finalize_world_assembly(
+                req,
+                container_id=str(container_id),
+                root_obj=root_obj,
+                mesh_objects=[],
+                cloud_objects=[],
+                context=context,
+            )
+
             stream_res = start_region_stream(
                 root_obj,
                 voxel_world,
@@ -233,16 +343,9 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                 clean_unused_slots=req.clean_unused_material_slots,
                 skip_string_attributes=req.skip_string_attributes,
                 custom_material_binder=req.region_material_binder,
-                on_complete=req.on_stream_complete,
+                on_complete=_on_region_stream_complete,
                 title=f"Streaming {actual_root_name}",
             )
-
-            if req.storage is not None and _biome_updater is not None:
-                try:
-                    _biome_updater.register_world_storage(root_obj.name, req.storage)
-                    _biome_updater.register_world_storage(str(container_id), req.storage)
-                except Exception:
-                    pass
 
             mesh_objs = stream_res.get("mesh_objects") or []
             cloud_objs = stream_res.get("cloud_objects") or []
@@ -386,69 +489,15 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
 
     cloud_ms = (time.perf_counter() - t_cloud) * 1000.0
 
-    # 6. Dynamic Entity Slot Persistence
-    slot_map = req.dynamic_entity_slots
-    if slot_map is None and req.mesh_data is not None:
-        slot_map = getattr(req.mesh_data, "dynamic_entity_slots", None)
-    persist_dynamic_entity_slots([root_obj, mesh_obj, cloud_obj], slot_map)
-
-    bounds = _resolve_world_bounds(req, cloud_obj)
-
-    # 7. Metadata Custom Properties
-    now_ts = time.time()
-    targets = [t for t in (root_obj, mesh_obj, cloud_obj) if t is not None]
-    for target in targets:
-        safe_set_custom_prop(target, "mtk:container_id", str(container_id))
-        safe_set_custom_prop(target, "mtk:origin_centered", bool(req.origin_centered))
-        safe_set_custom_prop(target, "mtk_origin_centered", bool(req.origin_centered))
-        safe_set_custom_prop(target, "mtk:imported_at", float(now_ts))
-        safe_set_custom_prop(target, "mtk:biome_preset", "WORLD")
-        if bounds and len(bounds) == 6:
-            safe_set_custom_prop(target, "mtk_bounds", [int(x) for x in bounds])
-        for k, v in req.metadata_props.items():
-            safe_set_custom_prop(target, k, v)
-
-    # Sync unified mozi_meshing SSOT PropertyGroup on root container
-    if root_obj is not None:
-        try:
-            from ...bridge.meshing_options import read_meshing_options_from_object
-            from ...operators.mesh.meshing_props import sync_object_meshing_props
-
-            resolved_opts = read_meshing_options_from_object(root_obj)
-            resolved_opts["origin_centered"] = bool(req.origin_centered)
-            resolved_opts["region_chunks"] = str(int(req.region_chunks))
-            sync_object_meshing_props(root_obj, resolved_opts, clear_dirty=True)
-        except Exception as exc:
-            logger.debug("Failed syncing mozi_meshing on %s: %s", getattr(root_obj, "name", ""), exc)
-
-    # 8. Register in-memory caches by immutable container_id and invalidate stale biome cache
-    container_id_str = str(container_id)
-    if req.storage is not None:
-        _biome_updater.register_object_storage(container_id_str, req.storage)
-
-    if req.colormaps is not None:
-        _biome_updater.register_object_colormaps(container_id_str, req.colormaps)
-
-    if b_mesh is not None:
-        _biome_updater.invalidate_mesh_biome_cache(b_mesh)
-
-    # 10. Viewport activation
-    active_target = root_obj or mesh_obj
-    if active_target is not None and context and hasattr(context, "view_layer"):
-        try:
-            if root_obj is not None and active_target is root_obj:
-                for child_target in (mesh_obj, cloud_obj):
-                    if child_target is not None and child_target is not root_obj and hasattr(child_target, "select_set"):
-                        try:
-                            child_target.select_set(False)
-                        except Exception:
-                            pass
-            if hasattr(active_target, "select_set"):
-                active_target.select_set(True)
-            if hasattr(context.view_layer, "objects"):
-                context.view_layer.objects.active = active_target
-        except (RuntimeError, Exception):
-            pass
+    # 6-10. Unified SSOT Post-Assembly Finalization
+    _finalize_world_assembly(
+        req,
+        container_id=str(container_id),
+        root_obj=root_obj,
+        mesh_objects=[mesh_obj] if mesh_obj is not None else [],
+        cloud_objects=[cloud_obj] if cloud_obj is not None else [],
+        context=context,
+    )
 
     host_ms = inject_ms + materials_ms + cloud_ms
 

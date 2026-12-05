@@ -550,6 +550,7 @@ def sync_regions_to_blender(
     expected_fingerprint: Optional[str] = None,
     skip_string_attributes: bool = True,
     initial_cloud_hidden: bool = True,
+    custom_material_binder: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Populates or updates all `(rx, rz)` region Mesh & VoxelPointCloud objects under `root`'s
@@ -597,6 +598,7 @@ def sync_regions_to_blender(
             expected_fingerprint=expected_fingerprint,
             skip_string_attributes=skip_string_attributes,
             initial_cloud_hidden=initial_cloud_hidden,
+            custom_material_binder=custom_material_binder,
         )
         inject_ms += step["inject_ms"]
         materials_ms += step["materials_ms"]
@@ -706,12 +708,18 @@ def try_incremental_region_cloud_rebuild(
     prefs: Optional[Any] = None,
     atlas: Optional[Any] = None,
     expected_fingerprint: Optional[str] = None,
+    expected_config: Optional[Any] = None,
     geometry_origin: Optional[str] = None,
     container_type: str = "SAVE",
+    custom_material_binder: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Fast path for offline Region rebuild when a warm `VoxelWorld` already resides in
-    `_WORLD_SESSIONS[session_key]` and only a subset of region point clouds were edited.
+    `_WORLD_SESSIONS[session_key]`, its Rust `MesherConfig` matches `expected_config`, and only
+    a subset of region point clouds were edited.
+
+    Automatically rebalances companion region point clouds whenever edited vertices crossed a
+    region boundary so Blender cloud objects stay 100% consistent with Rust `VoxelStorage`.
 
     Returns a stats dict when incremental rebuild succeeded, or `None` to fall back to
     full cold-start extraction (e.g. after reopening a `.blend` file or changing options).
@@ -723,16 +731,26 @@ def try_incremental_region_cloud_rebuild(
     if cached_world is None or not hasattr(cached_world, "replace_region_from_point_cloud"):
         return None
 
+    # Authoritative Rust config diff: if any meshing/shading option changed, abort incremental
+    # fast path and fall back to full remesh so all regions share identical shading/topology.
+    if expected_config is not None and hasattr(cached_world, "matches_config"):
+        if not cached_world.matches_config(expected_config):
+            return None
+
     dirty_clouds = collect_dirty_region_clouds(root, context=context)
     if not dirty_clouds:
         return None
 
     t0 = time.perf_counter()
+    rebalance_coords: Set[Tuple[int, int]] = set()
     for (rx, rz), c_obj in dirty_clouds:
         cloud_data = extract_voxel_point_cloud(c_obj)
         if cloud_data is None:
             return None
-        cached_world.replace_region_from_point_cloud(rx, rz, region_chunks, cloud_data)
+        report = cached_world.replace_region_from_point_cloud(rx, rz, region_chunks, cloud_data)
+        if isinstance(report, dict):
+            for coord in report.get("rebalance_regions") or ():
+                rebalance_coords.add((int(coord[0]), int(coord[1])))
 
     updated_regions = cached_world.rebuild_dirty_regions(region_chunks)
     core_ms = (time.perf_counter() - t0) * 1000.0
@@ -749,10 +767,32 @@ def try_incremental_region_cloud_rebuild(
         clean_unused_slots=True,
         expected_fingerprint=expected_fingerprint,
     )
+    if custom_material_binder is not None:
+        for m_obj in res.get("updated_objects") or ():
+            coord = get_region_coord(m_obj)
+            if coord is not None and coord in updated_regions and updated_regions[coord] is not None:
+                custom_material_binder(m_obj, updated_regions[coord])
+
+    # Re-extract & re-inject companion point clouds for any cross-boundary affected regions
+    # so out-of-bounds vertices are stripped from source clouds and added to destination clouds.
+    for r_rx, r_rz in sorted(rebalance_coords):
+        c_data = cached_world.extract_region_point_cloud(r_rx, r_rz, region_chunks)
+        ingest_single_region(
+            root,
+            r_rx,
+            r_rz,
+            cloud_data=c_data,
+            sync_mesh=False,
+            sync_point_cloud=True,
+            geometry_origin=geometry_origin,
+            container_type=container_type,
+        )
+
     for _, c_obj in dirty_clouds:
         mark_cloud_clean(c_obj)
     res["core_ms"] = core_ms
     res["dirty_clouds_count"] = len(dirty_clouds)
+    res["rebalanced_clouds_count"] = len(rebalance_coords)
     return res
 
 

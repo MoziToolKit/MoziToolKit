@@ -157,7 +157,23 @@ class SyncBridgeSession(SyncLifecycleMixin):
         if self._session is not None and hasattr(self._session, "extract_region_point_cloud"):
             return self._session.extract_region_point_cloud(int(rx), int(rz), int(region_chunks))
         return None
-        return 0
+
+    def start_region_stream(
+        self,
+        region_chunks: int,
+        center_chunk=None,
+        include_point_cloud: bool = True,
+        buffer_capacity: int = 4,
+    ):
+        """Starts a bounded-backpressure progressive region stream over the LiveSyncSession."""
+        if self._session is not None and hasattr(self._session, "start_region_stream"):
+            return self._session.start_region_stream(
+                int(region_chunks),
+                center_chunk,
+                bool(include_point_cloud),
+                int(buffer_capacity),
+            )
+        return None
 
     @property
     def server_uuid(self) -> str:

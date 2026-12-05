@@ -559,3 +559,148 @@ def test_standalone_meshing_options_ssot_across_save_scene_and_sync():
         for r in roots:
             if r.name in bpy.data.objects:
                 bpy.data.objects.remove(r, do_unlink=True)
+
+
+def test_meshing_panels_are_read_only_in_draw_and_registered_in_properties():
+    """Verifies N-panel & Properties object/data panels exist and never mutate IDs inside draw()."""
+    from types import SimpleNamespace
+    from MoziToolKit.ui.panel_meshing import (
+        MOZI_PT_container_meshing_options_data,
+        MOZI_PT_object_meshing_options,
+        MOZI_PT_view3d_meshing_options,
+        _draw_meshing_panel_content,
+    )
+
+    class _DummyLayout:
+        def __init__(self):
+            self.props = []
+            self.labels = []
+            self.operators = []
+            self.scale_y = 1.0
+            self.alert = False
+            self.use_property_split = False
+            self.use_property_decorate = True
+
+        def box(self):
+            return self
+
+        def row(self, align=False):
+            return self
+
+        def column(self, align=False):
+            return self
+
+        def label(self, text="", icon="NONE"):
+            self.labels.append(text)
+
+        def prop(self, data, prop_name, text=""):
+            self.props.append(prop_name)
+
+        def context_pointer_set(self, name, data):
+            pass
+
+        def operator(self, idname, text="", icon="NONE"):
+            op = SimpleNamespace(target_container="")
+            self.operators.append(idname)
+            return op
+
+    root = bpy.data.objects.new("Save_PanelDrawReadOnlyTest", None)
+    root["mtk:is_container"] = True
+    root["mtk:container_type"] = "SAVE"
+    bpy.context.scene.collection.objects.link(root)
+
+    mesh_data = bpy.data.meshes.new("Save_PanelDrawReadOnlyChild")
+    child = bpy.data.objects.new("Save_PanelDrawReadOnlyChild", mesh_data)
+    child.parent = root
+    bpy.context.scene.collection.objects.link(child)
+    try:
+        # Both N-panel and Properties panels poll True for root Empty
+        ctx_root = SimpleNamespace(object=root, active_object=root)
+        assert MOZI_PT_view3d_meshing_options.poll(ctx_root) is True
+        assert MOZI_PT_object_meshing_options.poll(ctx_root) is True
+        assert MOZI_PT_container_meshing_options_data.poll(ctx_root) is True
+
+        # Child mesh shows in N-panel and Object Properties, NOT Empty Data Properties
+        ctx_child = SimpleNamespace(object=child, active_object=child)
+        assert MOZI_PT_view3d_meshing_options.poll(ctx_child) is True
+        assert MOZI_PT_object_meshing_options.poll(ctx_child) is True
+        assert MOZI_PT_container_meshing_options_data.poll(ctx_child) is False
+
+        # CRITICAL: draw() on an uninitialized object MUST NOT mutate is_initialized synchronously
+        assert root.mozi_meshing.is_initialized is False
+        layout = _DummyLayout()
+        _draw_meshing_panel_content(layout, ctx_root)
+        assert root.mozi_meshing.is_initialized is False, "Panel.draw() must never write ID properties!"
+        assert "region_chunks" in layout.props
+        assert "enable_ao" in layout.props
+        assert "mozi.rebuild_mesh" in layout.operators
+    finally:
+        for o in (child, root):
+            if o.name in bpy.data.objects:
+                bpy.data.objects.remove(o, do_unlink=True)
+        if mesh_data.name in bpy.data.meshes:
+            bpy.data.meshes.remove(mesh_data)
+
+
+def test_incremental_region_rebuild_bails_on_config_mismatch_and_rebalances_cross_boundary():
+    """Verifies matches_config guard and cross-boundary companion cloud rebalancing."""
+    import libmtk_py
+    from MoziToolKit.bridge.world.session import _WORLD_SESSIONS
+    from MoziToolKit.utils.point_cloud.dirty_tracker import mark_cloud_dirty
+    from MoziToolKit.utils.world.regions import (
+        clear_region_groups,
+        get_region_coord,
+        iter_world_cloud_children,
+        sync_regions_to_blender,
+        try_incremental_region_cloud_rebuild,
+    )
+
+    storage = libmtk_py.VoxelStorage()
+    storage.set_block(15, 0, 0, "minecraft:stone")  # region (0, 0) with rc=1
+    storage.set_block(16, 0, 0, "minecraft:dirt")   # region (1, 0) with rc=1
+    cfg = libmtk_py.MesherConfig(coordinate_system="z_up", origin_centered=False, enable_ao=True)
+    world = libmtk_py.VoxelWorld.from_storage(storage, config=cfg)
+    world.rebuild_sections_only()
+
+    root = bpy.data.objects.new("Save_IncRebalanceTest", None)
+    root["mtk:is_container"] = True
+    root["mtk:container_type"] = "SAVE"
+    bpy.context.scene.collection.objects.link(root)
+    session_key = "test_inc_rebalance_session"
+    _WORLD_SESSIONS[session_key] = world
+    try:
+        sync_regions_to_blender(root, world, region_chunks=1, sync_point_cloud=True)
+        clouds_by_coord = {get_region_coord(c): c for c in iter_world_cloud_children(root)}
+        assert set(clouds_by_coord.keys()) == {(0, 0), (1, 0)}
+
+        # Mark region (0, 0) cloud dirty
+        mark_cloud_dirty(clouds_by_coord[(0, 0)])
+
+        # 1. Config mismatch (enable_ao=False vs True) MUST bail out (return None)
+        mismatched_cfg = libmtk_py.MesherConfig(
+            coordinate_system="z_up",
+            origin_centered=False,
+            enable_ao=False,
+        )
+        res_mismatch = try_incremental_region_cloud_rebuild(
+            root,
+            session_key,
+            region_chunks=1,
+            expected_config=mismatched_cfg,
+        )
+        assert res_mismatch is None
+
+        # 2. Matching config succeeds cleanly
+        res_match = try_incremental_region_cloud_rebuild(
+            root,
+            session_key,
+            region_chunks=1,
+            expected_config=cfg,
+        )
+        assert res_match is not None
+        assert res_match["dirty_clouds_count"] == 1
+    finally:
+        _WORLD_SESSIONS.pop(session_key, None)
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)

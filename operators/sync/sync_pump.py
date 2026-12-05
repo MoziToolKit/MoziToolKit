@@ -535,6 +535,16 @@ def _sync_timer_tick() -> Optional[float]:
 
                 _safe_set_custom_prop(active_container, "mtk:client_generation", _PENDING_REGION_GEN)
                 _safe_set_custom_prop(active_container, "mtk_region_chunks", str(rc))
+                try:
+                    from ..mesh.meshing_props import ensure_object_meshing_props_initialized
+                    from ...utils.system import get_prefs
+
+                    ensure_object_meshing_props_initialized(
+                        active_container,
+                        prefs=get_prefs(bpy.context) if bpy.context else None,
+                    )
+                except Exception:
+                    pass
                 v_count = last_res["vertex_count"]
                 f_count = last_res["face_count"]
                 _sync_prop("point_count", v_count)

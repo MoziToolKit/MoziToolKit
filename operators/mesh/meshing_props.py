@@ -27,6 +27,59 @@ from ...bridge.meshing_options import (
 logger = logging.getLogger("MoziToolKit.Operators.Mesh.MeshingProps")
 
 _SUPPRESS_UPDATE_CALLBACK = False
+_PENDING_INIT_OBJECT_NAMES: set[str] = set()
+_DEFERRED_INIT_SCHEDULED = False
+
+
+def _flush_deferred_meshing_props_init() -> Optional[float]:
+    """Timer callback that initializes `mozi_meshing` outside Blender's read-only `Panel.draw()` lock."""
+    global _DEFERRED_INIT_SCHEDULED
+    _DEFERRED_INIT_SCHEDULED = False
+    names = list(_PENDING_INIT_OBJECT_NAMES)
+    _PENDING_INIT_OBJECT_NAMES.clear()
+    if not names or not hasattr(bpy, "data") or not hasattr(bpy.data, "objects"):
+        return None
+
+    from ...utils.system import get_prefs
+
+    ctx = getattr(bpy, "context", None)
+    prefs = get_prefs(ctx) if ctx is not None else None
+    initialized_any = False
+    for name in names:
+        obj = bpy.data.objects.get(name)
+        if obj is not None:
+            try:
+                ensure_object_meshing_props_initialized(obj, prefs=prefs)
+                initialized_any = True
+            except Exception as exc:
+                logger.debug("Deferred mozi_meshing init failed for %s: %s", name, exc)
+
+    if initialized_any and ctx is not None and getattr(ctx, "window_manager", None) is not None:
+        for win in ctx.window_manager.windows:
+            screen = getattr(win, "screen", None)
+            if screen is None:
+                continue
+            for area in screen.areas:
+                if area.type in ("VIEW_3D", "PROPERTIES"):
+                    area.tag_redraw()
+    return None
+
+
+def schedule_deferred_meshing_props_init(obj: Optional[Any]) -> None:
+    """Safe to call from `Panel.draw()`: schedules ID-writable initialization on the next timer tick."""
+    global _DEFERRED_INIT_SCHEDULED
+    if obj is None:
+        return
+    name = getattr(obj, "name", None)
+    if not isinstance(name, str) or not name:
+        return
+    _PENDING_INIT_OBJECT_NAMES.add(name)
+    if not _DEFERRED_INIT_SCHEDULED and hasattr(bpy, "app") and hasattr(bpy.app, "timers"):
+        _DEFERRED_INIT_SCHEDULED = True
+        try:
+            bpy.app.timers.register(_flush_deferred_meshing_props_init, first_interval=0.0)
+        except Exception:
+            _DEFERRED_INIT_SCHEDULED = False
 
 
 def _on_meshing_option_updated(self, _context):

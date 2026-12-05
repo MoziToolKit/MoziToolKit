@@ -61,6 +61,8 @@ class RegionStreamSession:
     ) -> None:
         self.root = root
         self.root_name = getattr(root, "name", "MTK_World")
+        cid = root.get("mtk:container_id") if hasattr(root, "get") else None
+        self.stream_key = str(cid) if cid else self.root_name
         self.stream_task = stream_task
         self.region_chunks = int(region_chunks)
         self.prefs = prefs
@@ -125,7 +127,8 @@ class RegionStreamSession:
 
     def _finalize(self) -> Dict[str, Any]:
         self.finished = True
-        _ACTIVE_STREAMERS.pop(self.root_name, None)
+        if _ACTIVE_STREAMERS.get(self.stream_key) is self:
+            _ACTIVE_STREAMERS.pop(self.stream_key, None)
 
         if self._reporter is not None:
             try:
@@ -208,10 +211,10 @@ class RegionStreamSession:
 
     def start(self) -> "RegionStreamSession":
         """Starts progressive non-blocking frame-budgeted streaming via `bpy.app.timers`."""
-        prev = _ACTIVE_STREAMERS.get(self.root_name)
+        prev = _ACTIVE_STREAMERS.get(self.stream_key)
         if prev is not None and not prev.finished:
             prev.cancel()
-        _ACTIVE_STREAMERS[self.root_name] = self
+        _ACTIVE_STREAMERS[self.stream_key] = self
 
         total = max(1, int(self.stream_task.total_regions))
         try:
@@ -226,20 +229,38 @@ class RegionStreamSession:
         bpy.app.timers.register(self._timer_step, first_interval=0.0)
         return self
 
-    def drain_sync(self, timeout_sec: float = 30.0) -> Dict[str, Any]:
+    def drain_sync(self, timeout_sec: float = 300.0) -> Dict[str, Any]:
         """Synchronously drains all streamed regions (for headless / `run_async=False` callers)."""
         deadline = time.monotonic() + timeout_sec
-        while not self.stream_task.is_finished() and time.monotonic() < deadline:
+        timed_out = False
+        while not self.stream_task.is_finished():
+            if time.monotonic() >= deadline:
+                timed_out = True
+                logger.warning(
+                    "RegionStreamSession.drain_sync timed out after %.1fs for '%s' (%d/%d regions)",
+                    timeout_sec,
+                    self.root_name,
+                    int(self.stream_task.completed_regions),
+                    int(self.stream_task.total_regions),
+                )
+                break
             item = self.stream_task.try_next()
             if item is not None:
                 self._ingest_item(item)
             else:
                 time.sleep(0.001)
-        while True:
-            item = self.stream_task.try_next()
-            if item is None:
-                break
-            self._ingest_item(item)
+        if timed_out:
+            self.cancelled = True
+            try:
+                self.stream_task.cancel()
+            except Exception:
+                pass
+        else:
+            while True:
+                item = self.stream_task.try_next()
+                if item is None:
+                    break
+                self._ingest_item(item)
         return self._finalize()
 
     def cancel(self) -> None:

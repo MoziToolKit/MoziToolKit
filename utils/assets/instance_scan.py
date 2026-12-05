@@ -102,6 +102,224 @@ _ACTIVE_SCAN_THREAD: Optional[threading.Thread] = None
 # Flag to guard against feedback loops when updating instance from preferences
 _IS_UPDATING_INSTANCE: bool = False
 
+_STARTUP_BOOTSTRAP_ATTEMPTS: int = 0
+_MAX_STARTUP_BOOTSTRAP_ATTEMPTS: int = 40
+
+
+def _is_background_mode() -> bool:
+    return bool(getattr(getattr(bpy, "app", None), "background", False))
+
+
+def _is_addon_registered() -> bool:
+    return getattr(getattr(bpy, "types", None), "MOZI_OT_scan_instances", None) is not None
+
+
+def ensure_preferences_initialized(prefs: Any = None, *, schedule_probes: bool = True) -> bool:
+    """Hydrate Blender AddonPreferences from ConfigManager once per Blender session."""
+    if prefs is None:
+        prefs = _safe_get_prefs()
+    if prefs is None:
+        return False
+    if getattr(prefs, "is_initialized", False):
+        return False
+
+    from ..config import get_config_manager
+
+    get_config_manager().sync_to_preferences(prefs)
+    try:
+        prefs.is_initialized = True
+    except Exception:
+        pass
+
+    if schedule_probes and _timers_available() and not _is_background_mode():
+        try:
+            from .pack_probe import schedule_pending_pack_detection
+
+            schedule_pending_pack_detection(prefs)
+        except Exception:
+            pass
+
+    try:
+        from .guard import invalidate_guard_cache
+
+        invalidate_guard_cache()
+    except Exception:
+        pass
+    return True
+
+
+def _apply_scan_results_to_preferences(
+    context: Any = None,
+    on_complete: Optional[Callable[[List[Any]], None]] = None,
+) -> None:
+    """Apply discovered instances to AddonPreferences on the Blender main thread."""
+    if not _is_addon_registered():
+        return
+
+    if context is None:
+        context = getattr(bpy, "context", None)
+
+    prefs = _safe_get_prefs(context)
+    if prefs is not None:
+        ensure_preferences_initialized(prefs, schedule_probes=False)
+
+    if prefs is not None and _CACHED_DISCOVERED_INSTANCES:
+        from ..launcher_scan import find_latest_vanilla_instance, matches_launcher_filter
+
+        launcher_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
+        matching_instances = [
+            i for i in _CACHED_DISCOVERED_INSTANCES
+            if matches_launcher_filter(
+                i.launcher_kind,
+                launcher_filter,
+                is_custom=getattr(i, "is_custom_added", False),
+            )
+        ]
+        best = find_latest_vanilla_instance(matching_instances)
+        if best is None and matching_instances:
+            best = next((i for i in matching_instances if i.has_client_jar), None) or matching_instances[0]
+        elif best is None and _CACHED_DISCOVERED_INSTANCES and launcher_filter == "ALL":
+            best = next((i for i in _CACHED_DISCOVERED_INSTANCES if i.has_client_jar), None) or _CACHED_DISCOVERED_INSTANCES[0]
+
+        # Auto-populate resource_packs only if in zero-configuration state
+        existing_packs = getattr(prefs, "resource_packs", None) or []
+        valid_pack_paths: set[str] = set()
+        for p in existing_packs:
+            raw_p = (getattr(p, "path", "") or "").strip()
+            if not raw_p:
+                continue
+            path_obj = Path(raw_p)
+            if path_obj.exists():
+                try:
+                    valid_pack_paths.add(str(path_obj.resolve()))
+                except OSError:
+                    valid_pack_paths.add(str(path_obj))
+
+        has_any_valid = bool(valid_pack_paths)
+        if not has_any_valid and best is not None:
+            from ..launcher_scan import apply_instance_to_preferences
+
+            apply_instance_to_preferences(best, prefs)
+            if hasattr(prefs, "initial_auto_setup_done"):
+                try:
+                    prefs.initial_auto_setup_done = True
+                except Exception:
+                    pass
+            set_last_applied_instance_id(best.instance_id)
+            try:
+                from ...bridge.assets.cache import invalidate_asset_cache_memory
+
+                invalidate_asset_cache_memory()
+            except Exception:
+                pass
+            try:
+                from .guard import invalidate_guard_cache
+
+                invalidate_guard_cache()
+            except Exception:
+                pass
+        else:
+            target_id = getattr(prefs, "detected_instance_id", "NONE")
+            candidate_pool = matching_instances if matching_instances else _CACHED_DISCOVERED_INSTANCES
+            if (target_id in ("NONE", "SCANNING") or not any(i.instance_id == target_id for i in candidate_pool)) and candidate_pool:
+                matched_inst = None
+                for inst in candidate_pool:
+                    c_jar = getattr(inst, "client_jar", None)
+                    if c_jar:
+                        try:
+                            c_resolved = str(Path(c_jar).resolve())
+                        except OSError:
+                            c_resolved = str(c_jar)
+                        if c_resolved in valid_pack_paths:
+                            matched_inst = inst
+                            break
+                display_inst = matched_inst or best
+                if display_inst is not None:
+                    set_is_updating_instance(True)
+                    try:
+                        prefs.detected_instance_id = display_inst.instance_id
+                        set_last_applied_instance_id(display_inst.instance_id)
+                    except Exception:
+                        pass
+                    finally:
+                        set_is_updating_instance(False)
+            elif target_id not in ("NONE", "SCANNING"):
+                set_last_applied_instance_id(target_id)
+
+    refresh_ui_and_menus(context)
+    if on_complete:
+        on_complete(_CACHED_DISCOVERED_INSTANCES)
+
+
+def _initialize_prefs_and_scan(prefs: Any) -> None:
+    """Hydrate preferences from ConfigManager, push thread budget, and warm instance discovery."""
+    is_bg = _is_background_mode()
+    ensure_preferences_initialized(prefs, schedule_probes=not is_bg)
+
+    try:
+        from ...bridge.engine import apply_thread_count
+
+        apply_thread_count(prefs)
+    except Exception:
+        pass
+
+    if not is_bg and _timers_available():
+        schedule_background_instance_scan()
+
+
+def _deferred_startup_bootstrap() -> Optional[float]:
+    """Retry timer for fresh addon installs where Blender creates AddonPreferences right after register()."""
+    global _STARTUP_BOOTSTRAP_ATTEMPTS
+    if not _is_addon_registered():
+        return None
+
+    prefs = _safe_get_prefs()
+    if prefs is None:
+        _STARTUP_BOOTSTRAP_ATTEMPTS += 1
+        if _STARTUP_BOOTSTRAP_ATTEMPTS < _MAX_STARTUP_BOOTSTRAP_ATTEMPTS:
+            return 0.05
+        return None
+
+    _initialize_prefs_and_scan(prefs)
+    refresh_ui_and_menus()
+    return None
+
+
+def bootstrap_addon_preferences_and_scan() -> None:
+    """Called at addon register() to hydrate preferences and start non-blocking instance discovery."""
+    global _STARTUP_BOOTSTRAP_ATTEMPTS
+    _STARTUP_BOOTSTRAP_ATTEMPTS = 0
+
+    prefs = _safe_get_prefs()
+    if prefs is not None:
+        _initialize_prefs_and_scan(prefs)
+        return
+
+    if not _is_background_mode() and _timers_available():
+        try:
+            if not bpy.app.timers.is_registered(_deferred_startup_bootstrap):
+                bpy.app.timers.register(_deferred_startup_bootstrap, first_interval=0.05)
+        except Exception:
+            logger.debug("Failed registering deferred startup bootstrap timer", exc_info=True)
+
+
+def cancel_startup_bootstrap() -> None:
+    """Unregisters pending startup/probe timers cleanly on addon unregister()."""
+    if not _timers_available():
+        return
+    try:
+        if bpy.app.timers.is_registered(_deferred_startup_bootstrap):
+            bpy.app.timers.unregister(_deferred_startup_bootstrap)
+    except Exception:
+        pass
+    try:
+        from .pack_probe import _pack_probe_tick
+
+        if bpy.app.timers.is_registered(_pack_probe_tick):
+            bpy.app.timers.unregister(_pack_probe_tick)
+    except Exception:
+        pass
+
 
 def is_updating_instance() -> bool:
     return _IS_UPDATING_INSTANCE
@@ -175,57 +393,7 @@ def schedule_background_instance_scan(
 
         def _on_main_thread():
             try:
-                context = getattr(bpy, "context", None)
-                prefs = _safe_get_prefs(context)
-                if prefs is not None and _CACHED_DISCOVERED_INSTANCES:
-                    from ..launcher_scan import find_latest_vanilla_instance, matches_launcher_filter
-                    launcher_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
-                    matching_instances = [
-                        i for i in _CACHED_DISCOVERED_INSTANCES
-                        if matches_launcher_filter(
-                            i.launcher_kind,
-                            launcher_filter,
-                            is_custom=getattr(i, "is_custom_added", False),
-                        )
-                    ]
-                    best = find_latest_vanilla_instance(matching_instances)
-                    if best is None and matching_instances:
-                        best = matching_instances[0]
-                    elif best is None and _CACHED_DISCOVERED_INSTANCES and launcher_filter == "ALL":
-                        best = _CACHED_DISCOVERED_INSTANCES[0]
-
-                    # Auto-populate resource_packs only if in zero-configuration state
-                    existing_packs = getattr(prefs, "resource_packs", None) or []
-                    has_any_valid = any(
-                        bool(getattr(p, "path", "")) and Path(getattr(p, "path", "")).exists()
-                        for p in existing_packs
-                    )
-                    if not has_any_valid and best is not None:
-                        from ..launcher_scan import apply_instance_to_preferences
-                        apply_instance_to_preferences(best, prefs)
-                        set_last_applied_instance_id(best.instance_id)
-                        try:
-                            from .guard import invalidate_guard_cache
-                            invalidate_guard_cache()
-                        except Exception:
-                            pass
-                    else:
-                        target_id = getattr(prefs, "detected_instance_id", "NONE")
-                        candidate_pool = matching_instances if matching_instances else _CACHED_DISCOVERED_INSTANCES
-                        if (target_id in ("NONE", "SCANNING") or not any(i.instance_id == target_id for i in candidate_pool)) and best is not None:
-                            set_is_updating_instance(True)
-                            try:
-                                prefs.detected_instance_id = best.instance_id
-                                set_last_applied_instance_id(best.instance_id)
-                            except Exception:
-                                pass
-                            finally:
-                                set_is_updating_instance(False)
-                        elif target_id not in ("NONE", "SCANNING"):
-                            set_last_applied_instance_id(target_id)
-                refresh_ui_and_menus(context)
-                if on_complete:
-                    on_complete(_CACHED_DISCOVERED_INSTANCES)
+                _apply_scan_results_to_preferences(on_complete=on_complete)
             except Exception as e:
                 logger.debug("Failed updating preferences after instance scan: %s", e)
             return None

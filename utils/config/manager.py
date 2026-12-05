@@ -533,7 +533,7 @@ class ConfigManager:
                 )
 
                 # Update cache
-                if views_data:
+                if views_data and (is_init or any(views_data.values())):
                     data.views = views_data
                 if packs_list or is_init:
                     data.resource_packs = packs_list

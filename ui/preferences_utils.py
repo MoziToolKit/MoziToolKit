@@ -30,9 +30,16 @@ def refresh_ui_and_menus(context: Optional[bpy.types.Context] = None) -> None:
     """Forces redraw of all open Blender screens/areas."""
     if context is None:
         context = getattr(bpy, "context", None)
-    if context and hasattr(context, "window_manager") and context.window_manager:
+    wms = []
+    wm = getattr(context, "window_manager", None) if context else None
+    if wm is not None:
+        wms = [wm]
+    elif hasattr(bpy, "data") and hasattr(bpy.data, "window_managers"):
+        wms = list(bpy.data.window_managers)
+
+    for window_manager in wms:
         try:
-            for window in context.window_manager.windows:
+            for window in window_manager.windows:
                 for area in window.screen.areas:
                     area.tag_redraw()
         except Exception:

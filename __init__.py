@@ -45,17 +45,24 @@ def register():
     except Exception:
         pass
 
-    # Push the persisted thread budget into the native process policy once at load.
+    # Hydrate AddonPreferences from ConfigManager, push thread budget, and schedule
+    # background launcher discovery so import/sync features unlock without opening Preferences.
     try:
-        from .bridge.engine import apply_thread_count
-        from .bridge.prefs import get_prefs
+        from .utils.assets.instance_scan import bootstrap_addon_preferences_and_scan
 
-        apply_thread_count(get_prefs())
+        bootstrap_addon_preferences_and_scan()
     except Exception:
         pass
 
 
 def unregister():
+    try:
+        from .utils.assets.instance_scan import cancel_startup_bootstrap
+
+        cancel_startup_bootstrap()
+    except Exception:
+        pass
+
     try:
         from .utils.materials.builder.atlas_refresh import unregister_undo_handlers
         unregister_undo_handlers()

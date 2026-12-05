@@ -369,14 +369,16 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
     unadded_uv: CollectionProperty(type=MOZI_PG_available_menu_item)
     unadded_uv_index: IntProperty(default=0)
 
-    is_initialized: BoolProperty(default=False)
+    is_initialized: BoolProperty(
+        name="Session Initialized",
+        description="Tracks whether preferences were synced from ConfigManager in this Blender session",
+        default=False,
+        options={'HIDDEN', 'SKIP_SAVE'},
+    )
 
     def draw(self, context):
-        if not self.is_initialized:
-            mgr = get_config_manager()
-            mgr.sync_to_preferences(self)
-            self.is_initialized = True
-            schedule_pending_pack_detection(self)
+        from ..utils.assets.instance_scan import ensure_preferences_initialized
+        ensure_preferences_initialized(self, schedule_probes=True)
 
         layout = self.layout
 

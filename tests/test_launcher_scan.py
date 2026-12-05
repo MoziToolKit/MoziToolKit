@@ -797,6 +797,209 @@ class TestLauncherScan(unittest.TestCase):
             finally:
                 pref_packs._set_is_reordering(False)
 
+    def test_startup_bootstrap_unlocks_without_opening_preferences(self):
+        """
+        Regression test: fresh install / restart must hydrate prefs from ConfigManager
+        and auto-apply discovered Minecraft instances without opening AddonPreferences.draw().
+        """
+        import os
+        import bpy
+        from unittest.mock import patch
+        from _assets import require_jar
+        from MoziToolKit.operators.save.op_import_save import MOZI_OT_import_minecraft_save
+        from MoziToolKit.ui.preferences import MOZI_AddonPreferences
+        from MoziToolKit.ui.preferences_packs import _CACHED_DISCOVERED_INSTANCES
+        import MoziToolKit.ui.preferences_packs as pref_packs
+        from MoziToolKit.utils.assets.guard import (
+            can_execute_asset_pipeline,
+            has_valid_vanilla_pack,
+            invalidate_guard_cache,
+        )
+        from MoziToolKit.utils.assets.instance_scan import (
+            _apply_scan_results_to_preferences,
+            _deferred_startup_bootstrap,
+            bootstrap_addon_preferences_and_scan,
+            ensure_preferences_initialized,
+        )
+        from MoziToolKit.utils.config import get_config_manager
+        from MoziToolKit.utils.config.backends.memory_backend import MemoryConfigBackend
+        from MoziToolKit.utils.config.models import ConfigData, MenuItem, PackEntry
+        from MoziToolKit.utils.system import get_prefs
+
+        # 1. Verify is_initialized uses SKIP_SAVE so userpref.blend never masks startup hydration
+        is_init_prop = MOZI_AddonPreferences.bl_rna.properties["is_initialized"]
+        self.assertTrue(is_init_prop.is_skip_save)
+
+        prefs = get_prefs()
+        if prefs is None:
+            self.skipTest("AddonPreferences not available")
+
+        jar_path = require_jar()
+        orig_packs = [(p.name, p.path, p.pack_type, p.pack_type_source, p.detected_kind, p.enabled) for p in prefs.resource_packs]
+        orig_init = prefs.is_initialized
+        orig_done = prefs.initial_auto_setup_done
+        orig_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
+        orig_id = getattr(prefs, "detected_instance_id", "NONE")
+        orig_cached = list(_CACHED_DISCOVERED_INSTANCES)
+        orig_state = pref_packs._INSTANCE_SCAN_STATE
+
+        mgr = get_config_manager()
+        orig_backend = mgr.get_backend()
+
+        env_clean = {k: "" for k in ("MC_DIR", "MC_ASSETS_DIR", "MTK_TEST_ASSETS", "MTK_TEST_JAR", "MC_JAR")}
+        try:
+            with patch.dict(os.environ, env_clean):
+                # 2. Existing user scenario: config.json already has a Vanilla JAR, prefs uninitialized
+                mem_backend = MemoryConfigBackend(
+                    ConfigData(
+                        resource_packs=[
+                            PackEntry(
+                                name="Saved Vanilla",
+                                path=str(jar_path),
+                                enabled=True,
+                                pack_type="VANILLA",
+                                pack_type_source="MANUAL",
+                                detected_kind="VANILLA_CLIENT",
+                            )
+                        ],
+                        views={
+                            "mesh": [MenuItem(operator="mozi.rebuild_mesh", label="Rebuild Voxel Mesh", enabled=True)],
+                            "object": [],
+                            "uv": [],
+                        },
+                    )
+                )
+                mgr.set_backend(mem_backend, migrate_data=False)
+
+                prefs.resource_packs.clear()
+                prefs.is_initialized = False
+                invalidate_guard_cache()
+
+                # Before bootstrap: uninitialized empty prefs blocks save import
+                self.assertFalse(has_valid_vanilla_pack(prefs))
+                self.assertFalse(MOZI_OT_import_minecraft_save.poll(bpy.context))
+
+                # Startup bootstrap hydrates without MOZI_AddonPreferences.draw(),
+                # and schedules background instance scan when in GUI mode.
+                with patch("MoziToolKit.utils.assets.instance_scan._is_background_mode", return_value=False), \
+                     patch("MoziToolKit.utils.assets.instance_scan.schedule_background_instance_scan") as mock_scan:
+                    bootstrap_addon_preferences_and_scan()
+                    mock_scan.assert_called_once()
+                self.assertTrue(prefs.is_initialized)
+                self.assertTrue(has_valid_vanilla_pack(prefs))
+                self.assertTrue(can_execute_asset_pipeline(prefs)[0])
+                self.assertTrue(MOZI_OT_import_minecraft_save.poll(bpy.context))
+
+                # Also verify _deferred_startup_bootstrap handles late-created AddonPreferences
+                prefs.resource_packs.clear()
+                prefs.is_initialized = False
+                invalidate_guard_cache()
+                with patch("MoziToolKit.utils.assets.instance_scan._is_background_mode", return_value=False), \
+                     patch("MoziToolKit.utils.assets.instance_scan.schedule_background_instance_scan") as mock_scan:
+                    res_timer = _deferred_startup_bootstrap()
+                    self.assertIsNone(res_timer)
+                    mock_scan.assert_called_once()
+                self.assertTrue(prefs.is_initialized)
+                self.assertTrue(MOZI_OT_import_minecraft_save.poll(bpy.context))
+
+                # 3. Anti-wipe guard: sync_from_preferences with uninitialized prefs must not wipe views
+                prefs.is_initialized = False
+                prefs.added_mesh.clear()
+                self.assertTrue(len(mgr.get_views()["mesh"]) == 1)
+                mgr.sync_from_preferences(prefs, save=False)
+                self.assertEqual(len(mgr.get_views()["mesh"]), 1)
+
+                # 4. New user scenario: empty config + background scan completion auto-unlocks
+                mgr.set_backend(MemoryConfigBackend(ConfigData(resource_packs=[])), migrate_data=False)
+                prefs.resource_packs.clear()
+                prefs.is_initialized = False
+                prefs.initial_auto_setup_done = False
+                invalidate_guard_cache()
+
+                self.assertFalse(MOZI_OT_import_minecraft_save.poll(bpy.context))
+
+                discovered = DiscoveredInstance(
+                    "AutoDiscoveredVanilla",
+                    LAUNCHER_OFFICIAL,
+                    ISOLATION_SHARED,
+                    self.root / "mc_auto",
+                    "1.21.4",
+                    client_jar=jar_path,
+                )
+                _CACHED_DISCOVERED_INSTANCES.clear()
+                _CACHED_DISCOVERED_INSTANCES.append(discovered)
+                pref_packs._INSTANCE_SCAN_STATE = "DONE"
+
+                _apply_scan_results_to_preferences(bpy.context)
+
+                self.assertTrue(prefs.is_initialized)
+                self.assertTrue(prefs.initial_auto_setup_done)
+                self.assertTrue(has_valid_vanilla_pack(prefs))
+                self.assertTrue(MOZI_OT_import_minecraft_save.poll(bpy.context))
+
+                # 5. Existing user + uninitialized prefs + background scan finishes first:
+                # Must hydrate config.json first and preserve user's configured stack instead of overwriting!
+                custom_pack = self.root / "custom_keep.zip"
+                custom_pack.write_bytes(b"custom")
+                mgr.set_backend(
+                    MemoryConfigBackend(
+                        ConfigData(
+                            resource_packs=[
+                                PackEntry(
+                                    name="UserCustomPack",
+                                    path=str(custom_pack),
+                                    enabled=True,
+                                    pack_type="RESOURCE_PACK",
+                                ),
+                                PackEntry(
+                                    name="UserVanilla",
+                                    path=str(jar_path),
+                                    enabled=True,
+                                    pack_type="VANILLA",
+                                    pack_type_source="MANUAL",
+                                    detected_kind="VANILLA_CLIENT",
+                                ),
+                            ]
+                        )
+                    ),
+                    migrate_data=False,
+                )
+                prefs.resource_packs.clear()
+                prefs.is_initialized = False
+                invalidate_guard_cache()
+
+                _apply_scan_results_to_preferences(bpy.context)
+                self.assertEqual(len(prefs.resource_packs), 2)
+                self.assertEqual(prefs.resource_packs[0].path, str(custom_pack))
+                self.assertTrue(ensure_preferences_initialized(prefs) is False)
+        finally:
+            mgr.set_backend(orig_backend, migrate_data=False)
+            pref_packs._INSTANCE_SCAN_STATE = orig_state
+            _CACHED_DISCOVERED_INSTANCES.clear()
+            _CACHED_DISCOVERED_INSTANCES.extend(orig_cached)
+            prefs.detected_instances_launcher_filter = orig_filter
+            try:
+                if orig_id and any(i.instance_id == orig_id for i in orig_cached):
+                    prefs.detected_instance_id = orig_id
+            except Exception:
+                pass
+            pref_packs._set_is_reordering(True)
+            try:
+                prefs.resource_packs.clear()
+                for name, path, p_type, p_source, d_kind, enabled in orig_packs:
+                    elem = prefs.resource_packs.add()
+                    elem.name = name
+                    elem.path = path
+                    elem.pack_type = p_type
+                    elem.pack_type_source = p_source
+                    elem.detected_kind = d_kind
+                    elem.enabled = enabled
+            finally:
+                pref_packs._set_is_reordering(False)
+            prefs.is_initialized = orig_init
+            prefs.initial_auto_setup_done = orig_done
+            invalidate_guard_cache()
+
 
 if __name__ == "__main__":
     unittest.main()

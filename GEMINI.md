@@ -62,6 +62,11 @@
 - **严禁手写伪造对象**：严禁编写 `MockObject`、`MockModifier`、`MockMeshesDict` 等模拟类，所有测试均使用原生 `bpy.data.objects.new`、`bpy.data.meshes.new` 等 Blender 真实 API 进行场景装配与断言。
 - **坚决剔除 Legacy 兼容层**：前端胶水层绝不迎合脱离 Blender 的使用场景，无用的 legacy 垫片、fallback 分支和冗余判断一律坚决物理清理。
 
+### 规则 10：版本契约单一事实源与跨仓对齐 (Version SSOT)
+- **唯一预期版本声明**：`bridge/engine.py` 中的 `REQUIRED_API_VERSION` 与 `REQUIRED_DNA_API_VERSION` 是本仓对原生绑定接口契约的唯一声明入口；测试必须直接引用这两个常量（禁止硬编码魔数）。
+- **打包态构建元数据**：`build.py` 生成的 `build_info.json` 仅记录 `channel`、`addon_version`、`libmtk_py_version`、`libmtk_blender_dna_version`，由 `bridge/engine.py::_validate_package_version` 执行 `.dev<unix_ts>` / 发布版精确锁定（不再写入冗余 `required_*_api_version`）。
+- **文档与跨仓守卫**：文档中禁止写死动态递增的当前版本号数字；修改原生绑定或 `bridge/engine.py` 后，运行 `uv run python tools/ci_guardrails.py`（或上游 `../libmozitoolkit/tools/ci_guardrails.py`）立即核验跨仓对齐。
+
 ---
 
 ## 3. 插件目录架构

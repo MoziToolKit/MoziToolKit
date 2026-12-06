@@ -206,6 +206,66 @@ def check_native_api_consumers() -> list[str]:
     return errors
 
 
+def _read_engine_api_versions() -> tuple[int, int]:
+    engine_py = MOZI_ROOT / "bridge" / "engine.py"
+    tree = ast.parse(engine_py.read_text(encoding="utf-8"), filename=str(engine_py))
+    values: dict[str, int] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in (
+                    "REQUIRED_API_VERSION",
+                    "REQUIRED_DNA_API_VERSION",
+                ):
+                    values[target.id] = int(node.value.value)
+    return values["REQUIRED_API_VERSION"], values["REQUIRED_DNA_API_VERSION"]
+
+
+def check_version_contracts(*, skip_native: bool) -> list[str]:
+    errors: list[str] = []
+    req_py, req_dna = _read_engine_api_versions()
+
+    lib_root = ROOT_PARENT / "libmozitoolkit"
+    if lib_root.is_dir():
+        py_lib = lib_root / "bindings" / "mtk-py" / "src" / "lib.rs"
+        dna_lib = lib_root / "adapters" / "blender" / "mtk-blender-dna-py" / "src" / "lib.rs"
+        if py_lib.is_file():
+            m = re.search(r"^\s*pub\s+const\s+API_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;", py_lib.read_text(encoding="utf-8"), re.MULTILINE)
+            if m and int(m.group(1)) != req_py:
+                errors.append(
+                    f"Version mismatch: bridge/engine.py REQUIRED_API_VERSION={req_py} != "
+                    f"../libmozitoolkit/bindings/mtk-py API_VERSION={m.group(1)}"
+                )
+        if dna_lib.is_file():
+            m = re.search(r"^\s*pub\s+const\s+API_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;", dna_lib.read_text(encoding="utf-8"), re.MULTILINE)
+            if m and int(m.group(1)) != req_dna:
+                errors.append(
+                    f"Version mismatch: bridge/engine.py REQUIRED_DNA_API_VERSION={req_dna} != "
+                    f"../libmozitoolkit/adapters/blender/mtk-blender-dna-py API_VERSION={m.group(1)}"
+                )
+
+    if not skip_native:
+        sys.path.insert(0, str(ROOT_PARENT))
+        dev_lib = MOZI_ROOT / "dev" / "lib"
+        if dev_lib.exists():
+            sys.path.insert(0, str(dev_lib))
+        try:
+            import libmtk_py  # type: ignore
+            import libmtk_blender_dna  # type: ignore
+            if libmtk_py.api_version() != req_py:
+                errors.append(
+                    f"Loaded libmtk_py.api_version()={libmtk_py.api_version()} != REQUIRED_API_VERSION={req_py}"
+                )
+            if libmtk_blender_dna.api_version() != req_dna:
+                errors.append(
+                    f"Loaded libmtk_blender_dna.api_version()={libmtk_blender_dna.api_version()} != REQUIRED_DNA_API_VERSION={req_dna}"
+                )
+        except ImportError:
+            pass  # check_native_api_consumers reports missing native modules
+
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Output JSON report")
@@ -222,6 +282,7 @@ def main() -> int:
     errors.extend(check_blender_6_compat())
     errors.extend(check_no_magic_mock_in_tests())
     errors.extend(check_bridge_purity_and_no_probing())
+    errors.extend(check_version_contracts(skip_native=args.skip_native))
     if not args.skip_native:
         errors.extend(check_native_api_consumers())
 

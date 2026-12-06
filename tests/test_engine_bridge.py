@@ -8,6 +8,7 @@ import pytest
 
 class TestEngineBridge:
     def test_engine_resolution_and_info(self):
+        from MoziToolKit.bridge import engine
         from MoziToolKit.bridge.engine import get_libmtk, has_libmtk, require_libmtk, get_engine_info
 
         assert has_libmtk() is True
@@ -22,11 +23,11 @@ class TestEngineBridge:
         assert "version" in info
         assert info["version"] != "Unknown"
         assert len(info["version"]) > 0
-        assert info["api_version"] == 10
+        assert info["api_version"] == engine.REQUIRED_API_VERSION
         assert info["dna_available"] is True
         assert info["dna_version"] != "Unknown"
         assert len(info["dna_version"]) > 0
-        assert info["dna_api_version"] == 2
+        assert info["dna_api_version"] == engine.REQUIRED_DNA_API_VERSION
 
     def test_dynamic_attributes_on_bridges(self):
         """Verifies PEP 562 dynamic attributes resolve correctly without static freeze."""
@@ -77,12 +78,17 @@ class TestEngineBridge:
         assert engine.get_api_error() is None
 
     def test_standalone_dna_adapter_is_separate(self):
-        from MoziToolKit.bridge.engine import get_libmtk, get_libmtk_dna, has_libmtk_dna
+        from MoziToolKit.bridge.engine import (
+            REQUIRED_DNA_API_VERSION,
+            get_libmtk,
+            get_libmtk_dna,
+            has_libmtk_dna,
+        )
 
         assert has_libmtk_dna() is True
         dna = get_libmtk_dna()
         assert dna is not None
-        assert dna.api_version() == 2
+        assert dna.api_version() == REQUIRED_DNA_API_VERSION
         core = get_libmtk()
         assert core is not None
         assert not hasattr(getattr(core, "unstable", None), "blender_dna")
@@ -128,8 +134,6 @@ class TestEngineBridge:
                     "addon_version": "2.0.0-dev.1796630500",
                     "libmtk_py_version": "2.0.0.dev1796630000",
                     "libmtk_blender_dna_version": "2.0.0.dev1796630000",
-                    "required_api_version": engine.REQUIRED_API_VERSION,
-                    "required_dna_api_version": engine.REQUIRED_DNA_API_VERSION,
                 }
             ),
             encoding="utf-8",
@@ -197,8 +201,6 @@ class TestEngineBridge:
                     "addon_version": "2.0.0",
                     "libmtk_py_version": "2.0.0",
                     "libmtk_blender_dna_version": "2.0.0",
-                    "required_api_version": engine.REQUIRED_API_VERSION,
-                    "required_dna_api_version": engine.REQUIRED_DNA_API_VERSION,
                 }
             ),
             encoding="utf-8",

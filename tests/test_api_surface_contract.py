@@ -240,9 +240,10 @@ def test_live_sync_surface_has_no_retired_aliases():
 
 def test_standalone_dna_adapter_contract():
     import pytest
+    from MoziToolKit.bridge.engine import REQUIRED_DNA_API_VERSION
 
     dna = pytest.importorskip("libmtk_blender_dna")
-    assert dna.api_version() == 2
+    assert dna.api_version() == REQUIRED_DNA_API_VERSION
     assert hasattr(dna, "version")
     assert len(dna.version()) > 0
     assert hasattr(dna, "__version__")

@@ -19,7 +19,6 @@ Coordinated features:
 """
 
 import argparse
-import ast
 import fnmatch
 import glob
 import json
@@ -82,21 +81,6 @@ TARGET_PLATFORMS = [
         "pip_platforms": ["manylinux_2_28_aarch64", "manylinux2014_aarch64"],
     },
 ]
-
-
-def read_required_api_versions(project_dir: Path) -> tuple[int, int]:
-    """Read REQUIRED_API_VERSION and REQUIRED_DNA_API_VERSION from bridge/engine.py."""
-    engine_path = project_dir / "bridge" / "engine.py"
-    tree = ast.parse(engine_path.read_text(encoding="utf-8"), filename=str(engine_path))
-    values: dict[str, int] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            name = node.targets[0].id
-            if name in ("REQUIRED_API_VERSION", "REQUIRED_DNA_API_VERSION") and isinstance(node.value, ast.Constant):
-                values[name] = int(node.value.value)
-    if "REQUIRED_API_VERSION" not in values or "REQUIRED_DNA_API_VERSION" not in values:
-        raise RuntimeError(f"Could not resolve REQUIRED_*_API_VERSION constants in {engine_path}")
-    return values["REQUIRED_API_VERSION"], values["REQUIRED_DNA_API_VERSION"]
 
 
 def extract_base_version(raw_version: str) -> str:
@@ -176,15 +160,12 @@ def write_build_info(
     native_versions: dict[str, str],
 ) -> Path:
     """Write build_info.json into project_dir so Blender packages embed build metadata."""
-    req_api, req_dna_api = read_required_api_versions(project_dir)
     payload = {
         "schema_version": 1,
         "channel": channel,
         "addon_version": addon_version,
         "libmtk_py_version": native_versions.get("libmtk_py", ""),
         "libmtk_blender_dna_version": native_versions.get("libmtk_blender_dna", ""),
-        "required_api_version": req_api,
-        "required_dna_api_version": req_dna_api,
     }
     out_path = project_dir / "build_info.json"
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

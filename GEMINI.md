@@ -91,9 +91,20 @@ MoziToolKit/
 
 ---
 
-## 4. 测试与验证门禁
+## 4. 测试与推送前 CI 门禁 (Mandatory Pre-Push Gate)
 
-所有测试命令均在 Blender 5.x LTS 宿主环境中通过 `uv` 虚拟环境支持执行，杜绝 Mock 与全局 Python 污染：
+所有测试命令均在 Blender 5.x LTS 宿主环境中通过 `uv` 虚拟环境支持执行，杜绝 Mock 与全局 Python 污染。
+
+- **推送前硬性门禁铁律 (Hard Pre-Push Gate — 参考 `.github/workflows/ci.yml`)**：
+  在执行任何 `git push` 之前，**必须无条件在本地跑完以下与 `.github/workflows/ci.yml` 对齐的全部门禁并全部通过**；任意一项未跑或失败时，**严禁执行 `git push`**：
+  ```bash
+  # 1. 架构守卫、遗留符号清理与原生 API 快照契约检查 (对应 CI `Run architectural guardrails & API surface checks`)
+  uv run python tools/check_legacy_symbols.py
+  uv run python tools/ci_guardrails.py
+  uv run python tools/b0_native_snapshot.py
+
+  # 2. 全量真实资产 Blender 宿主测试套件 (见下方唯一权威测试门禁)
+  ```
 
 - **测试资产约定与本地就绪（与 GitHub Actions CI 100% 对齐）**：
   为避免测试因资产缺失跳过，工作区相邻父目录 (`..`，即 `/Volumes/Data/code_projects/mtk/`) 统一部署以下真实资产：

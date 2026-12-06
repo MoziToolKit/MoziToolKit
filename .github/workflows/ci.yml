@@ -219,7 +219,7 @@ jobs:
       - name: Build & Package Extension (all platforms)
         run: |
           set -euo pipefail
-          python3 build.py --blender "$RUNNER_TEMP/blender/opt/blender"
+          python3 build.py --channel dev --blender "$RUNNER_TEMP/blender/opt/blender"
 
       - name: Upload Rolling Build Artifacts
         uses: actions/upload-artifact@v4
@@ -238,5 +238,17 @@ jobs:
             gh release create rolling --repo "$GITHUB_REPOSITORY" --prerelease \
               --title "MoziToolKit Rolling Build (main)" \
               --notes "Continuous rolling build of MoziToolKit from main branch."
+
+          mapfile -t existing_zips < <(
+            gh release view rolling --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' | grep -E '\.zip$' || true
+          )
+          for name in "${existing_zips[@]}"; do
+            if [ ! -f "dist/$name" ]; then
+              echo "Removing stale rolling package: $name"
+              gh release delete-asset rolling "$name" --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+
           gh release upload rolling dist/*.zip --repo "$GITHUB_REPOSITORY" --clobber
           echo "Successfully updated rolling release for commit $COMMIT_SHA"

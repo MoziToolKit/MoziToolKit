@@ -8,9 +8,18 @@ and Release Mode (Blender 4.2+ native extension wheels).
 
 from __future__ import annotations
 
+import importlib.metadata
+import json
 import logging
+from pathlib import Path
+import re
 import sys
 from typing import Any, Dict, Optional
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - Blender 4.2+ bundles Python 3.11+
+    tomllib = None  # type: ignore[assignment]
 
 logger = logging.getLogger("MoziToolKit.Bridge.Engine")
 
@@ -37,6 +46,150 @@ REQUIRED_API_VERSION = 10
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 
+BUILD_INFO_FILENAME = "build_info.json"
+_ADDON_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_manifest_version(addon_root: Path) -> Optional[str]:
+    manifest_path = addon_root / "blender_manifest.toml"
+    if not manifest_path.is_file():
+        return None
+    try:
+        if tomllib is not None:
+            data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+            ver = data.get("version")
+            return str(ver).strip() if ver else None
+        match = re.search(r'^\s*version\s*=\s*"([^"]+)"', manifest_path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        return match.group(1).strip() if match else None
+    except Exception:
+        return None
+
+
+def _read_build_info(addon_root: Path | None = None) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Load build_info.json if present.
+
+    Returns (data, error). Both are None when running directly from a source
+    checkout with dev/ present and no packaged build_info.json.
+    """
+    root = addon_root or _ADDON_ROOT
+    info_path = root / BUILD_INFO_FILENAME
+    if not info_path.is_file():
+        if (root / "dev").is_dir():
+            return None, None
+        return None, (
+            "Packaged MoziToolKit installation is missing build_info.json. "
+            "Reinstall the extension package."
+        )
+    try:
+        data = json.loads(info_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return None, f"Invalid {BUILD_INFO_FILENAME}: {exc}"
+    if not isinstance(data, dict):
+        return None, f"Invalid {BUILD_INFO_FILENAME}: expected JSON object."
+    return data, None
+
+
+def _read_module_version(module: Any) -> Optional[str]:
+    ver_fn = getattr(module, "version", None)
+    if callable(ver_fn):
+        try:
+            val = str(ver_fn()).strip()
+            if val:
+                return val
+        except Exception:
+            pass
+    attr = getattr(module, "__version__", None)
+    if attr is not None:
+        val = str(attr).strip()
+        if val:
+            return val
+    return None
+
+
+def _read_installed_wheel_version(dist_name: str) -> Optional[str]:
+    try:
+        return importlib.metadata.version(dist_name)
+    except Exception:
+        return None
+
+
+def _validate_package_version(
+    module: Any,
+    *,
+    dist_name: str,
+    expected_key: str,
+    addon_root: Path | None = None,
+) -> Optional[str]:
+    """Enforce dev/release package version policy when build_info.json is present."""
+    root = addon_root or _ADDON_ROOT
+    build_info, info_err = _read_build_info(root)
+    if info_err is not None:
+        return info_err
+    if build_info is None:
+        return None
+
+    channel = str(build_info.get("channel") or "").strip()
+    addon_version = str(build_info.get("addon_version") or "").strip()
+    if channel not in ("dev", "release"):
+        return f"Invalid build channel {channel!r} in {BUILD_INFO_FILENAME}."
+    if not addon_version:
+        return f"Missing addon_version in {BUILD_INFO_FILENAME}."
+
+    manifest_version = _read_manifest_version(root)
+    if manifest_version is not None and manifest_version != addon_version:
+        return (
+            f"blender_manifest.toml version ({manifest_version}) does not match "
+            f"{BUILD_INFO_FILENAME} ({addon_version}). Reinstall MoziToolKit."
+        )
+
+    actual_ver = _read_module_version(module)
+    if not actual_ver:
+        return (
+            f"{dist_name} did not report a package version; "
+            f"expected {build_info.get(expected_key) or addon_version}."
+        )
+
+    expected_ver = str(build_info.get(expected_key) or "").strip()
+    if channel == "dev":
+        if not re.fullmatch(r"\d+\.\d+\.\d+-dev\.\d+", addon_version):
+            return (
+                f"Dev build addon version {addon_version!r} must match '<base>-dev.<unix_ts>'."
+            )
+        if not expected_ver:
+            return f"Missing {expected_key} in {BUILD_INFO_FILENAME}."
+    else:
+        if "dev" in addon_version.lower() or not re.fullmatch(r"\d+\.\d+\.\d+", addon_version):
+            return (
+                f"Release build addon version {addon_version!r} cannot contain a dev suffix."
+            )
+        if "dev" in actual_ver.lower():
+            return (
+                f"Release build {addon_version} cannot load dev {dist_name} ({actual_ver}). "
+                f"Reinstall the matching release extension package."
+            )
+        if expected_ver and expected_ver != addon_version:
+            return (
+                f"Release build {BUILD_INFO_FILENAME} has mismatched {expected_key} "
+                f"({expected_ver}) vs addon ({addon_version})."
+            )
+        expected_ver = addon_version
+
+    if actual_ver != expected_ver:
+        disk_ver = _read_installed_wheel_version(dist_name)
+        if disk_ver == expected_ver:
+            return (
+                f"{dist_name} in memory is v{actual_ver}, but this MoziToolKit build "
+                f"requires v{expected_ver} (already extracted on disk). "
+                "Please restart Blender to load the updated native library."
+            )
+        return (
+            f"{dist_name} version {actual_ver} is incompatible with this MoziToolKit "
+            f"{channel} build (expected {expected_ver} for addon {addon_version}). "
+            "Reinstall the matching MoziToolKit package and restart Blender."
+        )
+
+    return None
+
 
 def _validate_native_api(module: Any) -> bool:
     """Checks the integer native API contract and records an actionable error."""
@@ -60,6 +213,14 @@ def _validate_native_api(module: Any) -> bool:
             f"(required {REQUIRED_API_VERSION}). Reinstall the matching libmtk_py wheel "
             "or rebuild the native extension."
         )
+        return False
+    pkg_error = _validate_package_version(
+        module,
+        dist_name="libmtk_py",
+        expected_key="libmtk_py_version",
+    )
+    if pkg_error is not None:
+        _api_error = pkg_error
         return False
     _api_error = None
     return True
@@ -152,6 +313,14 @@ def _validate_dna_api(module: Any) -> bool:
             f"(required {REQUIRED_DNA_API_VERSION}). Reinstall the matching adapter wheel."
         )
         return False
+    pkg_error = _validate_package_version(
+        module,
+        dist_name="libmtk_blender_dna",
+        expected_key="libmtk_blender_dna_version",
+    )
+    if pkg_error is not None:
+        _dna_api_error = pkg_error
+        return False
     _dna_api_error = None
     return True
 
@@ -237,6 +406,7 @@ def get_engine_info() -> Dict[str, Any]:
     """
     mtk = get_libmtk()
     dna = get_libmtk_dna()
+    build_info, build_info_err = _read_build_info()
     info = {
         "available": mtk is not None,
         "mode": "Not Found",
@@ -251,6 +421,14 @@ def get_engine_info() -> Dict[str, Any]:
             else None
         ),
         "is_dev": False,
+        "channel": build_info.get("channel") if build_info else "source-dev",
+        "addon_version": (
+            build_info.get("addon_version")
+            if build_info
+            else _read_manifest_version(_ADDON_ROOT)
+        ),
+        "api_error": _api_error or build_info_err,
+        "dna_api_error": _dna_api_error,
     }
 
     if mtk is not None:

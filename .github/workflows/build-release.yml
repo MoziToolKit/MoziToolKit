@@ -192,7 +192,11 @@ jobs:
           set -euo pipefail
           # build.py validates that every declared platform has its native wheel
           # and verifies the produced zips afterwards.
-          python3 build.py --blender /opt/blender/blender
+          CHANNEL="release"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.prerelease }}" = "true" ]; then
+            CHANNEL="dev"
+          fi
+          python3 build.py --channel "$CHANNEL" --blender /opt/blender/blender
 
       - name: Determine Release Tag & Status
         id: release_meta
@@ -203,7 +207,7 @@ jobs:
             TAG="${{ github.ref_name }}"
           else
             MANIFEST_VER=$(python3 -c "import tomllib; print(tomllib.load(open('blender_manifest.toml', 'rb'))['version'])")
-            TAG="v${MANIFEST_VER}-build.${{ github.run_number }}"
+            TAG="v${MANIFEST_VER}-dev.${{ github.run_number }}"
           fi
 
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then

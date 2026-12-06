@@ -19,13 +19,16 @@ Coordinated features:
 """
 
 import argparse
+import ast
 import fnmatch
 import glob
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -79,6 +82,113 @@ TARGET_PLATFORMS = [
         "pip_platforms": ["manylinux_2_28_aarch64", "manylinux2014_aarch64"],
     },
 ]
+
+
+def read_required_api_versions(project_dir: Path) -> tuple[int, int]:
+    """Read REQUIRED_API_VERSION and REQUIRED_DNA_API_VERSION from bridge/engine.py."""
+    engine_path = project_dir / "bridge" / "engine.py"
+    tree = ast.parse(engine_path.read_text(encoding="utf-8"), filename=str(engine_path))
+    values: dict[str, int] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name in ("REQUIRED_API_VERSION", "REQUIRED_DNA_API_VERSION") and isinstance(node.value, ast.Constant):
+                values[name] = int(node.value.value)
+    if "REQUIRED_API_VERSION" not in values or "REQUIRED_DNA_API_VERSION" not in values:
+        raise RuntimeError(f"Could not resolve REQUIRED_*_API_VERSION constants in {engine_path}")
+    return values["REQUIRED_API_VERSION"], values["REQUIRED_DNA_API_VERSION"]
+
+
+def extract_base_version(raw_version: str) -> str:
+    """Return the X.Y.Z base version from a SemVer/PEP 440 version string."""
+    base = raw_version.strip().split("-", 1)[0].split("+", 1)[0]
+    m = re.match(r"^(\d+\.\d+\.\d+)", base)
+    if not m:
+        raise ValueError(f"Invalid version format {raw_version!r}; expected X.Y.Z prefix")
+    return m.group(1)
+
+
+def read_wheel_package_version(wheel_path: Path) -> str:
+    """Extract the authoritative Version from a wheel's *.dist-info/METADATA."""
+    try:
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            for name in zf.namelist():
+                if name.endswith(".dist-info/METADATA") and name.count("/") == 1:
+                    text = zf.read(name).decode("utf-8", errors="replace")
+                    for line in text.splitlines():
+                        if line.startswith("Version:"):
+                            return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    parts = wheel_path.stem.split("-")
+    if len(parts) >= 2:
+        return parts[1]
+    raise RuntimeError(f"Cannot determine wheel version for {wheel_path.name}")
+
+
+def resolve_bundled_native_versions(wheels_dir: Path) -> dict[str, str]:
+    """Verify bundled native wheels have consistent versions and return {dist: version}."""
+    wheels = sorted(wheels_dir.glob("*.whl")) if wheels_dir.exists() else []
+    versions_by_dist: dict[str, set[str]] = {
+        "libmtk_py": set(),
+        "libmtk_blender_dna": set(),
+    }
+    for whl in wheels:
+        lower = whl.name.lower()
+        for dist in versions_by_dist:
+            if lower.startswith(dist + "-"):
+                versions_by_dist[dist].add(read_wheel_package_version(whl))
+
+    resolved: dict[str, str] = {}
+    for dist, found in versions_by_dist.items():
+        if len(found) > 1:
+            raise RuntimeError(
+                f"Inconsistent {dist} wheel versions in {wheels_dir}: {sorted(found)}. "
+                "Re-run with --clean-wheels so every platform bundles the same build."
+            )
+        if len(found) == 1:
+            resolved[dist] = next(iter(found))
+    return resolved
+
+
+def set_manifest_version(project_dir: Path, new_version: str) -> None:
+    """Update the top-level version field in blender_manifest.toml."""
+    manifest_path = project_dir / "blender_manifest.toml"
+    content = manifest_path.read_text(encoding="utf-8")
+    new_content, count = re.subn(
+        r'^(\s*version\s*=\s*)"[^"]+"',
+        rf'\1"{new_version}"',
+        content,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise RuntimeError(f"Could not update top-level version in {manifest_path}")
+    if new_content != content:
+        manifest_path.write_text(new_content, encoding="utf-8")
+
+
+def write_build_info(
+    project_dir: Path,
+    *,
+    channel: str,
+    addon_version: str,
+    native_versions: dict[str, str],
+) -> Path:
+    """Write build_info.json into project_dir so Blender packages embed build metadata."""
+    req_api, req_dna_api = read_required_api_versions(project_dir)
+    payload = {
+        "schema_version": 1,
+        "channel": channel,
+        "addon_version": addon_version,
+        "libmtk_py_version": native_versions.get("libmtk_py", ""),
+        "libmtk_blender_dna_version": native_versions.get("libmtk_blender_dna", ""),
+        "required_api_version": req_api,
+        "required_dna_api_version": req_dna_api,
+    }
+    out_path = project_dir / "build_info.json"
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return out_path
 
 
 def find_blender_binary() -> str | None:
@@ -503,8 +613,9 @@ def verify_output_packages(
     ext_id: str,
     ext_version: str,
     platforms: list[str],
+    expected_build_info: dict | None = None,
 ) -> list[str]:
-    """Verify that every produced platform zip contains both native wheels."""
+    """Verify that every produced platform zip contains native wheels and matching build_info.json."""
     problems: list[str] = []
     for platform_id in platforms:
         zip_name = f"{ext_id}-{ext_version}-{platform_id.replace('-', '_')}.zip"
@@ -514,11 +625,22 @@ def verify_output_packages(
             continue
         try:
             with zipfile.ZipFile(zip_path, "r") as zf:
+                names = zf.namelist()
                 bundled = [
                     os.path.basename(n)
-                    for n in zf.namelist()
+                    for n in names
                     if n.startswith("wheels/") and n.endswith(".whl")
                 ]
+                if expected_build_info is not None:
+                    if "build_info.json" not in names:
+                        problems.append(f"{platform_id}: {zip_name} is missing build_info.json")
+                    else:
+                        packaged_info = json.loads(zf.read("build_info.json").decode("utf-8"))
+                        if packaged_info != expected_build_info:
+                            problems.append(
+                                f"{platform_id}: {zip_name} build_info.json mismatch "
+                                f"(got {packaged_info}, expected {expected_build_info})"
+                            )
         except Exception as e:
             problems.append(f"{platform_id}: cannot inspect {zip_name}: {e}")
             continue
@@ -609,6 +731,18 @@ def main():
         action="store_true",
         help="Development only: allow packaging platforms without a matching libmtk_py wheel",
     )
+    parser.add_argument(
+        "--channel",
+        choices=("auto", "dev", "release"),
+        default="auto",
+        help="Build channel: 'dev' stamps <base>-dev.<unix_ts>, 'release' enforces <base> alignment (default: auto)",
+    )
+    parser.add_argument(
+        "--timestamp",
+        type=int,
+        default=None,
+        help="Override unix timestamp when building on the 'dev' channel",
+    )
     args = parser.parse_args()
 
     project_dir = Path(__file__).parent.resolve()
@@ -616,11 +750,15 @@ def main():
     output_dir = Path(project_dir / args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    ext_id, ext_version, platforms, _, exclude_patterns = parse_manifest(str(project_dir))
+    manifest_path = project_dir / "blender_manifest.toml"
+    original_manifest_text = manifest_path.read_text(encoding="utf-8") if manifest_path.exists() else None
+    build_info_path: Path | None = None
+
+    ext_id, manifest_version, platforms, _, exclude_patterns = parse_manifest(str(project_dir))
     blender_bin = args.blender or find_blender_binary()
 
     print("=" * 78)
-    print(f" 🚀 MoziToolKit Build Coordinator: {ext_id} v{ext_version}")
+    print(f" 🚀 MoziToolKit Build Coordinator: {ext_id} v{manifest_version}")
     print("=" * 78)
 
     if blender_bin:
@@ -634,115 +772,154 @@ def main():
         py_ver_dotted = f"{sys.version_info.major}.{sys.version_info.minor}"
         print(f" Host Python: {blender_py} (v{py_ver_dotted} / cp{py_version_tag})")
 
-    # Step 0: Optionally compile libmtk_py wheel from libmozitoolkit
-    if args.build_libmtk:
-        libmtk_script = project_dir.parent / "libmozitoolkit" / "tools" / "build_wheels.py"
-        if libmtk_script.exists():
-            print("\n🦀 Compiling libmtk_py wheel from libmozitoolkit...")
-            build_cmd = [sys.executable, str(libmtk_script), "--copy-to-mozitoolkit"]
-            res = subprocess.run(build_cmd, check=False)
-            if res.returncode != 0:
-                print("❌ Failed compiling libmtk_py wheel!")
-                sys.exit(res.returncode)
-        else:
-            print(f"⚠️ libmozitoolkit build script not found at: {libmtk_script}")
-
-    # Step 0b: Optionally fetch precompiled wheels from libmozitoolkit release
-    if args.fetch_wheels:
-        fetch_script = project_dir / "tools" / "fetch_wheels.py"
-        if fetch_script.exists():
-            print(f"\n🌐 Fetching precompiled wheels from libmozitoolkit ({args.fetch_wheels})...")
-            fetch_cmd = [
-                sys.executable,
-                str(fetch_script),
-                "--release",
-                args.fetch_wheels,
-                "--all",
-                "--out",
-                str(wheels_dir),
-            ]
-            if args.clean_wheels:
-                fetch_cmd.append("--clean")
-            res = subprocess.run(fetch_cmd, check=False)
-            if res.returncode != 0:
-                print("❌ Failed fetching libmtk_py wheels!")
-                sys.exit(res.returncode)
-        else:
-            print(f"⚠️ fetch_wheels script not found at: {fetch_script}")
-            sys.exit(1)
-
-    # Step 1: Optional third-party wheels download
-    if args.download_deps:
-        download_dependencies(
-            blender_py=blender_py,
-            py_version_tag=py_version_tag,
-            wheels_dir=wheels_dir,
-            clean_first=args.clean_wheels,
-            py_ver_dotted=py_ver_dotted,
-        )
-
-    # Step 2: Synchronize Manifest wheels list
-    sync_manifest_wheels(project_dir, wheels_dir)
-
-    # Step 2b: Every declared platform must have a native libmtk_py wheel.
-    # --validate-only intentionally checks the manifest only; wheel completeness is
-    # a packaging gate because a source checkout has no generated wheels.
-    if not args.validate_only:
-        missing_wheels = validate_native_wheels(wheels_dir, platforms)
-        if missing_wheels:
-            message = (
-                "No matching native wheel for declared platform(s): "
-                + ", ".join(missing_wheels)
-            )
-            if args.allow_missing_wheels:
-                print(f"⚠️ {message} (allowed by --allow-missing-wheels)")
+    try:
+        # Step 0: Optionally compile libmtk_py wheel from libmozitoolkit
+        if args.build_libmtk:
+            libmtk_script = project_dir.parent / "libmozitoolkit" / "tools" / "build_wheels.py"
+            if libmtk_script.exists():
+                print("\n🦀 Compiling libmtk_py wheel from libmozitoolkit...")
+                build_cmd = [sys.executable, str(libmtk_script), "--copy-to-mozitoolkit"]
+                if args.channel in ("dev", "release"):
+                    build_cmd.extend(["--channel", args.channel])
+                if args.timestamp is not None:
+                    build_cmd.extend(["--timestamp", str(args.timestamp)])
+                res = subprocess.run(build_cmd, check=False)
+                if res.returncode != 0:
+                    print("❌ Failed compiling libmtk_py wheel!")
+                    sys.exit(res.returncode)
             else:
-                print(f"❌ {message}")
-                print(
-                    "   Put libmtk_py + libmtk_blender_dna abi3 wheels into MoziToolKit/wheels/ before packaging. "
-                    "Use --build-libmtk for the host platform, or let the release workflow "
-                    "download the cross-platform wheel artifacts."
-                )
+                print(f"⚠️ libmozitoolkit build script not found at: {libmtk_script}")
+
+        # Step 0b: Optionally fetch precompiled wheels from libmozitoolkit release
+        if args.fetch_wheels:
+            fetch_script = project_dir / "tools" / "fetch_wheels.py"
+            if fetch_script.exists():
+                print(f"\n🌐 Fetching precompiled wheels from libmozitoolkit ({args.fetch_wheels})...")
+                fetch_cmd = [
+                    sys.executable,
+                    str(fetch_script),
+                    "--release",
+                    args.fetch_wheels,
+                    "--all",
+                    "--out",
+                    str(wheels_dir),
+                ]
+                if args.clean_wheels:
+                    fetch_cmd.append("--clean")
+                res = subprocess.run(fetch_cmd, check=False)
+                if res.returncode != 0:
+                    print("❌ Failed fetching libmtk_py wheels!")
+                    sys.exit(res.returncode)
+            else:
+                print(f"⚠️ fetch_wheels script not found at: {fetch_script}")
                 sys.exit(1)
 
-    # Step 3: Validate Extension
-    if blender_bin and not args.fallback_only:
-        print("🔍 Validating Blender Extension manifest...")
-        val_cmd = [blender_bin, "--command", "extension", "validate", "."]
-        val_res = subprocess.run(val_cmd, cwd=str(project_dir))
-        if val_res.returncode != 0:
-            print("❌ Extension validation failed!")
-            sys.exit(val_res.returncode)
-        print("✅ Extension manifest is valid.\n")
+        # Step 1: Optional third-party wheels download
+        if args.download_deps:
+            download_dependencies(
+                blender_py=blender_py,
+                py_version_tag=py_version_tag,
+                wheels_dir=wheels_dir,
+                clean_first=args.clean_wheels,
+                py_ver_dotted=py_ver_dotted,
+            )
 
-    if args.validate_only:
-        print("🏁 Validation completed successfully.")
-        return
+        # Step 2: Synchronize Manifest wheels list & resolve channel/version
+        sync_manifest_wheels(project_dir, wheels_dir)
+        native_versions = resolve_bundled_native_versions(wheels_dir) if not args.validate_only else {}
 
-    # Step 4: Build Split-Platform Packages
-    if blender_bin and not args.fallback_only:
-        print(f"🔨 Building extension packages via Blender official CLI...")
-        build_cmd = [
-            blender_bin,
-            "--command",
-            "extension",
-            "build",
-            "--source-dir",
-            str(project_dir),
-            "--output-dir",
-            str(output_dir),
-        ]
-        if args.split_platforms:
-            build_cmd.append("--split-platforms")
+        base_version = extract_base_version(manifest_version or "2.0.0")
+        if args.channel == "auto":
+            if manifest_version and "-dev." in manifest_version:
+                channel = "dev"
+            elif any("dev" in v.lower() for v in native_versions.values()):
+                channel = "dev"
+            else:
+                channel = "release"
+        else:
+            channel = args.channel
 
-        res = subprocess.run(build_cmd, cwd=str(project_dir))
-        if res.returncode != 0:
-            print("⚠️ Official Blender build failed, switching to Python fallback...")
-            build_fallback_split_packages(str(project_dir), str(output_dir), ext_id, ext_version, platforms, exclude_patterns)
-        elif args.universal:
-            # Build universal package as well
-            print("🔨 Building universal package...")
-            uni_cmd = [
+        if channel == "dev":
+            if args.timestamp is not None:
+                if args.timestamp <= 0:
+                    print(f"❌ --timestamp must be a positive integer, got {args.timestamp}")
+                    sys.exit(1)
+                ts = args.timestamp
+            elif manifest_version and re.fullmatch(r"\d+\.\d+\.\d+-dev\.\d+", manifest_version) and args.channel == "auto":
+                ts = int(manifest_version.split("-dev.", 1)[1])
+            else:
+                ts = int(time.time())
+            ext_version = f"{base_version}-dev.{ts}"
+        else:
+            ext_version = base_version
+
+        if not args.validate_only:
+            if channel == "release":
+                if "dev" in ext_version.lower():
+                    print(f"❌ Release channel forbids dev suffix in addon version: {ext_version}")
+                    sys.exit(1)
+                for dist, ver in native_versions.items():
+                    if ver != ext_version:
+                        print(
+                            f"❌ Release channel requires exact version alignment: "
+                            f"{dist} wheel is {ver!r}, expected {ext_version!r}"
+                        )
+                        sys.exit(1)
+            set_manifest_version(project_dir, ext_version)
+            build_info_path = write_build_info(
+                project_dir,
+                channel=channel,
+                addon_version=ext_version,
+                native_versions=native_versions,
+            )
+            expected_build_info = json.loads(build_info_path.read_text(encoding="utf-8"))
+            print(
+                f"🏷️  Build Channel: {channel} | Addon: {ext_version} | "
+                f"libmtk_py: {native_versions.get('libmtk_py', 'none')} | "
+                f"dna: {native_versions.get('libmtk_blender_dna', 'none')}"
+            )
+        else:
+            expected_build_info = None
+
+        # Step 2b: Every declared platform must have a native libmtk_py wheel.
+        # --validate-only intentionally checks the manifest only; wheel completeness is
+        # a packaging gate because a source checkout has no generated wheels.
+        if not args.validate_only:
+            missing_wheels = validate_native_wheels(wheels_dir, platforms)
+            if missing_wheels:
+                message = (
+                    "No matching native wheel for declared platform(s): "
+                    + ", ".join(missing_wheels)
+                )
+                if args.allow_missing_wheels:
+                    print(f"⚠️ {message} (allowed by --allow-missing-wheels)")
+                else:
+                    print(f"❌ {message}")
+                    print(
+                        "   Put libmtk_py + libmtk_blender_dna abi3 wheels into MoziToolKit/wheels/ before packaging. "
+                        "Use --build-libmtk for the host platform, or let the release workflow "
+                        "download the cross-platform wheel artifacts."
+                    )
+                    sys.exit(1)
+
+        # Step 3: Validate Extension
+        if blender_bin and not args.fallback_only:
+            print("🔍 Validating Blender Extension manifest...")
+            val_cmd = [blender_bin, "--command", "extension", "validate", "."]
+            val_res = subprocess.run(val_cmd, cwd=str(project_dir))
+            if val_res.returncode != 0:
+                print("❌ Extension validation failed!")
+                sys.exit(val_res.returncode)
+            print("✅ Extension manifest is valid.\n")
+
+        if args.validate_only:
+            print("🏁 Validation completed successfully.")
+            return
+
+        # Step 4: Build Split-Platform Packages
+        if blender_bin and not args.fallback_only:
+            print("🔨 Building extension packages via Blender official CLI...")
+            build_cmd = [
                 blender_bin,
                 "--command",
                 "extension",
@@ -752,23 +929,54 @@ def main():
                 "--output-dir",
                 str(output_dir),
             ]
-            subprocess.run(uni_cmd, cwd=str(project_dir))
-    else:
-        print(f"📦 Packaging extension '{ext_id}' v{ext_version} via Python fallback...")
-        build_fallback_split_packages(str(project_dir), str(output_dir), ext_id, ext_version, platforms, exclude_patterns)
+            if args.split_platforms:
+                build_cmd.append("--split-platforms")
 
-    # Step 5: Summary
-    summarize_output(str(output_dir))
+            res = subprocess.run(build_cmd, cwd=str(project_dir))
+            if res.returncode != 0:
+                print("⚠️ Official Blender build failed, switching to Python fallback...")
+                build_fallback_split_packages(str(project_dir), str(output_dir), ext_id, ext_version, platforms, exclude_patterns)
+            elif args.universal:
+                # Build universal package as well
+                print("🔨 Building universal package...")
+                uni_cmd = [
+                    blender_bin,
+                    "--command",
+                    "extension",
+                    "build",
+                    "--source-dir",
+                    str(project_dir),
+                    "--output-dir",
+                    str(output_dir),
+                ]
+                subprocess.run(uni_cmd, cwd=str(project_dir))
+        else:
+            print(f"📦 Packaging extension '{ext_id}' v{ext_version} via Python fallback...")
+            build_fallback_split_packages(str(project_dir), str(output_dir), ext_id, ext_version, platforms, exclude_patterns)
 
-    # Step 6: Fail the build if any platform zip is missing its native wheel.
-    if not args.allow_missing_wheels:
-        package_problems = verify_output_packages(output_dir, ext_id, ext_version, platforms)
-        if package_problems:
-            print("❌ Output package validation failed:")
-            for problem in package_problems:
-                print(f"   - {problem}")
-            sys.exit(1)
-        print("✅ Every platform package contains its matching libmtk_py wheel.")
+        # Step 5: Summary
+        summarize_output(str(output_dir))
+
+        # Step 6: Fail the build if any platform zip is missing its native wheel.
+        if not args.allow_missing_wheels:
+            package_problems = verify_output_packages(
+                output_dir,
+                ext_id,
+                ext_version,
+                platforms,
+                expected_build_info=expected_build_info,
+            )
+            if package_problems:
+                print("❌ Output package validation failed:")
+                for problem in package_problems:
+                    print(f"   - {problem}")
+                sys.exit(1)
+            print("✅ Every platform package contains matching native wheels and build_info.json.")
+    finally:
+        if build_info_path is not None and build_info_path.exists():
+            build_info_path.unlink()
+        if original_manifest_text is not None and manifest_path.exists():
+            manifest_path.write_text(original_manifest_text, encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -112,6 +112,153 @@ class TestEngineBridge:
         assert engine._validate_dna_api(Matching()) is True
         assert engine.get_dna_api_error() is None
 
+    def test_packaged_dev_channel_version_gate(self, tmp_path, monkeypatch):
+        import json
+        from MoziToolKit.bridge import engine
+
+        (tmp_path / "blender_manifest.toml").write_text(
+            'id = "mozitoolkit"\nversion = "2.0.0-dev.1796630500"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "build_info.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "channel": "dev",
+                    "addon_version": "2.0.0-dev.1796630500",
+                    "libmtk_py_version": "2.0.0.dev1796630000",
+                    "libmtk_blender_dna_version": "2.0.0.dev1796630000",
+                    "required_api_version": engine.REQUIRED_API_VERSION,
+                    "required_dna_api_version": engine.REQUIRED_DNA_API_VERSION,
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(engine, "_ADDON_ROOT", tmp_path)
+
+        class DevMatch:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0.dev1796630000"
+
+        class DevDnaMatch:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_DNA_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0.dev1796630000"
+
+        class StaleNative:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0.dev1796600000"
+
+        assert engine._validate_native_api(DevMatch()) is True
+        assert engine.get_api_error() is None
+        assert engine._validate_dna_api(DevDnaMatch()) is True
+        assert engine.get_dna_api_error() is None
+
+        # Mismatched native version is rejected even when api_version matches.
+        assert engine._validate_native_api(StaleNative()) is False
+        assert "2.0.0.dev1796630000" in (engine.get_api_error() or "")
+
+        # When disk wheel metadata already matches expected, error prompts user to restart Blender.
+        monkeypatch.setattr(
+            engine,
+            "_read_installed_wheel_version",
+            lambda dist: "2.0.0.dev1796630000" if dist == "libmtk_py" else None,
+        )
+        assert engine._validate_native_api(StaleNative()) is False
+        assert "restart Blender" in (engine.get_api_error() or "")
+
+    def test_packaged_release_channel_requires_exact_alignment(self, tmp_path, monkeypatch):
+        import json
+        from MoziToolKit.bridge import engine
+
+        (tmp_path / "blender_manifest.toml").write_text(
+            'id = "mozitoolkit"\nversion = "2.0.0"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "build_info.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "channel": "release",
+                    "addon_version": "2.0.0",
+                    "libmtk_py_version": "2.0.0",
+                    "libmtk_blender_dna_version": "2.0.0",
+                    "required_api_version": engine.REQUIRED_API_VERSION,
+                    "required_dna_api_version": engine.REQUIRED_DNA_API_VERSION,
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(engine, "_ADDON_ROOT", tmp_path)
+
+        class ReleaseMatch:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0"
+
+        class DevLeak:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0.dev1796630000"
+
+        class DnaMismatch:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_DNA_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.1"
+
+        assert engine._validate_native_api(ReleaseMatch()) is True
+        assert engine.get_api_error() is None
+
+        assert engine._validate_native_api(DevLeak()) is False
+        assert "cannot load dev" in (engine.get_api_error() or "")
+
+        assert engine._validate_dna_api(DnaMismatch()) is False
+        assert "expected 2.0.0" in (engine.get_dna_api_error() or "")
+
+    def test_packaged_addon_missing_build_info_is_rejected(self, tmp_path, monkeypatch):
+        from MoziToolKit.bridge import engine
+
+        # tmp_path has neither dev/ nor build_info.json -> treated as tampered packaged install.
+        monkeypatch.setattr(engine, "_ADDON_ROOT", tmp_path)
+
+        class Matching:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0"
+
+        assert engine._validate_native_api(Matching()) is False
+        assert "build_info.json" in (engine.get_api_error() or "")
+
     def test_system_dependencies_has_libmtk(self):
         """Verifies utils.system.dependencies routes through bridge.engine."""
         from MoziToolKit.utils.system.dependencies import has_libmtk

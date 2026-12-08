@@ -9,7 +9,7 @@
     "required_native_symbols_present": true
   },
   "forbidden_hits": [],
-  "generated_at": "2026-12-08T08:31:01.584626+00:00",
+  "generated_at": "2026-12-08T10:06:58.131603+00:00",
   "libmtk_blender_dna": {
     "api_version": 2,
     "functions": [
@@ -26,7 +26,7 @@
     ]
   },
   "libmtk_py": {
-    "api_version": 11,
+    "api_version": 12,
     "mesh_data_methods": [
       "add_attribute_from_buffer",
       "add_string_attribute",

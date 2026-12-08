@@ -324,11 +324,8 @@ class SyncBridgeSession(SyncLifecycleMixin):
         """Returns the `{key: (chunk_id, slot_idx)}` dynamic entity slot map of the live session."""
         if self._session is None:
             return None
-        getter = getattr(self._session, "get_dynamic_entity_slots", None)
-        if not callable(getter):
-            return None
         try:
-            slots = getter()
+            slots = self._session.get_dynamic_entity_slots()
             if slots:
                 return {str(k): (int(v[0]), int(v[1])) for k, v in slots.items()}
         except Exception as e:

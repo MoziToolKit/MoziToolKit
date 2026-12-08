@@ -255,7 +255,11 @@ class TestSaveContainerAndRebuildMesh(unittest.TestCase):
                 return mock_storage
 
         mock_cloud_data = DummyCloudData()
-        mock_new_mesh_data = types.SimpleNamespace(used_materials=lambda: [])
+        mock_new_mesh_data = types.SimpleNamespace(
+            used_materials=lambda: [],
+            dynamic_entity_atlases={},
+            dynamic_entity_slots={},
+        )
 
         class DummyRebuildOp:
             def __init__(self):

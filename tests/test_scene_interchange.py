@@ -932,3 +932,22 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
         self.assertIn("reader", bundle)
         self.assertEqual(bundle["metadata"]["voxel_count"], 1)
 
+    def test_19_reads_frozen_v11_golden_fixture(self):
+        """Verifies Blender scene loader can import and mesh the frozen v11 Public Beta .mtkscene fixture."""
+        from MoziToolKit.bridge.scene import inspect_scene_package, load_and_mesh_scene_package
+
+        fixture_path = (
+            Path(__file__).resolve().parents[2]
+            / "libmozitoolkit/crates/mtk-package/tests/fixtures/scene_v11.mtkscene"
+        )
+        self.assertTrue(fixture_path.is_file(), f"Missing v11 golden fixture: {fixture_path}")
+
+        meta = inspect_scene_package(fixture_path)
+        self.assertEqual(meta["format_version"], 11)
+        self.assertEqual(meta["voxel_count"], 2)
+
+        loaded = load_and_mesh_scene_package(str(fixture_path), prefs=self.mock_prefs)
+        self.assertEqual(loaded["metadata"]["format_version"], 11)
+        self.assertGreater(loaded["mesh_data"].face_count, 0)
+        self.assertEqual(len(loaded["point_cloud"]), 2)
+

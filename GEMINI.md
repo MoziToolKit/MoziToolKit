@@ -10,7 +10,7 @@
 - **纯粹插件前端定位 (No Third-Party Consumers)**：
   - MoziToolKit 是纯正的 Blender 插件前端，**没有任何第三方外部 Python 消费者**；
   - 胶水层 (`bridge/`, `utils/`, `operators/`) 完全依托 Blender 宿主运行，**不需要也不支持脱离 Blender 运行，无需稳定 ABI**；
-  - 严禁为了“脱离 Blender 运行”或“兼容旧版本历史废弃设计”保留任何 legacy 实现、冗余兼容层或过渡 shim。
+  - 内部胶水代码、Python-Rust FFI、`.mtkcache` 派生缓存与已废弃旧设计**严禁保留任何 legacy 实现、冗余兼容层或过渡 shim**；但面向外部用户持久化的 `.mtkscene` 场景交换包与 `.blend` 场景产物须遵守下方规则 8 的公测兼容边界。
 - **协同边界**：
   - 底层计算消费相对路径 `../libmozitoolkit` 产出的原生绑定 (`libmtk_py` / `libmtk_blender_dna`)；
   - 实时世界协同对接相对路径 `../yefira` 服务端 (RFC v3.1 / v3.2)，并支持依托 `SyncBridgeServer` 桥接 Rust 原生 `LiveSyncServer` 控制面。
@@ -54,7 +54,8 @@
 
 ### 规则 8：场景交换格式 (.mtkscene) 与伴生体素点云
 - **自包含场景包**：`.mtkscene` 作为中间场景交换格式，内含紧凑稀疏体素 (Sparse Voxels)、按需裁剪装箱的自包含 Mini-Atlas (含 UV 自动重映射)、Tree-Shaken 方块模型库，实现脱离原版资源的独立便携共享。
-- **伴生体素点云 (Voxel Point Cloud)**：几何网格与体素数据通过 companion point cloud 建立 0ms 快速链接（标识属性 `mtk:is_voxel_cloud`），支持非破坏性视口遮罩、体素雕刻与重连 `VoxelStorage` 拓扑原生恢复。
+- **公测只读向下兼容契约**：自公测基线（`MIN_SUPPORTED_SCENE_FORMAT_VERSION`）起，`.mtkscene` 对 `[MIN_SUPPORTED_SCENE_FORMAT_VERSION ..= SCENE_PACKAGE_FORMAT_VERSION]` 区间提供**只读向下兼容**（读取与网格化由 `../libmozitoolkit` 的 `mtk-package` 统一解包归一化；写入/导出始终且仅生成当前 `SCENE_PACKAGE_FORMAT_VERSION`，严禁写入旧版本）。`.mtkcache` 派生缓存仍保持严格单版本匹配、不向下兼容。
+- **伴生体素点云 (Voxel Point Cloud)**：几何网格与体素数据通过 companion point cloud 建立 0ms 快速链接（标识属性 `mtk:is_voxel_cloud`），支持非破坏性视口遮罩、体素雕刻与重连 `VoxelStorage` 拓扑原生恢复；`.blend` 内生成的标准 PBR 材质节点与网格资产须保持脱离插件也可独立渲染，关联自定义属性字段变更时不得静默破坏已有工程。
 
 ### 规则 9：全面废除 Mock 测试，统一 Blender 宿主验证 (100% Real Blender Test, No Magic Mock)
 - **严禁使用 MagicMock 伪造 Blender**：严禁在测试中通过 `unittest.mock.MagicMock` 伪造 `bpy`、`bmesh`、`mathutils`、`bpy_extras` 或 Blender 内部对象（`Object`、`Mesh`、`Material`、`Scene`、`Modifier` 等）。

@@ -195,6 +195,12 @@ def main() -> int:
     else:
         print("::warning::Sample mod archive unavailable; OBJ mod pipeline tests will be skipped.")
 
+    scene_v11 = work / "scene_v11.mtkscene"
+    if download(f"{base}/scene_v11.mtkscene", scene_v11):
+        export_vars({"MTK_TEST_SCENE_V11": str(scene_v11)})
+    else:
+        print("::warning::v11 golden .mtkscene fixture unavailable; backward-compat test will be skipped.")
+
     return 0
 
 

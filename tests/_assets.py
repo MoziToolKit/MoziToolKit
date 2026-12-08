@@ -247,6 +247,34 @@ def require_ctm_resource_pack() -> Path:
     return pack
 
 
+def scene_v11_fixture() -> Optional[Path]:
+    """Frozen Public Beta v11 `.mtkscene` golden fixture for read-only backward compatibility tests."""
+    value = os.environ.get("MTK_TEST_SCENE_V11")
+    if value and Path(value).is_file():
+        return Path(value)
+
+    candidates = [
+        _WORKSPACE_PARENT / "scene_v11.mtkscene",
+        Path.home() / "scene_v11.mtkscene",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def require_scene_v11_fixture() -> Path:
+    """Returns the frozen v11 `.mtkscene` golden fixture or skips/fails the enclosing test."""
+    fixture = scene_v11_fixture()
+    if fixture is None or not fixture.is_file():
+        _skip(
+            "v11 golden .mtkscene fixture unavailable: set MTK_TEST_SCENE_V11 or place "
+            "../scene_v11.mtkscene"
+        )
+    os.environ["MTK_TEST_SCENE_V11"] = str(fixture)
+    return fixture
+
+
 @contextlib.contextmanager
 def activated_cache_package(path):
     """Make a synthetic `.mtkcache` the active asset cache for the duration of the block.

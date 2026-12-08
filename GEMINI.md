@@ -118,6 +118,7 @@ MoziToolKit/
   - `../26.2-Fabric.jar`：Vanilla + Fabric 客户端核心 Jar；
   - `../SPBR-21.zip`：权威 PBR 材质包与 OptiFine CTM 玻璃规则包；
   - `../mtk-save-world/`：标准测试存档目录（包含 `level.dat` 与 `region/*.mca`）；
+  - `../scene_v11.mtkscene`：公测基线 v11 `.mtkscene` 黄金兼容性测试样本；
   - `.ci-cache/`：预编译好的二进制资产缓存包（通过 `precompile_cache.py` 生成）。
 
   资产准备与缓存预编译命令：
@@ -144,6 +145,7 @@ MoziToolKit/
   MTK_TEST_RESOURCE_PACK="$(pwd)/../SPBR-21.zip" \
   MTK_TEST_CTM_PACK="$(pwd)/../SPBR-21.zip" \
   MTK_TEST_SAVE="$(pwd)/../mtk-save-world" \
+  MTK_TEST_SCENE_V11="$(pwd)/../scene_v11.mtkscene" \
   MTK_TEST_SITE_PACKAGES="$(uv run python -c 'import site; print(site.getsitepackages()[0])')" \
     blender --background --python tests/run_tests.py -- -rs -q
 

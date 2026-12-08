@@ -31,6 +31,8 @@ from .readers import (
 
 logger = logging.getLogger("MoziToolKit.Bridge.Assets.Cache")
 
+DEFAULT_MAX_CACHE_SIZE_MB = 1024
+
 _CACHE_INVALIDATION_CALLBACKS: list[Any] = []
 
 
@@ -256,6 +258,10 @@ def open_active_asset_cache(prefs=None) -> Optional[Any]:
 
     try:
         _ACTIVE_ASSET_CACHE = mtk.AssetCache.open(pkg_str)
+        try:
+            mtime = pkg.stat().st_mtime
+        except Exception:
+            pass
         _ACTIVE_CACHE_PKG_PATH = pkg_str
         _ACTIVE_CACHE_MTIME = mtime
         _ACTIVE_CACHE_PACK_SIG = pack_sig
@@ -467,7 +473,31 @@ def get_cache_lock_status(prefs=None, cache_dir: Optional[str] = None) -> Dict[s
     return dict(mtk.cache_lock_status(str(target_dir)))
 
 
+def get_max_cache_size_mb(prefs=None) -> int:
+    """Returns configured cache budget in MiB (0 disables LRU pruning)."""
+    target = _resolve_prefs(prefs)
+    raw = getattr(target, "max_cache_size_mb", DEFAULT_MAX_CACHE_SIZE_MB) if target is not None else DEFAULT_MAX_CACHE_SIZE_MB
+    if isinstance(raw, bool):
+        return DEFAULT_MAX_CACHE_SIZE_MB
+    try:
+        return max(0, min(1048576, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_CACHE_SIZE_MB
+
+
+def prune_cache_dir(cache_dir: str | os.PathLike[str], max_bytes: int) -> Dict[str, Any]:
+    """Prunes oldest `.mtkcache` packages in `cache_dir` via native LRU eviction."""
+    mtk = get_libmtk()
+    if mtk is None:
+        raise RuntimeError("libmtk_py (Rust backend) is not installed or available.")
+    target_dir = str(Path(cache_dir).resolve())
+    return dict(mtk.prune_cache_dir(target_dir, max(0, int(max_bytes))))
+
+
 __all__ = [
+    "DEFAULT_MAX_CACHE_SIZE_MB",
+    "get_max_cache_size_mb",
+    "prune_cache_dir",
     "invalidate_asset_cache_memory",
     "get_active_cache_package_path",
     "open_active_asset_cache",

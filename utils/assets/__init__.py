@@ -9,9 +9,11 @@ from __future__ import annotations
 from ...bridge.assets.cache import get_cache_dir
 from .cache_ops import (
     clear_cache,
+    format_bytes,
     get_cache_stats,
     invalidate_cache_stats_memo,
     open_cache_folder,
+    prune_cache,
 )
 from .guard import (
     begin_cache_task,
@@ -32,9 +34,11 @@ from .guard import (
 __all__ = [
     # Cache utils
     "get_cache_dir",
+    "format_bytes",
     "get_cache_stats",
     "invalidate_cache_stats_memo",
     "clear_cache",
+    "prune_cache",
     "open_cache_folder",
     # Guards
     "has_valid_vanilla_pack",

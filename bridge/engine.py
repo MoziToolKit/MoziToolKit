@@ -42,7 +42,9 @@ _dna_api_error: Optional[str] = None
 # v9: replaced multi-call `evaluate_cache_status` with canonical `evaluate_stack_readiness`.
 # v10: added `CacheLockGuard`, `acquire_cache_lock`, and `cache_lock_status`; `clear_cache_dir`
 #      and `precompile_all_assets` enforce active cache locks.
-REQUIRED_API_VERSION = 10
+# v11: added `prune_cache_dir` and `max_cache_size_mb` LRU cache capacity enforcement on
+#      `precompile_all_assets`.
+REQUIRED_API_VERSION = 11
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 

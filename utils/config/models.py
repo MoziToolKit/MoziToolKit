@@ -101,6 +101,7 @@ class MaterialSettings:
     disable_subsurface: bool = False
     subsurface_method: str = "BURLEY"  # BURLEY | RANDOM_WALK
     enable_vertex_ao: bool = True
+    max_cache_size_mb: int = 1024
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -120,6 +121,7 @@ class MaterialSettings:
             "disable_subsurface": self.disable_subsurface,
             "subsurface_method": self.subsurface_method,
             "enable_vertex_ao": self.enable_vertex_ao,
+            "max_cache_size_mb": self.max_cache_size_mb,
         }
 
     @classmethod
@@ -146,6 +148,14 @@ class MaterialSettings:
             data.get("unknown_block_strategy", "FALLBACK_CUBE")
         )
 
+        raw_max_mb = data.get("max_cache_size_mb", 1024)
+        try:
+            max_cache_size_mb = (
+                1024 if isinstance(raw_max_mb, bool) else max(0, min(1048576, int(raw_max_mb)))
+            )
+        except (TypeError, ValueError):
+            max_cache_size_mb = 1024
+
         return cls(
             enable_ao=bool(data.get("enable_ao", True)),
             mesh_fluids=bool(data.get("mesh_fluids", True)),
@@ -163,6 +173,7 @@ class MaterialSettings:
             disable_subsurface=bool(data.get("disable_subsurface", False)),
             subsurface_method=sss_method,
             enable_vertex_ao=bool(data.get("enable_vertex_ao", True)),
+            max_cache_size_mb=max_cache_size_mb,
         )
 
 

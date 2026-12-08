@@ -351,7 +351,15 @@ def prepare_asset_context(prefs=None) -> Dict[str, Any]:
         cache_dir = None
     raw_threads = getattr(prefs, "thread_count", 0) if prefs is not None else 0
     num_threads = raw_threads if isinstance(raw_threads, int) and not isinstance(raw_threads, bool) and raw_threads > 0 else None
-    return {"status": status, "stack": stack, "cache_dir": cache_dir, "num_threads": num_threads}
+    from ...bridge.assets.cache import get_max_cache_size_mb
+    max_cache_size_mb = get_max_cache_size_mb(prefs)
+    return {
+        "status": status,
+        "stack": stack,
+        "cache_dir": cache_dir,
+        "num_threads": num_threads,
+        "max_cache_size_mb": max_cache_size_mb,
+    }
 
 
 def ensure_pipeline_assets_ready_sync(
@@ -435,6 +443,7 @@ def run_task_with_asset_guard(
             stack=asset_context.get("stack") if asset_context else None,
             cache_dir=asset_context.get("cache_dir") if asset_context else None,
             resolve_prefs=asset_context is None,
+            max_cache_size_mb=asset_context.get("max_cache_size_mb") if asset_context else None,
         )
         for warning in (res.get("warnings") or []) if isinstance(res, dict) else []:
             logger.warning("Asset precompile warning: %s", warning)

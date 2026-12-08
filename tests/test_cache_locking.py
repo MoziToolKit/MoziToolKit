@@ -11,13 +11,19 @@ from unittest.mock import patch
 import MoziToolKit.operators.preferences.op_packs as op_packs
 from MoziToolKit.bridge.assets import acquire_cache_lock, get_cache_lock_status, precompile_stack
 from MoziToolKit.bridge.engine import get_libmtk
-from MoziToolKit.operators.op_precompile import MOZI_OT_clear_cache, MOZI_OT_precompile_cache
+from MoziToolKit.operators.op_precompile import (
+    MOZI_OT_clear_cache,
+    MOZI_OT_precompile_cache,
+    MOZI_OT_prune_cache,
+)
 from MoziToolKit.ui.preferences import MOZI_AddonPreferences
 from MoziToolKit.utils.assets import (
     begin_cache_task,
     clear_cache,
     end_cache_task,
     get_cache_lock_state,
+    get_cache_stats,
+    prune_cache,
 )
 
 
@@ -173,6 +179,49 @@ class TestAssetCacheLocking(unittest.TestCase):
 
             locked_after, _m, _r = get_cache_lock_state(prefs)
             self.assertFalse(locked_after)
+
+    def test_prune_cache_respects_budget_and_locks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs = self._make_prefs(tmp)
+            prefs.max_cache_size_mb = 1
+            old_pkg = os.path.join(tmp, "old.mtkcache")
+            new_pkg = os.path.join(tmp, "new.mtkcache")
+            chunk = b"x" * (700 * 1024)
+            with open(old_pkg, "wb") as f:
+                f.write(chunk)
+            with open(new_pkg, "wb") as f:
+                f.write(chunk)
+
+            now = __import__("time").time()
+            os.utime(old_pkg, (now - 300, now - 300))
+            os.utime(new_pkg, (now - 10, now - 10))
+
+            stats_before = get_cache_stats(prefs, force_refresh=True)
+            self.assertTrue(stats_before["over_limit"])
+            self.assertEqual(stats_before["limit_mb"], 1)
+
+            guard = acquire_cache_lock(prefs, exclusive=False, reason="Live Sync active")
+            try:
+                ctx = types.SimpleNamespace()
+                with patch("MoziToolKit.operators.op_precompile.get_prefs", return_value=prefs):
+                    self.assertFalse(MOZI_OT_prune_cache.poll(ctx))
+                    op_prune = _DummyOp()
+                    self.assertEqual(MOZI_OT_prune_cache.execute(op_prune, ctx), {"CANCELLED"})
+                with self.assertRaises(RuntimeError):
+                    prune_cache(prefs)
+            finally:
+                guard.release()
+
+            ctx = types.SimpleNamespace()
+            with patch("MoziToolKit.operators.op_precompile.get_prefs", return_value=prefs):
+                self.assertTrue(MOZI_OT_prune_cache.poll(ctx))
+                op_prune = _DummyOp()
+                self.assertEqual(MOZI_OT_prune_cache.execute(op_prune, ctx), {"FINISHED"})
+
+            self.assertFalse(os.path.exists(old_pkg))
+            self.assertTrue(os.path.exists(new_pkg))
+            stats_after = get_cache_stats(prefs, force_refresh=True)
+            self.assertFalse(stats_after["over_limit"])
 
 
 if __name__ == "__main__":

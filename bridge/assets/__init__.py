@@ -9,6 +9,7 @@ and geometric meshing are handled entirely within libmtk.
 from __future__ import annotations
 
 from .cache import (
+    DEFAULT_MAX_CACHE_SIZE_MB,
     acquire_cache_lock,
     check_cache_dirty,
     ensure_atlas_textures_extracted,
@@ -21,6 +22,7 @@ from .cache import (
     get_cache_timestamp,
     get_cached_texture_f32,
     get_cached_texture_rgba,
+    get_max_cache_size_mb,
     invalidate_asset_cache_memory,
     load_atlas_mapping_from_cache,
     load_baked_atlas_from_cache,
@@ -29,6 +31,7 @@ from .cache import (
     load_colormaps_from_cache,
     load_ctm_solver_from_cache,
     open_active_asset_cache,
+    prune_cache_dir,
 )
 from .pack import (
     get_configured_ctm_solver,
@@ -66,6 +69,9 @@ __all__ = [
     "get_cache_timestamp",
     "check_cache_dirty",
     "get_cache_dir",
+    "DEFAULT_MAX_CACHE_SIZE_MB",
+    "get_max_cache_size_mb",
+    "prune_cache_dir",
     "acquire_cache_lock",
     "get_cache_lock_status",
 ]

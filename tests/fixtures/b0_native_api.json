@@ -9,7 +9,7 @@
     "required_native_symbols_present": true
   },
   "forbidden_hits": [],
-  "generated_at": "2026-12-06T13:10:15.634753+00:00",
+  "generated_at": "2026-12-08T08:31:01.584626+00:00",
   "libmtk_blender_dna": {
     "api_version": 2,
     "functions": [
@@ -26,7 +26,7 @@
     ]
   },
   "libmtk_py": {
-    "api_version": 10,
+    "api_version": 11,
     "mesh_data_methods": [
       "add_attribute_from_buffer",
       "add_string_attribute",
@@ -110,6 +110,7 @@
       "probe_pack",
       "probe_packs_batch",
       "process_flat_mesh_extrude_repair",
+      "prune_cache_dir",
       "reapply_uniform_biome_tint",
       "repair_mesh_fluid_uv_inplace",
       "resolve_active_cache_package",

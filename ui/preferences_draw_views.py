@@ -254,6 +254,8 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
     except Exception:
         stats = {
             "size_formatted": "0 B",
+            "limit_formatted": "1.00 GB",
+            "over_limit": False,
             "files_count": 0,
             "path": str(getattr(prefs, "cache_dir", "") or "Default"),
         }
@@ -261,7 +263,13 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
     cache_box = layout.box()
     cache_header = cache_box.row(align=True)
     cache_header.label(text=tr("Persistent Cache & Storage:"), icon="DISK_DRIVE")
-    cache_header.label(text=f"{tr('Total')}: {stats['size_formatted']} ({stats['files_count']} {tr('files')})", icon="INFO")
+    limit_text = stats.get("limit_formatted", "1.00 GB")
+    if limit_text == "Unlimited":
+        limit_text = tr("Unlimited")
+    cache_header.label(
+        text=f"{tr('Total')}: {stats['size_formatted']} / {limit_text} ({stats['files_count']} {tr('files')})",
+        icon="ERROR" if stats.get("over_limit") else "INFO",
+    )
     cache_header.operator("mozi.refresh_cache_stats", text=tr("Refresh"), icon="FILE_REFRESH")
 
     layout.separator()
@@ -309,10 +317,14 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
     cache_path_row = cache_col.row(align=True)
     cache_path_row.enabled = not cache_locked
     cache_path_row.prop(prefs, "cache_dir", text=tr("Cache Location"))
+    cache_limit_row = cache_col.row(align=True)
+    cache_limit_row.enabled = not cache_locked
+    cache_limit_row.prop(prefs, "max_cache_size_mb", text=tr("Max Cache Size (MB)"))
     cache_col.scale_y = 0.85
     cache_col.label(text=f"{tr('Resolved Path')}: {stats['path']}")
     cache_col.label(text=tr("Extracted packs, compiled multi-layer atlases, and JSON indices persist here across restarts."))
 
     cache_row = cache_box.row(align=True)
     cache_row.operator("mozi.open_cache_folder", text=tr("Open Cache Folder"), icon="FILE_FOLDER")
+    cache_row.operator("mozi.prune_cache", text=tr("Prune Old Caches"), icon="BRUSH_DATA")
     cache_row.operator("mozi.clear_cache", text=tr("Clear Resource Pack Cache"), icon="TRASH")

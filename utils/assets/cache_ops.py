@@ -14,7 +14,9 @@ from typing import Any, Dict, Optional
 
 from ...bridge.assets.cache import (
     get_cache_dir,
+    get_max_cache_size_mb,
     invalidate_asset_cache_memory,
+    prune_cache_dir,
     register_cache_invalidation_callback,
 )
 
@@ -34,20 +36,34 @@ def invalidate_cache_stats_memo() -> None:
 register_cache_invalidation_callback(invalidate_cache_stats_memo)
 
 
+def format_bytes(size_bytes: int) -> str:
+    """Formats a byte count into a human-readable B/KB/MB/GB string."""
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    if size_bytes < 1024 * 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.1f} MB"
+    return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+
 def get_cache_stats(prefs=None, force_refresh: bool = False) -> Dict[str, Any]:
     """
     Returns human-readable and byte statistics for all cached packages on disk.
-    Memoized against the resolved cache path string.
+    Memoized against the resolved cache path string and configured limit.
     """
     global _cached_cache_stats, _cached_cache_stats_path
     cache_path = get_cache_dir(prefs)
     path_str = str(cache_path)
+    limit_mb = get_max_cache_size_mb(prefs)
+    limit_bytes = limit_mb * 1024 * 1024
 
     if (
         not force_refresh
         and _cached_cache_stats_path is not None
         and _cached_cache_stats is not None
         and _cached_cache_stats_path == path_str
+        and _cached_cache_stats.get("limit_mb") == limit_mb
     ):
         return _cached_cache_stats
 
@@ -72,20 +88,18 @@ def get_cache_stats(prefs=None, force_refresh: bool = False) -> Dict[str, Any]:
                     except Exception:
                         pass
 
-    if total_size < 1024:
-        size_str = f"{total_size} B"
-    elif total_size < 1024 * 1024:
-        size_str = f"{total_size / 1024:.1f} KB"
-    elif total_size < 1024 * 1024 * 1024:
-        size_str = f"{total_size / (1024 * 1024):.1f} MB"
-    else:
-        size_str = f"{total_size / (1024 * 1024 * 1024):.2f} GB"
+    size_str = format_bytes(total_size)
+    limit_str = format_bytes(limit_bytes) if limit_mb > 0 else "Unlimited"
 
     _cached_cache_stats = {
         "path": path_str,
         "size_bytes": total_size,
         "size_formatted": size_str,
         "files_count": file_count,
+        "limit_mb": limit_mb,
+        "limit_bytes": limit_bytes,
+        "limit_formatted": limit_str,
+        "over_limit": bool(limit_bytes > 0 and total_size > limit_bytes),
     }
     _cached_cache_stats_path = path_str
     return _cached_cache_stats
@@ -136,6 +150,22 @@ def clear_cache(prefs=None, on_invalidate_callback=None) -> int:
     return freed_bytes
 
 
+def prune_cache(prefs=None, max_size_mb: Optional[int] = None) -> Dict[str, Any]:
+    """Prunes oldest `.mtkcache` entries in the cache directory down to `max_size_mb` (MiB)."""
+    from .guard import is_cache_write_blocked
+
+    cache_path = get_cache_dir(prefs)
+    blocked, lock_reason = is_cache_write_blocked(prefs, cache_dir=str(cache_path))
+    if blocked:
+        raise RuntimeError(lock_reason)
+
+    invalidate_asset_cache_memory()
+    resolved_mb = get_max_cache_size_mb(prefs) if max_size_mb is None else max(0, int(max_size_mb))
+    result = prune_cache_dir(cache_path, resolved_mb * 1024 * 1024)
+    invalidate_cache_stats_memo()
+    return result
+
+
 def open_cache_folder(prefs=None) -> Path:
     """Opens the persistent cache directory in the host operating system's native file explorer."""
     cache_path = get_cache_dir(prefs)
@@ -154,8 +184,10 @@ def open_cache_folder(prefs=None) -> Path:
 
 
 __all__ = [
+    "format_bytes",
     "get_cache_stats",
     "invalidate_cache_stats_memo",
     "clear_cache",
+    "prune_cache",
     "open_cache_folder",
 ]

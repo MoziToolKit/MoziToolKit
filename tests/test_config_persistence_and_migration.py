@@ -95,6 +95,27 @@ class TestConfigPersistenceAndMigration(unittest.TestCase):
             # bpy not available in pure python headless without bpy mock
             pass
 
+    def test_max_cache_size_mb_defaults_and_persists(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            old_env = os.environ.get("MOZI_CONFIG_DIR")
+            try:
+                os.environ["MOZI_CONFIG_DIR"] = tmp_dir
+                mgr = ConfigManager()
+                defaults = mgr.get_material_settings()
+                self.assertEqual(defaults["max_cache_size_mb"], 1024)
+
+                updated = dict(defaults)
+                updated["max_cache_size_mb"] = 2048
+                mgr.set_material_settings(updated, save=True)
+
+                reloaded = JsonConfigBackend().load()
+                self.assertEqual(reloaded.material_settings.max_cache_size_mb, 2048)
+            finally:
+                if old_env is not None:
+                    os.environ["MOZI_CONFIG_DIR"] = old_env
+                else:
+                    os.environ.pop("MOZI_CONFIG_DIR", None)
+
 
 if __name__ == "__main__":
     unittest.main()

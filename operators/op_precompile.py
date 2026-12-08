@@ -15,11 +15,13 @@ from ..utils.assets import (
     check_asset_cache_status,
     clear_cache,
     end_cache_task,
+    format_bytes,
     get_cache_stats,
     invalidate_cache_stats_memo,
     is_cache_write_blocked,
     open_cache_folder,
     prepare_asset_context,
+    prune_cache,
 )
 from ..utils.system import get_prefs
 from ..utils.async_task import AsyncTask, ModalTaskRunner
@@ -35,6 +37,10 @@ def _report_precompile_result(operator, res) -> None:
         f"{res.get('atlas_chunks', 0)} atlas chunks, "
         f"{models_cnt} models in {duration:.2f}s"
     )
+    pruned_pkgs = int(res.get("pruned_packages", 0) or 0)
+    pruned_bytes = int(res.get("pruned_bytes", 0) or 0)
+    if pruned_pkgs > 0:
+        summary_msg += f" (pruned {pruned_pkgs} old cache(s), freed {format_bytes(pruned_bytes)})"
     operator.report({'INFO'}, summary_msg)
     if warnings:
         preview = "; ".join(warnings[:3])
@@ -114,6 +120,7 @@ class MOZI_OT_precompile_cache(bpy.types.Operator):
                         progress_callback=reporter.on_progress,
                         stack=asset_context["stack"],
                         cache_dir=asset_context["cache_dir"],
+                        max_cache_size_mb=asset_context.get("max_cache_size_mb"),
                     )
 
                 _report_precompile_result(self, res)
@@ -142,6 +149,7 @@ class MOZI_OT_precompile_cache(bpy.types.Operator):
                 "stack": asset_context["stack"],
                 "cache_dir": asset_context["cache_dir"],
                 "resolve_prefs": False,
+                "max_cache_size_mb": asset_context.get("max_cache_size_mb"),
             },
         )
 
@@ -284,9 +292,48 @@ class MOZI_OT_refresh_cache_stats(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class MOZI_OT_prune_cache(bpy.types.Operator):
+    """Evict oldest precompiled caches down to the configured cache size limit."""
+
+    bl_idname = "mozi.prune_cache"
+    bl_label = "Prune Old Caches"
+    bl_options = {"REGISTER"}
+
+    @classmethod
+    def poll(cls, context):
+        prefs = get_prefs(context)
+        blocked, lock_reason = is_cache_write_blocked(prefs)
+        if blocked:
+            if hasattr(cls, "poll_message_set"):
+                cls.poll_message_set(lock_reason)
+            return False
+        return True
+
+    def execute(self, context):
+        prefs = get_prefs(context)
+        blocked, lock_reason = is_cache_write_blocked(prefs)
+        if blocked:
+            self.report({'WARNING'}, lock_reason)
+            return {'CANCELLED'}
+        try:
+            res = prune_cache(prefs)
+            get_cache_stats(prefs, force_refresh=True)
+            removed = int(res.get("removed_packages", 0)) + int(res.get("removed_auxiliary_files", 0))
+            freed = int(res.get("freed_bytes", 0))
+            if removed > 0:
+                self.report({'INFO'}, f"Pruned {removed} old cache file(s), freed {format_bytes(freed)}.")
+            else:
+                self.report({'INFO'}, "Cache usage is already within the configured limit.")
+            return {'FINISHED'}
+        except Exception as e:
+            self.report({'ERROR'}, f"Failed to prune caches: {e}")
+            return {'CANCELLED'}
+
+
 OPERATOR_CLASSES = (
     MOZI_OT_precompile_cache,
     MOZI_OT_clear_cache,
+    MOZI_OT_prune_cache,
     MOZI_OT_open_cache_folder,
     MOZI_OT_refresh_cache_stats,
     MOZI_OT_open_preferences,

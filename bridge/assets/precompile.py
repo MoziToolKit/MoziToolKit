@@ -16,6 +16,7 @@ from ..progress import ProgressCallback, wrap_progress_callback
 from .cache import (
     get_cache_dir,
     get_cache_lock_status,
+    get_max_cache_size_mb,
     invalidate_asset_cache_memory,
 )
 from .pack import get_configured_pack_stack
@@ -30,6 +31,7 @@ def precompile_stack(
     stack: Optional[Any] = None,
     cache_dir: Optional[str] = None,
     resolve_prefs: bool = True,
+    max_cache_size_mb: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Executes end-to-end asset precompilation via libmtk:
@@ -60,6 +62,11 @@ def precompile_stack(
         cache_dir = getattr(prefs, "cache_dir")
     base_cache = Path(cache_dir) if cache_dir else get_cache_dir(prefs)
 
+    if max_cache_size_mb is None:
+        resolved_max_cache_mb = get_max_cache_size_mb(prefs if resolve_prefs else None)
+    else:
+        resolved_max_cache_mb = max(0, int(max_cache_size_mb))
+
     wrapped_cb = wrap_progress_callback(progress_callback)
 
     # Refuse before dropping mapped readers if another session/task owns the cache dir.
@@ -86,6 +93,7 @@ def precompile_stack(
         compile_models=True,
         num_threads=num_threads,
         callback=wrapped_cb,
+        max_cache_size_mb=resolved_max_cache_mb,
     )
     package_path = getattr(res, "package_path", "")
     if hasattr(res, "profile") and res.profile is not None:
@@ -115,6 +123,8 @@ def precompile_stack(
         "package_path": package_path,
         "cache_dir": getattr(res, "cache_dir", str(base_cache.resolve())),
         "warnings": warnings,
+        "pruned_packages": int(getattr(res, "pruned_packages", 0) or 0),
+        "pruned_bytes": int(getattr(res, "pruned_bytes", 0) or 0),
     }
 
 
@@ -127,6 +137,7 @@ def precompile_stack_async(
     stack: Optional[Any] = None,
     cache_dir: Optional[str] = None,
     resolve_prefs: bool = False,
+    max_cache_size_mb: Optional[int] = None,
 ):
     """
     Executes precompile_stack asynchronously in a background worker thread.
@@ -147,6 +158,7 @@ def precompile_stack_async(
                 stack=stack,
                 cache_dir=cache_dir,
                 resolve_prefs=resolve_prefs,
+                max_cache_size_mb=max_cache_size_mb,
             )
             if on_complete:
                 on_complete(res)

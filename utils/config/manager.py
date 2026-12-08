@@ -396,6 +396,8 @@ class ConfigManager:
                     prefs.material_subsurface_method = data.material_settings.subsurface_method
                 if hasattr(prefs, "material_enable_vertex_ao"):
                     prefs.material_enable_vertex_ao = data.material_settings.enable_vertex_ao
+                if hasattr(prefs, "max_cache_size_mb"):
+                    prefs.max_cache_size_mb = data.material_settings.max_cache_size_mb
 
                 # 3. Sync Views & Unadded items
                 # Late import menu helpers to avoid circular dependencies
@@ -530,6 +532,7 @@ class ConfigManager:
                     disable_subsurface=getattr(prefs, "material_disable_subsurface", False),
                     subsurface_method=getattr(prefs, "material_subsurface_method", "BURLEY"),
                     enable_vertex_ao=getattr(prefs, "material_enable_vertex_ao", True),
+                    max_cache_size_mb=getattr(prefs, "max_cache_size_mb", 1024),
                 )
 
                 # Update cache

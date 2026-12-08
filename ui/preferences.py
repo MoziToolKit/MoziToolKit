@@ -326,6 +326,16 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         update=on_material_setting_changed,
     )
 
+    max_cache_size_mb: IntProperty(
+        name="Max Cache Size (MB)",
+        description="Maximum disk space in MB for precompiled asset caches (0 = unlimited). Oldest caches are automatically removed when exceeded",
+        default=1024,
+        min=0,
+        max=1048576,
+        step=128,
+        update=on_material_setting_changed,
+    )
+
     thread_count: IntProperty(
         name="Worker Threads",
         description="Worker threads for every parallel native operation (precompile, atlas baking, save import, meshing). 0 = automatic: all cores minus two, keeping the UI and background apps responsive",

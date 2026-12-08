@@ -133,7 +133,7 @@ def _validate_package_version(
 
     channel = str(build_info.get("channel") or "").strip()
     addon_version = str(build_info.get("addon_version") or "").strip()
-    if channel not in ("dev", "release"):
+    if channel not in ("dev", "beta", "release"):
         return f"Invalid build channel {channel!r} in {BUILD_INFO_FILENAME}."
     if not addon_version:
         return f"Missing addon_version in {BUILD_INFO_FILENAME}."
@@ -160,6 +160,24 @@ def _validate_package_version(
             )
         if not expected_ver:
             return f"Missing {expected_key} in {BUILD_INFO_FILENAME}."
+    elif channel == "beta":
+        m_beta = re.fullmatch(r"(\d+\.\d+\.\d+)-beta\.([1-9]\d*)", addon_version)
+        if not m_beta:
+            return (
+                f"Beta build addon version {addon_version!r} must match '<base>-beta.<n>'."
+            )
+        if "dev" in actual_ver.lower():
+            return (
+                f"Beta build {addon_version} cannot load dev {dist_name} ({actual_ver}). "
+                "Reinstall the matching beta extension package."
+            )
+        canonical_beta_ver = f"{m_beta.group(1)}b{m_beta.group(2)}"
+        if expected_ver and expected_ver != canonical_beta_ver:
+            return (
+                f"Beta build {BUILD_INFO_FILENAME} has mismatched {expected_key} "
+                f"({expected_ver}) vs addon ({addon_version} -> {canonical_beta_ver})."
+            )
+        expected_ver = canonical_beta_ver
     else:
         if "dev" in addon_version.lower() or not re.fullmatch(r"\d+\.\d+\.\d+", addon_version):
             return (

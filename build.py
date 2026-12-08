@@ -714,15 +714,21 @@ def main():
     )
     parser.add_argument(
         "--channel",
-        choices=("auto", "dev", "release"),
+        choices=("auto", "dev", "beta", "release"),
         default="auto",
-        help="Build channel: 'dev' stamps <base>-dev.<unix_ts>, 'release' enforces <base> alignment (default: auto)",
+        help="Build channel: 'dev' stamps <base>-dev.<unix_ts>, 'beta' stamps <base>-beta.<n> (aligning to <base>b<n> wheels), 'release' enforces <base> alignment (default: auto)",
     )
     parser.add_argument(
         "--timestamp",
         type=int,
         default=None,
         help="Override unix timestamp when building on the 'dev' channel",
+    )
+    parser.add_argument(
+        "--beta-number",
+        type=int,
+        default=None,
+        help="Positive prerelease number when building on the 'beta' channel (e.g. 1 -> <base>-beta.1)",
     )
     args = parser.parse_args()
 
@@ -760,10 +766,12 @@ def main():
             if libmtk_script.exists():
                 print("\n🦀 Compiling libmtk_py wheel from libmozitoolkit...")
                 build_cmd = [sys.executable, str(libmtk_script), "--copy-to-mozitoolkit"]
-                if args.channel in ("dev", "release"):
+                if args.channel in ("dev", "beta", "release"):
                     build_cmd.extend(["--channel", args.channel])
                 if args.timestamp is not None:
                     build_cmd.extend(["--timestamp", str(args.timestamp)])
+                if args.beta_number is not None:
+                    build_cmd.extend(["--beta-number", str(args.beta_number)])
                 res = subprocess.run(build_cmd, check=False)
                 if res.returncode != 0:
                     print("❌ Failed compiling libmtk_py wheel!")
@@ -811,10 +819,14 @@ def main():
 
         base_version = extract_base_version(manifest_version or "2.0.0")
         if args.channel == "auto":
-            if manifest_version and "-dev." in manifest_version:
+            if (manifest_version and "-dev." in manifest_version) or any(
+                "dev" in v.lower() for v in native_versions.values()
+            ):
                 channel = "dev"
-            elif any("dev" in v.lower() for v in native_versions.values()):
-                channel = "dev"
+            elif (manifest_version and re.fullmatch(r"\d+\.\d+\.\d+-beta\.[1-9]\d*", manifest_version)) or any(
+                re.fullmatch(r"\d+\.\d+\.\d+b[1-9]\d*", v) for v in native_versions.values()
+            ):
+                channel = "beta"
             else:
                 channel = "release"
         else:
@@ -831,13 +843,44 @@ def main():
             else:
                 ts = int(time.time())
             ext_version = f"{base_version}-dev.{ts}"
+        elif channel == "beta":
+            if args.beta_number is not None:
+                if args.beta_number <= 0:
+                    print(f"❌ --beta-number must be a positive integer, got {args.beta_number}")
+                    sys.exit(1)
+                beta_num = int(args.beta_number)
+            elif manifest_version and re.fullmatch(r"\d+\.\d+\.\d+-beta\.([1-9]\d*)", manifest_version):
+                beta_num = int(manifest_version.split("-beta.", 1)[1])
+            else:
+                wheel_beta_nums = {
+                    int(m.group(1))
+                    for v in native_versions.values()
+                    if (m := re.fullmatch(r"\d+\.\d+\.\d+b([1-9]\d*)", v))
+                }
+                if len(wheel_beta_nums) == 1:
+                    beta_num = next(iter(wheel_beta_nums))
+                else:
+                    print(
+                        "❌ Beta channel requires --beta-number N (or a '<base>-beta.N' manifest / '<base>bN' wheel)"
+                    )
+                    sys.exit(1)
+            ext_version = f"{base_version}-beta.{beta_num}"
         else:
             ext_version = base_version
 
         if not args.validate_only:
-            if channel == "release":
-                if "dev" in ext_version.lower():
-                    print(f"❌ Release channel forbids dev suffix in addon version: {ext_version}")
+            if channel == "beta":
+                expected_beta_wheel = f"{base_version}b{beta_num}"
+                for dist, ver in native_versions.items():
+                    if ver != expected_beta_wheel:
+                        print(
+                            f"❌ Beta channel requires aligned prerelease wheel: "
+                            f"{dist} wheel is {ver!r}, expected {expected_beta_wheel!r} (for addon {ext_version!r})"
+                        )
+                        sys.exit(1)
+            elif channel == "release":
+                if "dev" in ext_version.lower() or "beta" in ext_version.lower():
+                    print(f"❌ Release channel forbids prerelease suffix in addon version: {ext_version}")
                     sys.exit(1)
                 for dist, ver in native_versions.items():
                     if ver != ext_version:

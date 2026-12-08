@@ -26,6 +26,12 @@ from . import ui
 
 
 def register():
+    try:
+        from .utils.diagnostics import install_diagnostics_log_handler
+        install_diagnostics_log_handler()
+    except Exception:
+        pass
+
     # 1. Development environment & local native library mounting
     try:
         from . import dev
@@ -78,7 +84,13 @@ def unregister():
     try:
         from . import dev
         dev.unregister()
-    except ImportError:
+    except Exception:
+        pass
+
+    try:
+        from .utils.diagnostics import uninstall_diagnostics_log_handler
+        uninstall_diagnostics_log_handler()
+    except Exception:
         pass
 
 

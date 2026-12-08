@@ -328,3 +328,26 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
     cache_row.operator("mozi.open_cache_folder", text=tr("Open Cache Folder"), icon="FILE_FOLDER")
     cache_row.operator("mozi.prune_cache", text=tr("Prune Old Caches"), icon="BRUSH_DATA")
     cache_row.operator("mozi.clear_cache", text=tr("Clear Resource Pack Cache"), icon="TRASH")
+
+    layout.separator()
+
+    # Local Zero-Telemetry Diagnostics & Troubleshooting
+    diag_box = layout.box()
+    diag_header = diag_box.row(align=True)
+    diag_header.label(text=tr("Diagnostics & Support:"), icon="CONSOLE")
+    try:
+        from ..utils.diagnostics import get_log_buffer_count
+        log_cnt = get_log_buffer_count()
+    except Exception:
+        log_cnt = 0
+    diag_header.label(text=f"{tr('Buffered Logs')}: {log_cnt}", icon="TEXT")
+
+    diag_desc = diag_box.column(align=True)
+    diag_desc.scale_y = 0.85
+    diag_desc.label(
+        text=tr(
+            "Zero telemetry: copies sanitized environment, native engine, cache stats, and recent session logs locally to your clipboard."
+        )
+    )
+    diag_row = diag_box.row(align=True)
+    diag_row.operator("mozi.copy_diagnostics", text=tr("Copy Diagnostic Info"), icon="COPYDOWN")

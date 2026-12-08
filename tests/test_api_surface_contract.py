@@ -228,9 +228,10 @@ def test_live_sync_surface_has_no_retired_aliases():
         assert retired not in signature, f"retired handshake arg {retired} leaked into start()"
     assert "auth_token" in signature
 
-    # Dynamic entity atlases are a multi-chunk map only; the singular blob is gone.
+    # Dynamic entity atlases & slots are exposed via canonical plural accessors.
     for owner in (session, mtk.VoxelWorld):
         assert hasattr(owner, "get_dynamic_entity_atlases")
+        assert hasattr(owner, "get_dynamic_entity_slots")
         assert not hasattr(owner, "get_dynamic_entity_atlas")
     mesh = mtk.MeshData()
     assert hasattr(mesh, "dynamic_entity_atlases")

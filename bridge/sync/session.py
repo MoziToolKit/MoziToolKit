@@ -320,6 +320,21 @@ class SyncBridgeSession(SyncLifecycleMixin):
             logger.debug("Failed getting dynamic entity atlases from session: %s", e)
         return None
 
+    def get_dynamic_entity_slots(self) -> Optional[dict[str, tuple[int, int]]]:
+        """Returns the `{key: (chunk_id, slot_idx)}` dynamic entity slot map of the live session."""
+        if self._session is None:
+            return None
+        getter = getattr(self._session, "get_dynamic_entity_slots", None)
+        if not callable(getter):
+            return None
+        try:
+            slots = getter()
+            if slots:
+                return {str(k): (int(v[0]), int(v[1])) for k, v in slots.items()}
+        except Exception as e:
+            logger.debug("Failed getting dynamic entity slots from session: %s", e)
+        return None
+
     def set_skin_cache_dir(self, cache_dir: Optional[str]) -> None:
         """Sets the player head skin disk cache path on the native session."""
         self._skin_cache_dir = cache_dir

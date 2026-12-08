@@ -52,6 +52,33 @@ def safe_get_custom_prop(obj: Any, key: str, default: Any = None) -> Any:
     return getattr(obj, key, default)
 
 
+def decode_dynamic_entity_slots_payload(raw: Any) -> Optional[Dict[str, Tuple[int, int]]]:
+    """Decodes a JSON dynamic-entity slot payload stored on a Blender object."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    slots: Dict[str, Tuple[int, int]] = {}
+    for key, value in data.items():
+        if isinstance(value, (list, tuple)) and len(value) >= 2:
+            try:
+                slots[str(key)] = (int(value[0]), int(value[1]))
+            except (TypeError, ValueError):
+                continue
+    return slots or None
+
+
+def read_persisted_dynamic_entity_slots(obj: Any) -> Optional[Dict[str, Tuple[int, int]]]:
+    """Reads `mtk:dynamic_entity_slots` custom property from a Blender object."""
+    if obj is None or not hasattr(obj, "get"):
+        return None
+    return decode_dynamic_entity_slots_payload(obj.get("mtk:dynamic_entity_slots"))
+
+
 def persist_dynamic_entity_slots(
     targets: List[Any],
     slot_map: Optional[Dict[str, Tuple[int, int]]],
@@ -138,6 +165,7 @@ def _finalize_world_assembly(
     mesh_objects: List[Any],
     cloud_objects: List[Any],
     context: Optional[Any],
+    dynamic_entity_slots_override: Optional[Dict[str, Tuple[int, int]]] = None,
 ) -> None:
     """
     Canonical SSOT post-assembly finalization shared by BOTH Region-Partitioned and Unified
@@ -148,7 +176,7 @@ def _finalize_world_assembly(
     primary_cloud = cloud_objects[0] if cloud_objects else None
 
     # 1. Dynamic Entity Slot Persistence
-    slot_map = req.dynamic_entity_slots
+    slot_map = req.dynamic_entity_slots or dynamic_entity_slots_override
     if slot_map is None and req.mesh_data is not None:
         slot_map = getattr(req.mesh_data, "dynamic_entity_slots", None)
     slot_targets = [t for t in ([root_obj] + list(mesh_objects) + list(cloud_objects)) if t is not None]
@@ -161,6 +189,8 @@ def _finalize_world_assembly(
     meta_targets = [t for t in ([root_obj] + list(mesh_objects) + list(cloud_objects)) if t is not None]
     for target in meta_targets:
         safe_set_custom_prop(target, "mtk:container_id", str(container_id))
+        if req.container_type == "SCENE":
+            safe_set_custom_prop(target, "mozi_scene_uuid", str(container_id))
         safe_set_custom_prop(target, "mtk:origin_centered", bool(req.origin_centered))
         safe_set_custom_prop(target, "mtk_origin_centered", bool(req.origin_centered))
         safe_set_custom_prop(target, "mtk:imported_at", float(now_ts))
@@ -316,6 +346,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                     mesh_objects=list(stats.get("mesh_objects") or ()),
                     cloud_objects=list(stats.get("cloud_objects") or ()),
                     context=context,
+                    dynamic_entity_slots_override=stats.get("dynamic_entity_slots"),
                 )
                 if user_on_complete is not None:
                     user_on_complete(stats)

@@ -44,7 +44,8 @@ _dna_api_error: Optional[str] = None
 #      and `precompile_all_assets` enforce active cache locks.
 # v11: added `prune_cache_dir` and `max_cache_size_mb` LRU cache capacity enforcement on
 #      `precompile_all_assets`.
-REQUIRED_API_VERSION = 11
+# v12: added `get_dynamic_entity_slots()` on `VoxelWorld` and `LiveSyncSession`.
+REQUIRED_API_VERSION = 12
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 

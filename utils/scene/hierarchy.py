@@ -68,6 +68,12 @@ def apply_imported_scene_to_blender(
     def material_binder(mesh_obj: Any) -> Any:
         used_chunk_ids = mesh_data.used_materials() if mesh_data and hasattr(mesh_data, "used_materials") else None
         dyn_atlases = resolve_dynamic_entity_atlases(mesh_data) if mesh_data else None
+        materials_are_slots = getattr(mesh_data, "materials_are_slots", False) if mesh_data else False
+        face_mats_mv = (
+            mesh_data.face_materials_memoryview()
+            if mesh_data and hasattr(mesh_data, "face_materials_memoryview")
+            else None
+        )
         return bind_scene_materials(
             mesh_obj,
             reader=reader,
@@ -76,12 +82,20 @@ def apply_imported_scene_to_blender(
             prefs=prefs,
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dyn_atlases,
-            material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False),
+            material_indices_are_slots=materials_are_slots,
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
 
     def region_material_binder(region_obj: Any, region_mesh_data: Any) -> Any:
         used_chunk_ids = region_mesh_data.used_materials() if hasattr(region_mesh_data, "used_materials") else None
         dyn_atlases = resolve_dynamic_entity_atlases(region_mesh_data)
+        materials_are_slots = getattr(region_mesh_data, "materials_are_slots", False)
+        face_mats_mv = (
+            region_mesh_data.face_materials_memoryview()
+            if hasattr(region_mesh_data, "face_materials_memoryview")
+            else None
+        )
         return bind_scene_materials(
             region_obj,
             reader=reader,
@@ -90,7 +104,9 @@ def apply_imported_scene_to_blender(
             prefs=prefs,
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dyn_atlases,
-            material_indices_are_slots=getattr(region_mesh_data, "materials_are_slots", False),
+            material_indices_are_slots=materials_are_slots,
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
 
     from ...bridge.meshing_options import parse_region_chunks

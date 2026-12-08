@@ -485,6 +485,8 @@ def _sync_timer_tick() -> Optional[float]:
 
     if _REGION_PUMP.mesh_queue:
         try:
+            from ...bridge.world import resolve_dynamic_entity_slots
+            from ...utils.world.assembler import persist_dynamic_entity_slots, read_persisted_dynamic_entity_slots
             from ...utils.world.regions import ingest_single_region, iter_world_mesh_children
             from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
 
@@ -497,6 +499,12 @@ def _sync_timer_tick() -> Optional[float]:
             total_updated_verts = 0
             total_updated_cnt = 0
             did_ingest = False
+            accumulated_slots: Dict[str, Tuple[int, int]] = (
+                read_persisted_dynamic_entity_slots(active_container) or {}
+            )
+            session_slots = resolve_dynamic_entity_slots(None, session)
+            if session_slots:
+                accumulated_slots.update(session_slots)
 
             while _REGION_PUMP.mesh_queue:
                 coord = next(iter(_REGION_PUMP.mesh_queue))
@@ -516,6 +524,14 @@ def _sync_timer_tick() -> Optional[float]:
                     clean_unused_slots=False,
                     expected_fingerprint=expected_fp,
                 )
+                item_slots = resolve_dynamic_entity_slots(mesh_opt)
+                if item_slots:
+                    accumulated_slots.update(item_slots)
+                if accumulated_slots:
+                    persist_dynamic_entity_slots(
+                        [active_container, step.get("mesh_obj")],
+                        accumulated_slots,
+                    )
                 did_ingest = True
                 total_inject_ms += step["inject_ms"]
                 total_mat_ms += step["materials_ms"]
@@ -733,15 +749,18 @@ def _sync_timer_tick() -> Optional[float]:
     # Blender when syncing 35+ region point clouds on STREAM_FINISHED or delta updates).
     if not _REGION_PUMP.mesh_queue and _REGION_PUMP.cloud_queue and active_container is not None and session is not None:
         try:
+            from ...bridge.world import resolve_dynamic_entity_slots
+            from ...utils.world.assembler import persist_dynamic_entity_slots, read_persisted_dynamic_entity_slots
             from ...utils.world.regions import ingest_single_region
             from ...utils.mesh.ownership import ORIGIN_SYNC_WORLD
 
             rc_cloud = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 4) or 4)
+            cloud_slots = resolve_dynamic_entity_slots(None, session) or read_persisted_dynamic_entity_slots(active_container)
             t_cloud_budget = time.perf_counter()
             while _REGION_PUMP.cloud_queue:
                 rx, rz = _REGION_PUMP.cloud_queue.popleft()
                 c_data = session.extract_region_point_cloud(rx, rz, rc_cloud)
-                ingest_single_region(
+                step = ingest_single_region(
                     active_container,
                     rx,
                     rz,
@@ -751,6 +770,8 @@ def _sync_timer_tick() -> Optional[float]:
                     geometry_origin=ORIGIN_SYNC_WORLD,
                     initial_cloud_hidden=True,
                 )
+                if cloud_slots and step.get("cloud_obj") is not None:
+                    persist_dynamic_entity_slots([step["cloud_obj"]], cloud_slots)
                 if (time.perf_counter() - t_cloud_budget) >= _REGION_PUMP.frame_budget_sec:
                     break
         except Exception as exc:

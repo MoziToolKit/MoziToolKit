@@ -25,6 +25,8 @@ def bind_scene_materials(
     used_chunk_ids: Optional[Any] = None,
     dynamic_entity_atlases: Optional[Any] = None,
     material_indices_are_slots: bool = False,
+    face_materials_mv: Optional[Any] = None,
+    material_indices_are_raw_chunk_ids: bool = False,
 ) -> List[Any]:
     """
     Reads mini-atlas texture chunks from the ScenePackageReader, creates in-memory
@@ -45,6 +47,8 @@ def bind_scene_materials(
         clean_unused_slots=True,
         package_reader=reader,
         material_indices_are_slots=material_indices_are_slots,
+        face_materials_mv=face_materials_mv,
+        material_indices_are_raw_chunk_ids=material_indices_are_raw_chunk_ids,
     )
 
     mesh = getattr(mesh_obj, "data", None)

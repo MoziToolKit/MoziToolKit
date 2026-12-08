@@ -16,11 +16,12 @@ import bpy
 
 from ...bridge.mesh import inject_mesh_data
 from ...bridge.point_cloud import inject_voxel_point_cloud
-from ...bridge.world import resolve_dynamic_entity_atlases
+from ...bridge.world import resolve_dynamic_entity_atlases, resolve_dynamic_entity_slots
 from ..materials.builder.world_binding import ensure_world_materials
 from ..point_cloud.dirty_tracker import mark_cloud_clean, suppress_cloud_dirty_tracking
 from ..point_cloud.hierarchy import setup_voxel_mask_modifier
 from ..progress import BlenderProgressReporter
+from .assembler import persist_dynamic_entity_slots
 from .regions import (
     clear_flat_unified_children,
     ingest_single_region,
@@ -54,6 +55,7 @@ class RegionStreamSession:
         expected_fingerprint: Optional[str] = None,
         skip_string_attributes: bool = True,
         initial_cloud_hidden: bool = True,
+        dynamic_entity_slots: Optional[Dict[str, Tuple[int, int]]] = None,
         custom_material_binder: Optional[Callable[[Any, Any], Any]] = None,
         on_complete: Optional[Callable[[Dict[str, Any]], None]] = None,
         frame_budget_ms: float = DEFAULT_FRAME_BUDGET_MS,
@@ -68,6 +70,11 @@ class RegionStreamSession:
         self.prefs = prefs
         self.atlas = atlas
         self.dynamic_entity_atlases = dynamic_entity_atlases
+        self.dynamic_entity_slots: Dict[str, Tuple[int, int]] = (
+            {str(k): (int(v[0]), int(v[1])) for k, v in dynamic_entity_slots.items()}
+            if dynamic_entity_slots
+            else {}
+        )
         self.collection = collection
         self.geometry_origin = geometry_origin
         self.container_type = container_type
@@ -125,6 +132,20 @@ class RegionStreamSession:
         if step["cloud_obj"] is not None:
             self.cloud_objects.append(step["cloud_obj"])
 
+        item_slots = resolve_dynamic_entity_slots(mesh_data)
+        if item_slots:
+            prev_len = len(self.dynamic_entity_slots)
+            self.dynamic_entity_slots.update(item_slots)
+            targets = [step["mesh_obj"], step["cloud_obj"]]
+            if len(self.dynamic_entity_slots) != prev_len or self.root is not None:
+                targets.insert(0, self.root)
+            persist_dynamic_entity_slots(targets, self.dynamic_entity_slots)
+        elif self.dynamic_entity_slots:
+            persist_dynamic_entity_slots(
+                [step["mesh_obj"], step["cloud_obj"]],
+                self.dynamic_entity_slots,
+            )
+
     def _finalize(self) -> Dict[str, Any]:
         self.finished = True
         if _ACTIVE_STREAMERS.get(self.stream_key) is self:
@@ -150,6 +171,12 @@ class RegionStreamSession:
                 prune_clouds=self.sync_point_cloud,
             )
 
+        if self.dynamic_entity_slots:
+            persist_dynamic_entity_slots(
+                [self.root] + self.mesh_objects + self.cloud_objects,
+                self.dynamic_entity_slots,
+            )
+
         all_meshes = iter_world_mesh_children(self.root)
         total_verts = sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None))
         total_faces = sum(len(m.data.polygons) for m in all_meshes if getattr(m, "data", None))
@@ -165,6 +192,7 @@ class RegionStreamSession:
             "total_ms": (time.perf_counter() - self.t_start) * 1000.0,
             "cancelled": self.cancelled,
             "error": stream_error,
+            "dynamic_entity_slots": dict(self.dynamic_entity_slots) if self.dynamic_entity_slots else None,
         }
         if self.on_complete is not None:
             try:
@@ -325,6 +353,10 @@ def start_region_stream(
             include_point_cloud=sync_point_cloud,
             buffer_capacity=buffer_capacity,
         )
+    if "dynamic_entity_slots" not in kwargs and voxel_world is not None:
+        world_slots = resolve_dynamic_entity_slots(None, voxel_world)
+        if world_slots:
+            kwargs["dynamic_entity_slots"] = world_slots
     session = RegionStreamSession(
         root,
         stream_task,

@@ -130,6 +130,7 @@ def prepare_rebuild_asset_context(
                 "colormaps": scene_data.get("colormaps"),
                 "ctm_solver": scene_data.get("ctm_solver"),
                 "package_reader": scene_data.get("reader"),
+                "dynamic_entity_slots": scene_data.get("dynamic_entity_slots"),
                 "asset_context": {"status": "READY"},
                 "mesh_context": {
                     "skin_cache_dir": None,

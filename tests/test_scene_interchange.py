@@ -951,3 +951,134 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
         self.assertGreater(loaded["mesh_data"].face_count, 0)
         self.assertEqual(len(loaded["point_cloud"]), 2)
 
+    def test_20_region_stream_persists_dynamic_entity_slots_and_exports_cdn_skin(self):
+        """Regression test: region-streamed save slices persist dynamic_entity_slots for .mtkscene export."""
+        from MoziToolKit.bridge.world import get_world_pipeline_assets
+        from MoziToolKit.operators.scene.op_export_scene import MOZI_OT_export_scene
+        from MoziToolKit.utils.world.assembler import read_persisted_dynamic_entity_slots
+        from MoziToolKit.utils.world.regions import iter_world_cloud_children, iter_world_mesh_children
+        from MoziToolKit.utils.world.streamer import start_region_stream
+
+        model_db, atlas, biome_resolver = get_world_pipeline_assets(self.mock_prefs)
+        skin_hash = "ab" * 32
+        skin_url = f"https://textures.minecraft.net/texture/{skin_hash}"
+
+        cloud = self.mtk.VoxelPointCloud()
+        skull_nbt = json.dumps({
+            "id": "minecraft:skull",
+            "kind": "player",
+            "rotation": 0,
+            "profile": {"skin_url": skin_url},
+        })
+        cloud.push(
+            [0.5, 0.5, 0.5],
+            [0, 0, 0],
+            "minecraft:player_head[rotation=0]",
+            "minecraft:plains",
+            15,
+            skull_nbt,
+        )
+        cloud.bounds = [0, 0, 0, 1, 1, 1]
+        storage = cloud.to_storage()
+
+        skin_cache_dir = os.path.join(self.temp_dir, "skins")
+        os.makedirs(skin_cache_dir, exist_ok=True)
+        with open(os.path.join(skin_cache_dir, f"{skin_hash}.png"), "wb") as f:
+            f.write(create_tiny_png(64, 64, (40, 180, 240, 255)))
+
+        cfg = self.mtk.MesherConfig(
+            atlas=atlas,
+            biome_resolver=biome_resolver,
+            allow_network=False,
+        )
+        world = self.mtk.VoxelWorld.from_storage(storage, config=cfg, model_db=model_db)
+        world.set_skin_cache_dir(skin_cache_dir)
+
+        root = bpy.data.objects.new("Save_Slice_Test", None)
+        root["mtk:is_container"] = True
+        root["mtk:container_type"] = "SAVE"
+        root["mozi_save_uuid"] = "slice-test-uuid"
+        bpy.context.collection.objects.link(root)
+
+        scene_path = os.path.join(self.temp_dir, "streamed_save_skin.mtkscene")
+        try:
+            stream_res = start_region_stream(
+                root,
+                world,
+                region_chunks=1,
+                sync_point_cloud=True,
+                progressive=False,
+                atlas=atlas,
+                container_type="SAVE",
+            )
+            self.assertFalse(stream_res["streaming"])
+            self.assertIsNotNone(stream_res.get("dynamic_entity_slots"))
+            self.assertIn(skin_hash, stream_res["dynamic_entity_slots"])
+            self.assertIn(skin_hash, world.get_dynamic_entity_slots())
+
+            meshes = iter_world_mesh_children(root)
+            clouds = iter_world_cloud_children(root)
+            self.assertGreater(len(meshes), 0)
+            self.assertGreater(len(clouds), 0)
+
+            for target in [root] + meshes + clouds:
+                persisted = read_persisted_dynamic_entity_slots(target)
+                self.assertIsNotNone(persisted, f"Missing mtk:dynamic_entity_slots on {target.name}")
+                self.assertIn(skin_hash, persisted)
+
+            bpy.context.view_layer.objects.active = root
+
+            class MockExportOp:
+                filepath = scene_path
+                max_atlas_size = 1024
+                enable_ctm = True
+                reports = []
+
+                def report(self, level, msg):
+                    self.reports.append((level, msg))
+
+            export_op = MockExportOp()
+            with patch("MoziToolKit.operators.scene.op_export_scene.get_prefs", return_value=self.mock_prefs):
+                ret = MOZI_OT_export_scene.execute(export_op, bpy.context)
+
+            self.assertEqual(ret, {"FINISHED"}, f"Export failed with reports: {export_op.reports}")
+            self.assertTrue(os.path.exists(scene_path))
+
+            reader = self.mtk.ScenePackageReader.open(scene_path)
+            bundle = reader.unpack()
+            self.assertIsNotNone(bundle.get("dynamic_entity_slots"))
+            self.assertIn(skin_hash, bundle["dynamic_entity_slots"])
+        finally:
+            for obj in list(bpy.data.objects):
+                if obj.name.startswith("Save_Slice_Test"):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+
+    def test_21_scene_export_resolves_child_slots_and_root_name_session(self):
+        """Verifies _resolve_export_dynamic_entity_slots checks region children and root_obj.name sessions."""
+        from MoziToolKit.operators.scene import op_export_scene as op
+
+        root = bpy.data.objects.new("RegionChildTest", None)
+        mesh_group = bpy.data.objects.new("RegionChildTest_Meshes", None)
+        mesh_group["mtk:role"] = "MESH_GROUP"
+        mesh_group.parent = root
+
+        mesh_data = bpy.data.meshes.new("RegionChildTest_Mesh_R_0_0")
+        region_mesh = bpy.data.objects.new("RegionChildTest_Mesh_R_0_0", mesh_data)
+        region_mesh.parent = mesh_group
+        region_mesh["mtk:dynamic_entity_slots"] = json.dumps({"cdn_1c21498b41d2954f": [65520, 4]})
+
+        try:
+            slots = op._resolve_export_dynamic_entity_slots(root, None)
+            self.assertEqual(slots, {"cdn_1c21498b41d2954f": (65520, 4)})
+
+            mock_world = type("MockWorld", (), {"get_dynamic_entity_slots": lambda self: {"player_demo": (65520, 2)}})()
+            with patch("MoziToolKit.operators.scene.op_export_scene.get_world_session_dynamic_entity_slots", side_effect=lambda k: mock_world.get_dynamic_entity_slots() if k == "RegionChildTest" else {}):
+                session_slots = op._resolve_export_dynamic_entity_slots(root, None)
+            self.assertEqual(session_slots, {"player_demo": (65520, 2)})
+        finally:
+            bpy.data.objects.remove(region_mesh, do_unlink=True)
+            bpy.data.meshes.remove(mesh_data)
+            bpy.data.objects.remove(mesh_group, do_unlink=True)
+            bpy.data.objects.remove(root, do_unlink=True)
+
+

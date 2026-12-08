@@ -669,9 +669,10 @@ def try_incremental_region_cloud_rebuild(
 
     # Re-extract & re-inject companion point clouds for any cross-boundary affected regions
     # so out-of-bounds vertices are stripped from source clouds and added to destination clouds.
+    rebalanced_clouds = []
     for r_rx, r_rz in sorted(rebalance_coords):
         c_data = cached_world.extract_region_point_cloud(r_rx, r_rz, region_chunks)
-        ingest_single_region(
+        c_step = ingest_single_region(
             root,
             r_rx,
             r_rz,
@@ -680,6 +681,24 @@ def try_incremental_region_cloud_rebuild(
             sync_point_cloud=True,
             geometry_origin=geometry_origin,
             container_type=container_type,
+        )
+        if c_step.get("cloud_obj") is not None:
+            rebalanced_clouds.append(c_step["cloud_obj"])
+
+    from ...bridge.world import resolve_dynamic_entity_slots
+    from .assembler import persist_dynamic_entity_slots
+
+    slot_map = resolve_dynamic_entity_slots(None, cached_world)
+    if not slot_map:
+        slot_map = {}
+        for r_mesh in updated_regions.values():
+            m_slots = resolve_dynamic_entity_slots(r_mesh)
+            if m_slots:
+                slot_map.update(m_slots)
+    if slot_map:
+        persist_dynamic_entity_slots(
+            [root] + list(res.get("updated_objects") or ()) + rebalanced_clouds,
+            slot_map,
         )
 
     for _, c_obj in dirty_clouds:

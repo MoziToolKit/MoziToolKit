@@ -224,7 +224,8 @@ def _apply_save_assembly(
             pass
 
     def _handle_stream_done(stream_stats: Dict[str, Any]) -> None:
-        targets = [root_obj] + list(stream_stats.get("mesh_objects") or ())
+        resolved_root = stream_stats.get("root") or root_obj
+        targets = [resolved_root] + list(stream_stats.get("mesh_objects") or ())
         _sync_save_props_on_targets(targets)
         if on_stream_complete is not None:
             on_stream_complete(stream_stats)
@@ -238,6 +239,7 @@ def _apply_save_assembly(
         atlas=atlas,
         colormaps=colormaps,
         dynamic_entity_atlases=dynamic_entity_atlases,
+        dynamic_entity_slots=getattr(mesh_data, "dynamic_entity_slots", None) if mesh_data is not None else None,
         origin_centered=origin_centered,
         bounds=save_bounds,
         reuse_existing=reuse_existing,

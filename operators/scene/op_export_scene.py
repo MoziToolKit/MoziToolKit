@@ -4,22 +4,25 @@ Operator for exporting an MTK Scene Interchange package (.mtkscene).
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
+from typing import Any, Optional
 
 import bpy
 from bpy.props import BoolProperty, IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
-from ...bridge.point_cloud import extract_voxel_point_cloud
 from ...bridge.scene import export_scene_package
+from ...bridge.sync import get_sync_bridge_session
 from ...bridge.world import (
     get_world_session_dynamic_entity_atlases,
     get_world_session_dynamic_entity_slots,
+    resolve_dynamic_entity_atlases,
+    resolve_dynamic_entity_slots,
 )
 from ...utils.mesh.ownership import find_voxel_cloud, is_point_cloud
 from ...utils.system.dependencies import get_prefs
+from ...utils.world.assembler import read_persisted_dynamic_entity_slots
 
 logger = logging.getLogger("MoziToolKit.Operators.Scene.Export")
 
@@ -30,52 +33,51 @@ def _resolve_export_root(active_obj: Any, cloud_obj: Any) -> Optional[Any]:
     return resolve_root_from_object(active_obj) or resolve_root_from_object(cloud_obj)
 
 
-def _resolve_export_dynamic_entities(active_obj: Any, cloud_obj: Any) -> Optional[dict[int, bytes]]:
-    """Resolves dynamic entity atlas buffers (0xFFF0) via bridge.world.resolve_dynamic_entity_atlases."""
-    root_obj = _resolve_export_root(active_obj, cloud_obj)
-    session_key = None
+def _iter_session_key_candidates(active_obj: Any, cloud_obj: Any, root_obj: Any) -> list[str]:
+    keys: list[str] = []
     for candidate in (active_obj, cloud_obj, root_obj):
         if candidate is None or not hasattr(candidate, "get"):
             continue
-        session_key = candidate.get("mtk:session_key") or candidate.get("mozi_save_uuid")
-        if session_key:
-            break
+        for prop in ("mtk:session_key", "mozi_save_uuid", "mtk:container_id"):
+            val = candidate.get(prop)
+            if isinstance(val, str) and val and val not in keys:
+                keys.append(val)
+    root_name = getattr(root_obj, "name", None)
+    if isinstance(root_name, str) and root_name and root_name not in keys:
+        keys.append(root_name)
+    return keys
 
-    if session_key:
+
+def _is_sync_container(active_obj: Any, root_obj: Any) -> bool:
+    for candidate in (root_obj, active_obj):
+        if candidate is None or not hasattr(candidate, "get"):
+            continue
+        if str(candidate.get("mtk:container_type", "")).upper() == "SYNC":
+            return True
+        if candidate.get("mtk:is_yefira_world"):
+            return True
+    return False
+
+
+def _resolve_export_dynamic_entities(active_obj: Any, cloud_obj: Any) -> Optional[dict[int, bytes]]:
+    """Resolves dynamic entity atlas buffers (0xFFF0) via bridge.world.resolve_dynamic_entity_atlases."""
+    root_obj = _resolve_export_root(active_obj, cloud_obj)
+    for session_key in _iter_session_key_candidates(active_obj, cloud_obj, root_obj):
         atlases = get_world_session_dynamic_entity_atlases(session_key)
         if atlases:
             return atlases
 
-    # 2. Fallback: extract from resident Blender dynamic entity & map images
+    if _is_sync_container(active_obj, root_obj):
+        sync_session = get_sync_bridge_session()
+        if sync_session is not None:
+            atlases = resolve_dynamic_entity_atlases(None, sync_session)
+            if atlases:
+                return atlases
+
+    # Fallback: extract from resident Blender dynamic entity & map images
     from ...utils.materials.builder.dynamic_atlas import extract_resident_dynamic_atlases
 
     return extract_resident_dynamic_atlases()
-
-
-def _decode_dynamic_entity_slots_payload(raw: Any) -> Optional[dict[str, tuple[int, int]]]:
-    """Decodes a JSON dynamic-entity slot payload stored on a Blender object."""
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    slots: dict[str, tuple[int, int]] = {}
-    for key, value in data.items():
-        if isinstance(value, (list, tuple)) and len(value) >= 2:
-            try:
-                slots[str(key)] = (int(value[0]), int(value[1]))
-            except (TypeError, ValueError):
-                continue
-    return slots or None
-
-
-def _embedded_dynamic_entity_slots(obj: Any) -> Optional[dict[str, tuple[int, int]]]:
-    if obj is None or not hasattr(obj, "get"):
-        return None
-    return _decode_dynamic_entity_slots_payload(obj.get("mtk:dynamic_entity_slots"))
 
 
 def _resolve_export_enable_ctm(active_obj: Any, cloud_obj: Any, prefs: Any) -> bool:
@@ -92,27 +94,37 @@ def _resolve_export_enable_ctm(active_obj: Any, cloud_obj: Any, prefs: Any) -> b
 
 
 def _resolve_export_dynamic_entity_slots(active_obj: Any, cloud_obj: Any) -> Optional[dict[str, tuple[int, int]]]:
-    """Resolves dynamic entity slot mapping via bridge.world.resolve_dynamic_entity_slots."""
+    """Resolves dynamic entity slot mapping via session cache, live sync, or persisted object props."""
     root_obj = _resolve_export_root(active_obj, cloud_obj)
-    session_key = None
-    for candidate in (active_obj, cloud_obj, root_obj):
-        if candidate is None or not hasattr(candidate, "get"):
-            continue
-        session_key = candidate.get("mtk:session_key") or candidate.get("mozi_save_uuid")
-        if session_key:
-            break
-
-    if session_key:
+    for session_key in _iter_session_key_candidates(active_obj, cloud_obj, root_obj):
         slots = get_world_session_dynamic_entity_slots(session_key)
         if slots:
             return slots
 
-    # Save/scene imports persist slots on the container hierarchy; use them when the
+    if _is_sync_container(active_obj, root_obj):
+        sync_session = get_sync_bridge_session()
+        if sync_session is not None:
+            slots = resolve_dynamic_entity_slots(None, sync_session)
+            if slots:
+                return slots
+
+    # Save/scene/sync imports persist slots on the container hierarchy; use them when the
     # live VoxelWorld session has been evicted or was never registered (save imports).
     for obj in (active_obj, cloud_obj, root_obj):
-        slots = _embedded_dynamic_entity_slots(obj)
+        slots = read_persisted_dynamic_entity_slots(obj)
         if slots:
             return slots
+
+    if root_obj is not None:
+        from ...utils.world.regions import iter_world_cloud_children, iter_world_mesh_children
+
+        merged: dict[str, tuple[int, int]] = {}
+        for child in list(iter_world_mesh_children(root_obj)) + list(iter_world_cloud_children(root_obj)):
+            slots = read_persisted_dynamic_entity_slots(child)
+            if slots:
+                merged.update(slots)
+        if merged:
+            return merged
 
     return None
 

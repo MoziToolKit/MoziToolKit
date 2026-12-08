@@ -22,6 +22,8 @@ from ...bridge.world import (
     prepare_world_mesh_context,
     scan_unknown_blocks,
     get_world_session_dynamic_entity_atlases,
+    get_world_session_dynamic_entity_slots,
+    resolve_dynamic_entity_slots,
 )
 from ...utils.materials.builder.world_binding import ensure_world_materials
 from ...bridge.mesh import inject_mesh_data
@@ -312,12 +314,21 @@ def _handle_cloud_success(
             else "SAVE"
         )
         dyn_entities = get_world_session_dynamic_entity_atlases(session_key) if session_key else None
+        dyn_slots = ctx_data.get("dynamic_entity_slots") or (
+            get_world_session_dynamic_entity_slots(session_key) if session_key else None
+        )
         pkg_reader = ctx_data.get("package_reader")
         region_material_binder = None
         if pkg_reader is not None:
             from ...utils.scene.materials import bind_scene_materials
 
             def _bind_scene_region(m_obj, m_data):
+                materials_are_slots = getattr(m_data, "materials_are_slots", False)
+                face_mats_mv = (
+                    m_data.face_materials_memoryview()
+                    if hasattr(m_data, "face_materials_memoryview")
+                    else None
+                )
                 bind_scene_materials(
                     m_obj,
                     reader=pkg_reader,
@@ -326,6 +337,9 @@ def _handle_cloud_success(
                     prefs=prefs,
                     used_chunk_ids=m_data.used_materials(),
                     dynamic_entity_atlases=dyn_entities,
+                    material_indices_are_slots=materials_are_slots,
+                    face_materials_mv=face_mats_mv,
+                    material_indices_are_raw_chunk_ids=not materials_are_slots,
                 )
 
             region_material_binder = _bind_scene_region
@@ -348,6 +362,9 @@ def _handle_cloud_success(
                 apply_rebuilt_mesh_biomes(m_obj, root_container, storage)
 
         progressive = bool(getattr(operator, "run_async", True))
+        stream_kwargs: Dict[str, Any] = {}
+        if dyn_slots:
+            stream_kwargs["dynamic_entity_slots"] = dyn_slots
         res = start_region_stream(
             root_container,
             mesh_or_world,
@@ -364,6 +381,7 @@ def _handle_cloud_success(
             custom_material_binder=region_material_binder,
             on_complete=_finalize_offline_regions,
             title=f"Rebuilding {root_container.name}",
+            **stream_kwargs,
         )
         if res.get("streaming"):
             write_meshing_options_to_object(root_container, flags, log=logger)
@@ -429,6 +447,12 @@ def _handle_cloud_success(
     used_chunk_ids = mesh_data.used_materials()
     dyn_entities = get_world_session_dynamic_entity_atlases(session_key) if session_key else None
     pkg_reader = ctx_data.get("package_reader")
+    materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
+    face_mats_mv = (
+        mesh_data.face_materials_memoryview()
+        if hasattr(mesh_data, "face_materials_memoryview")
+        else None
+    )
 
     if pkg_reader is not None:
         from ...utils.scene.materials import bind_scene_materials
@@ -440,14 +464,11 @@ def _handle_cloud_success(
             prefs=prefs,
             used_chunk_ids=used_chunk_ids,
             dynamic_entity_atlases=dyn_entities,
+            material_indices_are_slots=materials_are_slots,
+            face_materials_mv=face_mats_mv,
+            material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
     else:
-        materials_are_slots = getattr(mesh_data, "materials_are_slots", False)
-        face_mats_mv = (
-            mesh_data.face_materials_memoryview()
-            if hasattr(mesh_data, "face_materials_memoryview")
-            else None
-        )
         ensure_world_materials(
             world_mesh_obj,
             prefs=prefs,
@@ -461,6 +482,18 @@ def _handle_cloud_success(
             material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
     mat_ms = (time.perf_counter() - t0_mat) * 1000.0
+
+    slot_map = resolve_dynamic_entity_slots(mesh_data) or ctx_data.get("dynamic_entity_slots") or (
+        get_world_session_dynamic_entity_slots(session_key) if session_key else None
+    )
+    if slot_map:
+        from ...utils.mesh.ownership import find_voxel_cloud
+        from ...utils.world.assembler import persist_dynamic_entity_slots
+
+        persist_dynamic_entity_slots(
+            [root_container, world_mesh_obj, find_voxel_cloud(world_mesh_obj)],
+            slot_map,
+        )
 
     write_meshing_options_to_object(world_mesh_obj, flags, log=logger)
     from .meshing_props import sync_object_meshing_props

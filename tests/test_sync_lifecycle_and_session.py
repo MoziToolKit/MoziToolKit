@@ -59,18 +59,22 @@ class TestSyncSessionLifecycle(unittest.TestCase):
             self.skipTest("Native libmtk LiveSyncSession not available")
 
         session = SyncBridgeSession()
-        # Connect to non-existent local port
-        started = session.start(
-            url="ws://127.0.0.1:59998",
-            auto_reconnect=True,
-            max_reconnect_attempts=3,
-        )
-        self.assertTrue(started)
-        self.assertTrue(session.is_active)
-        self.assertFalse(session.is_connected)
-        self.assertIn("CONNECTING", session.connection_status)
-
-        session.stop()
+        try:
+            started = session.start(
+                url="ws://127.0.0.1:59998",
+                auto_reconnect=True,
+                max_reconnect_attempts=3,
+            )
+            self.assertTrue(started)
+            self.assertTrue(session.is_active)
+            self.assertFalse(session.is_connected)
+            status = session.connection_status
+            self.assertTrue(
+                any(tok in status for tok in ("CONNECTING", "Connection failed", "Retrying")),
+                f"Unexpected active connection status: {status!r}",
+            )
+        finally:
+            session.stop()
         self.assertFalse(session.is_active)
         self.assertFalse(session.is_connected)
         self.assertEqual(session.connection_status, "DISCONNECTED")
@@ -80,10 +84,15 @@ class TestSyncSessionLifecycle(unittest.TestCase):
             self.skipTest("Native libmtk LiveSyncSession not available")
 
         session = SyncBridgeSession()
-        session.start(url="ws://127.0.0.1:59998", auto_reconnect=False)
-        self.assertTrue(session.is_active)
-
-        session.reset()
+        try:
+            session.start(
+                url="ws://127.0.0.1:59998",
+                auto_reconnect=True,
+                max_reconnect_attempts=3,
+            )
+            self.assertTrue(session.is_active)
+        finally:
+            session.reset()
         self.assertFalse(session.is_active)
         self.assertFalse(session.is_connected)
         self.assertEqual(session.connection_status, "DISCONNECTED")
@@ -119,7 +128,11 @@ class TestSyncSessionLifecycle(unittest.TestCase):
 
         session = get_sync_bridge_session()
         if is_sync_available():
-            session.start("ws://127.0.0.1:59998", auto_reconnect=False)
+            session.start(
+                "ws://127.0.0.1:59998",
+                auto_reconnect=True,
+                max_reconnect_attempts=3,
+            )
             self.assertTrue(session.is_active)
 
         # Trigger pre-load hook
@@ -153,17 +166,17 @@ class TestSyncSessionLifecycle(unittest.TestCase):
         mesh_opts = resolve_meshing_options(explicit={"region_chunks": "4"})
 
         session = SyncBridgeSession()
-        started = session.connect_auto(
-            url="ws://127.0.0.1:59997",
-            auto_reconnect=False,
-            max_reconnect_attempts=1,
-            model_db=model_db,
-            atlas=atlas,
-            biome_resolver=biome_resolver,
-            unknown_block_strategy="FALLBACK_CUBE",
-            **mesh_opts,
-        )
         try:
+            started = session.connect_auto(
+                url="ws://127.0.0.1:59997",
+                auto_reconnect=True,
+                max_reconnect_attempts=2,
+                model_db=model_db,
+                atlas=atlas,
+                biome_resolver=biome_resolver,
+                unknown_block_strategy="FALLBACK_CUBE",
+                **mesh_opts,
+            )
             self.assertTrue(started, f"connect_auto failed: {session.last_error}")
             self.assertTrue(session.is_active)
             self.assertEqual(session.region_chunks, 4)

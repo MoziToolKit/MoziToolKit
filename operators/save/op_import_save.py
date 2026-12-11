@@ -220,6 +220,12 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         update=_on_save_import_directory_update,
     ) # type: ignore
 
+    use_selector_ui: BoolProperty(
+        name="Use 3D Selector UI",
+        description="Launch the native 3D Save Selector window to pick bounds visually. Uncheck to enter coordinates manually",
+        default=True,
+    ) # type: ignore
+
     use_yefira_selection: BoolProperty(
         name="Auto-fill Yefira Selection",
         description="Automatically fill bounding coordinates and dimension from yefira_selection.json in the save folder",
@@ -270,7 +276,10 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
     def invoke(self, context, event):
         try:
             from ...utils.system.dependencies import get_prefs
-            self.init_meshing_options_from_prefs(get_prefs(context))
+            prefs = get_prefs(context)
+            self.init_meshing_options_from_prefs(prefs)
+            if prefs is not None and hasattr(prefs, "use_3d_selector_ui"):
+                self.use_selector_ui = bool(prefs.use_3d_selector_ui)
         except Exception:
             pass
         return ImportHelper.invoke(self, context, event)
@@ -296,44 +305,61 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 text=tr("Otherwise double chests, stair corners, and fences may disconnect"),
             )
 
-        # 1. Dimension selection
-        box_dim = layout.box()
-        box_dim.label(text=tr("Dimension"), icon="WORLD")
-        box_dim.prop(self, "dimension", text="")
+        # 0. 3D Selector UI mode toggle (default checked from global preferences)
+        box_sel_mode = layout.box()
+        box_sel_mode.prop(self, "use_selector_ui", text=tr("Use 3D Selector UI"), icon="VIEW3D")
+        if self.use_selector_ui:
+            col_hint = box_sel_mode.column(align=True)
+            col_hint.scale_y = 0.85
+            col_hint.label(text=tr("Opens native 3D Selector at the player's last location."))
+            col_hint.label(text=tr("Uncheck to enter dimension and coordinates manually."))
+            try:
+                from ...bridge.selector import is_selector_available
+                if not is_selector_available():
+                    row_warn = box_sel_mode.row(align=True)
+                    row_warn.alert = True
+                    row_warn.label(text=tr("mtk-selector binary not found; uncheck for manual input"), icon="ERROR")
+            except Exception:
+                pass
+        else:
+            # 1. Dimension selection
+            box_dim = layout.box()
+            box_dim.label(text=tr("Dimension"), icon="WORLD")
+            box_dim.prop(self, "dimension", text="")
 
-        # 2. 3D Bounding Box selection
-        box_coords = layout.box()
-        box_coords.label(text=tr("3D Selection Bounds (Blocks)"), icon="SNAP_INCREMENT")
+            # 2. 3D Bounding Box selection
+            box_coords = layout.box()
+            box_coords.label(text=tr("3D Selection Bounds (Blocks)"), icon="SNAP_INCREMENT")
 
-        # Yefira selection integration
-        box_coords.prop(self, "use_yefira_selection", text=tr("Auto-fill from Yefira Selection"))
+            # Yefira selection integration
+            box_coords.prop(self, "use_yefira_selection", text=tr("Auto-fill from Yefira Selection"))
 
-        if self.use_yefira_selection:
-            selection = load_yefira_selection(world_dir) if world_dir else None
-            if selection is not None:
-                box_coords.label(
-                    text=f"{tr('Yefira Selection Detected')}: {selection.dimension}",
-                    icon="CHECKMARK",
-                )
-            else:
-                box_coords.label(
-                    text=tr("No yefira_selection.json found in folder"),
-                    icon="INFO",
-                )
+            if self.use_yefira_selection:
+                selection = load_yefira_selection(world_dir) if world_dir else None
+                if selection is not None:
+                    box_coords.label(
+                        text=f"{tr('Yefira Selection Detected')}: {selection.dimension}",
+                        icon="CHECKMARK",
+                    )
+                else:
+                    box_coords.label(
+                        text=tr("No yefira_selection.json found in folder"),
+                        icon="INFO",
+                    )
 
-        col_coords = box_coords.column(align=True)
-        col_coords.prop(self, "min_coord", text=tr("Min Coordinate"))
-        col_coords.prop(self, "max_coord", text=tr("Max Coordinate"))
+            col_coords = box_coords.column(align=True)
+            col_coords.prop(self, "min_coord", text=tr("Min Coordinate"))
+            col_coords.prop(self, "max_coord", text=tr("Max Coordinate"))
 
-        # Range preview
-        dx = abs(self.max_coord[0] - self.min_coord[0]) + 1
-        dy = abs(self.max_coord[1] - self.min_coord[1]) + 1
-        dz = abs(self.max_coord[2] - self.min_coord[2]) + 1
-        vol = dx * dy * dz
-        box_coords.label(
-            text=f"{tr('Size')}: {dx} × {dy} × {dz} ({vol:,} {tr('blocks')})",
-            icon="INFO",
-        )
+            # Range preview
+            dx = abs(self.max_coord[0] - self.min_coord[0]) + 1
+            dy = abs(self.max_coord[1] - self.min_coord[1]) + 1
+            dz = abs(self.max_coord[2] - self.min_coord[2]) + 1
+            vol = dx * dy * dz
+            box_coords.label(
+                text=f"{tr('Size')}: {dx} × {dy} × {dz} ({vol:,} {tr('blocks')})",
+                icon="INFO",
+            )
 
         # 3. Meshing & Shading Options
         self.draw_meshing_options(layout)
@@ -396,6 +422,89 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 self.report({"ERROR"}, "Failed to precompile assets.")
                 return {"CANCELLED"}
             status = "READY"
+
+        # Interactive 3D Selector UI path (when checked in UI mode)
+        if self.use_selector_ui and self.run_async:
+            from ...bridge.assets import get_active_cache_package_path
+            from ...bridge.selector import launch_3d_selector
+            from .properties import get_save_properties, sync_save_properties_to_custom_props
+
+            cache_path = get_active_cache_package_path(prefs)
+            captured_opts = {
+                "enable_ao": self.enable_ao,
+                "mesh_fluids": self.mesh_fluids,
+                "weld_mode": self.weld_mode,
+                "origin_centered": self.origin_centered,
+                "enable_ctm": self.enable_ctm,
+                "enable_animated_textures": self.enable_animated_textures,
+                "smooth_biome_blend": getattr(self, "smooth_biome_blend", True),
+                "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", True),
+                "region_chunks": getattr(self, "region_chunks", "4"),
+            }
+            created_container: Dict[str, Optional[str]] = {"name": None}
+
+            def _on_selector_apply(
+                sel_dim: str,
+                sel_min: Tuple[int, int, int],
+                sel_max: Tuple[int, int, int],
+                _close_after: bool,
+            ) -> str:
+                existing_name = created_container["name"]
+                existing_obj = bpy.data.objects.get(existing_name) if existing_name else None
+                if existing_obj is not None:
+                    c_props = get_save_properties(existing_obj)
+                    if c_props is not None:
+                        c_props.dimension = sel_dim
+                        c_props.min_coord = sel_min
+                        c_props.max_coord = sel_max
+                        c_props.is_dirty = True
+                        sync_save_properties_to_custom_props(c_props, existing_obj, None)
+                    else:
+                        existing_obj["mtk_dimension"] = sel_dim
+                        existing_obj["mtk_min_coord"] = list(sel_min)
+                        existing_obj["mtk_max_coord"] = list(sel_max)
+                    if bpy.context.view_layer is not None:
+                        bpy.context.view_layer.objects.active = existing_obj
+                    bpy.ops.mozi.refresh_save_mesh("EXEC_DEFAULT", run_async=True)
+                    return f"Updated ({sel_dim})"
+
+                before_names = {obj.name for obj in bpy.data.objects}
+                bpy.ops.mozi.import_minecraft_save(
+                    "EXEC_DEFAULT",
+                    directory=str(path),
+                    use_selector_ui=False,
+                    use_yefira_selection=False,
+                    dimension=sel_dim,
+                    min_coord=sel_min,
+                    max_coord=sel_max,
+                    run_async=True,
+                    **captured_opts,
+                )
+                for obj in bpy.data.objects:
+                    if obj.name not in before_names and (
+                        obj.get("mozi_save_uuid") or obj.get("mtk:container_id")
+                    ):
+                        created_container["name"] = obj.name
+                        break
+                return f"Importing ({sel_dim})"
+
+            try:
+                launch_3d_selector(
+                    world_dir=path,
+                    cache_path=cache_path,
+                    on_apply=_on_selector_apply,
+                    context=context,
+                )
+            except FileNotFoundError as exc:
+                self.report({"WARNING"}, str(exc))
+                return {"CANCELLED"}
+            except Exception as exc:
+                logger.exception("Failed launching 3D Selector")
+                self.report({"ERROR"}, f"Failed launching 3D Selector: {exc}")
+                return {"CANCELLED"}
+
+            self.report({"INFO"}, f"Opened 3D Selector for '{path.name}'")
+            return {"FINISHED"}
 
         asset_context = prepare_asset_context(prefs)
         mesh_context = prepare_world_mesh_context(prefs, enable_animated_textures=self.enable_animated_textures)

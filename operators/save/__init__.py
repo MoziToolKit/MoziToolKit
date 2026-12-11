@@ -3,6 +3,7 @@ MoziToolKit Save Operators Subpackage.
 """
 
 from .op_import_save import OPERATOR_CLASSES as IMPORT_CLASSES, MOZI_OT_import_minecraft_save
+from .op_open_selector import OPERATOR_CLASSES as SELECTOR_CLASSES, MOZI_OT_open_save_selector
 from .op_refresh_save import OPERATOR_CLASSES as REFRESH_CLASSES, MOZI_OT_refresh_save_mesh
 from .op_relink_save import OPERATOR_CLASSES as RELINK_CLASSES, MOZI_OT_relink_save_folder
 from .op_save_actions import (
@@ -20,11 +21,12 @@ from .properties import (
 )
 from .utils import is_save_root_container, is_save_child_object, resolve_save_container
 
-OPERATOR_CLASSES = IMPORT_CLASSES + REFRESH_CLASSES + RELINK_CLASSES + ACTION_CLASSES
+OPERATOR_CLASSES = IMPORT_CLASSES + SELECTOR_CLASSES + REFRESH_CLASSES + RELINK_CLASSES + ACTION_CLASSES
 
 __all__ = [
     "OPERATOR_CLASSES",
     "MOZI_OT_import_minecraft_save",
+    "MOZI_OT_open_save_selector",
     "MOZI_OT_refresh_save_mesh",
     "MOZI_OT_relink_save_folder",
     "MOZI_OT_save_load_yefira_selection",

@@ -24,6 +24,7 @@ sdist/
 var/
 wheels/
 dev/lib/
+dev/bin/
 site-packages/
 share/python-wheels/
 *.egg-info/

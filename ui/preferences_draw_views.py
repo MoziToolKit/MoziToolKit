@@ -245,6 +245,24 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
             dna_desc.label(text=f"{tr('Status')}: {tr('Unavailable (Batch API Active)')}", icon="INFO")
     dna_desc.label(text=tr("Hardware-speed direct memory injection into Blender mesh buffers. Disable to enforce 100% stable standard BPy batch API."))
 
+    perf_box.separator()
+
+    # 3D Save Selector UI toggle
+    sel_row = perf_box.row(align=True)
+    sel_row.prop(prefs, "use_3d_selector_ui", text=tr("Use 3D Selector UI for Save Import"))
+    sel_desc = perf_box.column(align=True)
+    sel_desc.scale_y = 0.85
+    try:
+        from ..bridge.selector import is_selector_available
+        sel_avail = is_selector_available()
+    except Exception:
+        sel_avail = False
+    if sel_avail:
+        sel_desc.label(text=f"{tr('Status')}: {tr('Ready (mtk-selector)')}", icon="CHECKMARK")
+    else:
+        sel_desc.label(text=f"{tr('Status')}: {tr('Binary Not Found (Manual Coordinates Fallback)')}", icon="INFO")
+    sel_desc.label(text=tr("Open a lightweight native 3D viewport to pick save bounds visually. Uncheck to enter coordinates manually."))
+
     layout.separator()
 
     # Cache & Storage Management

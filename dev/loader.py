@@ -11,6 +11,7 @@ from pathlib import Path
 
 DEV_DIR = Path(__file__).parent.resolve()
 DEV_LIB_DIR = DEV_DIR / "lib"
+DEV_BIN_DIR = DEV_DIR / "bin"
 TOOLKIT_ROOT = DEV_DIR.parent.resolve()
 RUST_ROOT = TOOLKIT_ROOT.parent / "libmozitoolkit"
 
@@ -67,6 +68,34 @@ def ensure_dev_binary() -> Path | None:
 def ensure_dna_binary() -> Path | None:
     """Locates or symlinks the standalone Blender DNA adapter library."""
     return _ensure_module_binary("libmtk_blender_dna")
+
+
+def ensure_selector_binary() -> Path | None:
+    """Locates or symlinks the standalone `mtk-selector` 3D Save Selector binary."""
+    exe_name = "mtk-selector.exe" if platform.system() == "Windows" else "mtk-selector"
+    DEV_BIN_DIR.mkdir(parents=True, exist_ok=True)
+    dest = DEV_BIN_DIR / exe_name
+    if dest.exists():
+        return dest
+
+    for rust_bin in (
+        RUST_ROOT / "target" / "release" / exe_name,
+        RUST_ROOT / "target" / "debug" / exe_name,
+    ):
+        if rust_bin.is_file():
+            try:
+                if dest.is_symlink() or dest.exists():
+                    dest.unlink()
+                dest.symlink_to(rust_bin.resolve())
+                return dest
+            except OSError:
+                try:
+                    import shutil
+                    shutil.copy2(rust_bin, dest)
+                    return dest
+                except Exception:
+                    pass
+    return None
 
 
 def reload_dev_binary() -> bool:
@@ -140,6 +169,7 @@ def setup_dev_environment() -> bool:
     """
     dev_bin = ensure_dev_binary()
     ensure_dna_binary()
+    ensure_selector_binary()
     if dev_bin and str(DEV_LIB_DIR) not in sys.path:
         sys.path.insert(0, str(DEV_LIB_DIR))
 

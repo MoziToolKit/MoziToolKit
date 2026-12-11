@@ -77,6 +77,12 @@ def unregister():
     except Exception:
         pass
 
+    try:
+        from .bridge.selector import close_all_selector_sessions
+        close_all_selector_sessions()
+    except Exception:
+        pass
+
     ui.unregister()
     operators.unregister()
     i18n.unregister()

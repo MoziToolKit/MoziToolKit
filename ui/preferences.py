@@ -353,6 +353,14 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         update=on_dna_setting_changed,
     )
 
+    use_3d_selector_ui: BoolProperty(
+        name="Use 3D Selector UI for Save Import",
+        description="Open the native 3D Save Selector window by default when importing Minecraft worlds. "
+                    "Uncheck to enter selection coordinates manually in the file dialog",
+        default=True,
+        update=on_material_setting_changed,
+    )
+
     context_menu_tab: EnumProperty(
         name="Context Menu View",
         description="Select view context to configure right-click menu",

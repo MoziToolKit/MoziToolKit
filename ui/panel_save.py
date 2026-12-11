@@ -191,6 +191,10 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
                 row_yef = col_bounds.row(align=True)
                 row_yef.operator("mozi.save_load_yefira_selection", text=tr("Load Yefira Selection"), icon='IMPORT')
 
+            if is_valid and world_path:
+                row_sel_ui = col_bounds.row(align=True)
+                row_sel_ui.operator("mozi.open_save_selector", text=tr("Open 3D Selector"), icon='VIEW3D')
+
             # Dirty notice and reset button
             if props.is_dirty:
                 box_notice = col_s.box()
@@ -222,6 +226,10 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
         else:
             refresh_text = tr("Refresh Model")
         op_refresh = col_actions.operator("mozi.refresh_save_mesh", text=refresh_text, icon='FILE_REFRESH')
+
+        row_selector = box_act.row(align=True)
+        row_selector.scale_y = 1.1
+        row_selector.operator("mozi.open_save_selector", text=tr("Open 3D Selector"), icon='VIEW3D')
 
         row_relink = box_act.row(align=True)
         op_relink = row_relink.operator("mozi.relink_save_folder", text=tr("Relink Save Folder..."), icon='FOLDER_REDIRECT')

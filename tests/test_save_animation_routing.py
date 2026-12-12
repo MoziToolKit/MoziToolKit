@@ -51,6 +51,7 @@ class TestSaveAnimationRouting(unittest.TestCase):
                 self.dimension = "overworld"
                 self.min_coord = (-10, 0, -10)
                 self.max_coord = (10, 50, 10)
+                self.use_selector_ui = False
                 self.use_yefira_selection = False
                 self.enable_ao = True
                 self.mesh_fluids = True

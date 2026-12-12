@@ -240,6 +240,7 @@ def test_rolling_save_import_operator_execute_sync():
         dimension = "overworld"
         min_coord = (0, -64, 0)
         max_coord = (31, 64, 31)
+        use_selector_ui = False
         use_yefira_selection = False
         enable_ao = True
         mesh_fluids = True

@@ -28,6 +28,8 @@ class TestEngineBridge:
         assert info["dna_version"] != "Unknown"
         assert len(info["dna_version"]) > 0
         assert info["dna_api_version"] == engine.REQUIRED_DNA_API_VERSION
+        assert info["selector_version"] != "Unknown"
+        assert info["selector_api_version"] == engine.REQUIRED_SELECTOR_API_VERSION
 
     def test_dynamic_attributes_on_bridges(self):
         """Verifies PEP 562 dynamic attributes resolve correctly without static freeze."""
@@ -118,6 +120,31 @@ class TestEngineBridge:
         assert engine._validate_dna_api(Matching()) is True
         assert engine.get_dna_api_error() is None
 
+    def test_rejects_mismatched_selector_api(self):
+        from MoziToolKit.bridge import engine
+
+        class Missing:
+            pass
+
+        class Mismatched:
+            @staticmethod
+            def api_version():
+                return 99
+
+        assert engine._validate_selector_api(Missing()) is False
+        assert "api_version" in (engine.get_selector_api_error() or "")
+
+        assert engine._validate_selector_api(Mismatched()) is False
+        assert "incompatible" in (engine.get_selector_api_error() or "")
+
+        class Matching:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_SELECTOR_API_VERSION
+
+        assert engine._validate_selector_api(Matching()) is True
+        assert engine.get_selector_api_error() is None
+
     def test_packaged_dev_channel_version_gate(self, tmp_path, monkeypatch):
         import json
         from MoziToolKit.bridge import engine
@@ -134,6 +161,7 @@ class TestEngineBridge:
                     "addon_version": "2.0.0-dev.1796630500",
                     "libmtk_py_version": "2.0.0.dev1796630000",
                     "libmtk_blender_dna_version": "2.0.0.dev1796630000",
+                    "libmtk_selector_version": "2.0.0.dev1796630000",
                 }
             ),
             encoding="utf-8",
@@ -167,10 +195,21 @@ class TestEngineBridge:
             def version():
                 return "2.0.0.dev1796600000"
 
+        class DevSelectorMatch:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_SELECTOR_API_VERSION
+
+            @staticmethod
+            def version():
+                return "2.0.0.dev1796630000"
+
         assert engine._validate_native_api(DevMatch()) is True
         assert engine.get_api_error() is None
         assert engine._validate_dna_api(DevDnaMatch()) is True
         assert engine.get_dna_api_error() is None
+        assert engine._validate_selector_api(DevSelectorMatch()) is True
+        assert engine.get_selector_api_error() is None
 
         # Mismatched native version is rejected even when api_version matches.
         assert engine._validate_native_api(StaleNative()) is False
@@ -201,6 +240,7 @@ class TestEngineBridge:
                     "addon_version": "2.0.0",
                     "libmtk_py_version": "2.0.0",
                     "libmtk_blender_dna_version": "2.0.0",
+                    "libmtk_selector_version": "2.0.0",
                 }
             ),
             encoding="utf-8",

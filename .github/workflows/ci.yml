@@ -59,7 +59,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip pytest
-          python -m pip install --no-index --find-links wheel libmtk_py libmtk_blender_dna
+          python -m pip install --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
       - name: Run architectural guardrails & API surface checks
         run: |
@@ -131,7 +131,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip pytest
-          python -m pip install --no-index --find-links wheel libmtk_py libmtk_blender_dna
+          python -m pip install --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
       - name: Run architectural guardrails & API surface checks
         run: |

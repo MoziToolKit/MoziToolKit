@@ -1,4 +1,4 @@
-"""Record the B0 native API surface for libmtk_py + libmtk_blender_dna."""
+"""Record the B0 native API surface for libmtk_py + libmtk_blender_dna + libmtk_selector."""
 
 from __future__ import annotations
 
@@ -10,12 +10,16 @@ import sys
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_DIR / "dev" / "lib"))
+_SELECTOR_DEV_PY = PROJECT_DIR.parent / "libmozitoolkit" / "crates" / "mtk-selector" / "python"
+if _SELECTOR_DEV_PY.is_dir():
+    sys.path.insert(0, str(_SELECTOR_DEV_PY))
 
 import libmtk_py  # noqa: E402
 import libmtk_blender_dna  # noqa: E402
+import libmtk_selector  # noqa: E402
 
 
-def _read_engine_constants() -> tuple[int, int]:
+def _read_engine_constants() -> tuple[int, int, int]:
     engine_py = PROJECT_DIR / "bridge" / "engine.py"
     tree = ast.parse(engine_py.read_text(encoding="utf-8"), filename=str(engine_py))
     values: dict[str, int] = {}
@@ -25,12 +29,19 @@ def _read_engine_constants() -> tuple[int, int]:
                 if isinstance(target, ast.Name) and target.id in (
                     "REQUIRED_API_VERSION",
                     "REQUIRED_DNA_API_VERSION",
+                    "REQUIRED_SELECTOR_API_VERSION",
                 ):
                     values[target.id] = int(node.value.value)
-    return values["REQUIRED_API_VERSION"], values["REQUIRED_DNA_API_VERSION"]
+    return (
+        values["REQUIRED_API_VERSION"],
+        values["REQUIRED_DNA_API_VERSION"],
+        values["REQUIRED_SELECTOR_API_VERSION"],
+    )
 
 
-REQUIRED_API_VERSION, REQUIRED_DNA_API_VERSION = _read_engine_constants()
+REQUIRED_API_VERSION, REQUIRED_DNA_API_VERSION, REQUIRED_SELECTOR_API_VERSION = (
+    _read_engine_constants()
+)
 
 FIXTURES = PROJECT_DIR / "tests" / "fixtures"
 FIXTURES.mkdir(parents=True, exist_ok=True)
@@ -79,6 +90,7 @@ def main() -> None:
     checks = {
         "api_version": libmtk_py.api_version() == REQUIRED_API_VERSION,
         "dna_api_version": libmtk_blender_dna.api_version() == REQUIRED_DNA_API_VERSION,
+        "selector_api_version": libmtk_selector.api_version() == REQUIRED_SELECTOR_API_VERSION,
         "core_has_no_blender_dna": not hasattr(unstable, "blender_dna"),
         "forbidden_native_symbols_absent": not forbidden_hits,
         "required_native_symbols_present": not missing_required,
@@ -86,6 +98,10 @@ def main() -> None:
         "dna_generic_copy_surface": all(
             hasattr(libmtk_blender_dna, name)
             for name in ("copy_f32", "copy_i32", "copy_u32", "copy_u8")
+        ),
+        "selector_canonical_surface": all(
+            hasattr(libmtk_selector, name)
+            for name in ("open_session", "is_available", "binary_path", "close_all_sessions")
         ),
     }
     report = {
@@ -101,6 +117,14 @@ def main() -> None:
             "functions": sorted(
                 name
                 for name in dir(libmtk_blender_dna)
+                if not name.startswith("_")
+            ),
+        },
+        "libmtk_selector": {
+            "api_version": libmtk_selector.api_version(),
+            "symbols": sorted(
+                name
+                for name in dir(libmtk_selector)
                 if not name.startswith("_")
             ),
         },

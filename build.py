@@ -116,6 +116,7 @@ def resolve_bundled_native_versions(wheels_dir: Path) -> dict[str, str]:
     versions_by_dist: dict[str, set[str]] = {
         "libmtk_py": set(),
         "libmtk_blender_dna": set(),
+        "libmtk_selector": set(),
     }
     for whl in wheels:
         lower = whl.name.lower()
@@ -166,6 +167,7 @@ def write_build_info(
         "addon_version": addon_version,
         "libmtk_py_version": native_versions.get("libmtk_py", ""),
         "libmtk_blender_dna_version": native_versions.get("libmtk_blender_dna", ""),
+        "libmtk_selector_version": native_versions.get("libmtk_selector", ""),
     }
     out_path = project_dir / "build_info.json"
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -573,11 +575,12 @@ def is_wheel_for_platform(whl_name: str, platform_id: str) -> bool:
 def validate_native_wheels(wheels_dir: Path, platforms: list[str]) -> list[str]:
     """Return missing (platform, distribution) native wheel pairs.
 
-    The extension needs both the core (`libmtk_py`) and the standalone Blender
-    raw-memory adapter (`libmtk_blender_dna`) for each platform.
+    The extension needs the core (`libmtk_py`), the standalone Blender
+    raw-memory adapter (`libmtk_blender_dna`), and the 3D Save Selector
+    (`libmtk_selector`) for each platform.
     """
     wheels = sorted(wheels_dir.glob("*.whl")) if wheels_dir.exists() else []
-    distributions = ("libmtk_py", "libmtk_blender_dna")
+    distributions = ("libmtk_py", "libmtk_blender_dna", "libmtk_selector")
     missing: list[str] = []
     for platform_id in platforms:
         for distribution in distributions:
@@ -625,7 +628,7 @@ def verify_output_packages(
         except Exception as e:
             problems.append(f"{platform_id}: cannot inspect {zip_name}: {e}")
             continue
-        for distribution in ("libmtk_py", "libmtk_blender_dna"):
+        for distribution in ("libmtk_py", "libmtk_blender_dna", "libmtk_selector"):
             if not any(
                 name.lower().startswith(distribution)
                 and is_wheel_for_platform(name, platform_id)
@@ -900,7 +903,8 @@ def main():
             print(
                 f"🏷️  Build Channel: {channel} | Addon: {ext_version} | "
                 f"libmtk_py: {native_versions.get('libmtk_py', 'none')} | "
-                f"dna: {native_versions.get('libmtk_blender_dna', 'none')}"
+                f"dna: {native_versions.get('libmtk_blender_dna', 'none')} | "
+                f"selector: {native_versions.get('libmtk_selector', 'none')}"
             )
         else:
             expected_build_info = None
@@ -920,7 +924,7 @@ def main():
                 else:
                     print(f"❌ {message}")
                     print(
-                        "   Put libmtk_py + libmtk_blender_dna abi3 wheels into MoziToolKit/wheels/ before packaging. "
+                        "   Put libmtk_py + libmtk_blender_dna + libmtk_selector wheels into MoziToolKit/wheels/ before packaging. "
                         "Use --build-libmtk for the host platform, or let the release workflow "
                         "download the cross-platform wheel artifacts."
                     )

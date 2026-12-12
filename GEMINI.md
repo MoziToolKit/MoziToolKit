@@ -12,7 +12,7 @@
   - 胶水层 (`bridge/`, `utils/`, `operators/`) 完全依托 Blender 宿主运行，**不需要也不支持脱离 Blender 运行，无需稳定 ABI**；
   - 内部胶水代码、Python-Rust FFI、`.mtkcache` 派生缓存与已废弃旧设计**严禁保留任何 legacy 实现、冗余兼容层或过渡 shim**；但面向外部用户持久化的 `.mtkscene` 场景交换包与 `.blend` 场景产物须遵守下方规则 8 的公测兼容边界。
 - **协同边界**：
-  - 底层计算消费相对路径 `../libmozitoolkit` 产出的原生绑定 (`libmtk_py` / `libmtk_blender_dna`)；
+  - 底层计算与 3D 选区器消费相对路径 `../libmozitoolkit` 产出的三枚独立平台 wheel (`libmtk_py` / `libmtk_blender_dna` / `libmtk_selector`)；
   - 实时世界协同对接相对路径 `../yefira` 服务端 (RFC v3.1 / v3.2)，并支持依托 `SyncBridgeServer` 桥接 Rust 原生 `LiveSyncServer` 控制面。
 
 ---
@@ -23,7 +23,7 @@
 - 网格切分、UV 智能修复、挤出噪声、面遮挡剔除、图集装箱、Biome 映射、Mini-Atlas 裁剪与场景包解算等密集计算**必须由底层原生核心处理**，严禁在 Python 端自行实现几何裁剪或像素色彩解算。
 
 ### 规则 2：Bridge 胶水层纯数据交换规范 (Pure Data Bridge)
-- **层级隔离**：`ui/` 和 `operators/` **绝不允许直接 import `libmtk_py` 或 `libmtk_blender_dna`**，必须统一经由 `bridge/`。
+- **层级隔离**：`ui/`、`operators/` 和 `utils/` **绝不允许直接 import `libmtk_py`、`libmtk_blender_dna` 或 `libmtk_selector`**，必须统一经由 `bridge/`。
 - **Data-In, Data-Out**：`bridge/` 严禁编写 Blender 宿主业务编排（如物体创建、材质节点树链接，统一收敛在 `utils/`）。
 - **零假降级 (No Fake Fallbacks)**：全面移除 Python 假数据生成与静默吞错，原生核心未就绪或参数非法时抛出明确异常或走统一门禁。
 
@@ -33,8 +33,8 @@
   2. **Safe-Path (官方安全批量通道)**：基于 Blender 官方稳定 `foreach_set` / `Attribute.data.foreach_set` 批量灌入。
 - **解耦与降级铁律**：严禁将 DNA 直写作为不可替代的硬性依赖。当未来 Blender 版本 DNA 结构变化、指针校验失败或用户手动关闭零拷贝（`use_dna=False`）时，系统必须无缝回退至官方批量通道，且保证几何、UV、属性 100% 一致。严禁在 Python 中逐顶点/面循环修改。
 
-### 规则 4：双轮子开发态直通与发布态隔离 (Dual-Wheel Architecture)
-- **开发态**：通过 `dev/lib/` 软链接直连相对路径 `../libmozitoolkit` 的 Rust 构建产物（`libmtk_py.so`, `libmtk_blender_dna.so`），由 `dev/loader.py` 动态加载，即改即生效。
+### 规则 4：多轮子开发态直通与发布态隔离 (Multi-Wheel Architecture)
+- **开发态**：通过 `dev/lib/` 软链接直连相对路径 `../libmozitoolkit` 的 Rust 构建产物（`libmtk_py.so`, `libmtk_blender_dna.so`），并通过 `dev/bin/mtk-selector` + `../libmozitoolkit/crates/mtk-selector/python` 挂载 `libmtk_selector`，由 `dev/loader.py` 动态加载，即改即生效。
 - **后端修改强制重编铁律 (Mandatory `cargo build-all-py`)**：任何对相对路径 `../libmozitoolkit`（核心计算库、模型解析、体素管线或 Python 绑定层）的代码修改或重构，**必须在任务交付前无条件执行 `(cd ../libmozitoolkit && cargo build-all-py)` 全量编译**。确保 `dev/lib/` 软链接指向的原生动态链接库（macOS `.dylib` / Linux `.so` / Windows `.pyd`）处于最新状态，供前端 Blender 插件与用户无缝即时测试，严禁遗漏后端编译让前端运行陈旧二进制。
 - **发布态**：由 `python3 build.py` 物理剔除 `dev/` 目录并注入平台 wheels，更新 `blender_manifest.toml`。
 - **严禁全局安装**：严禁通过 `pip install` 将轮子安装到宿主全局 bpy 或系统环境中。
@@ -64,8 +64,8 @@
 - **坚决剔除 Legacy 兼容层**：前端胶水层绝不迎合脱离 Blender 的使用场景，无用的 legacy 垫片、fallback 分支和冗余判断一律坚决物理清理。
 
 ### 规则 10：版本契约单一事实源与跨仓对齐 (Version SSOT)
-- **唯一预期版本声明**：`bridge/engine.py` 中的 `REQUIRED_API_VERSION` 与 `REQUIRED_DNA_API_VERSION` 是本仓对原生绑定接口契约的唯一声明入口；测试必须直接引用这两个常量（禁止硬编码魔数）。
-- **打包态构建元数据**：`build.py` 生成的 `build_info.json` 仅记录 `channel`、`addon_version`、`libmtk_py_version`、`libmtk_blender_dna_version`，由 `bridge/engine.py::_validate_package_version` 执行 `.dev<unix_ts>` / 发布版精确锁定（不再写入冗余 `required_*_api_version`）。
+- **唯一预期版本声明**：`bridge/engine.py` 中的 `REQUIRED_API_VERSION`、`REQUIRED_DNA_API_VERSION` 与 `REQUIRED_SELECTOR_API_VERSION` 是本仓对原生绑定与选区器 wheel 接口契约的唯一声明入口；测试必须直接引用这三个常量（禁止硬编码魔数）。
+- **打包态构建元数据**：`build.py` 生成的 `build_info.json` 仅记录 `channel`、`addon_version`、`libmtk_py_version`、`libmtk_blender_dna_version`、`libmtk_selector_version`，由 `bridge/engine.py::_validate_package_version` 执行 `.dev<unix_ts>` / 发布版精确锁定（不再写入冗余 `required_*_api_version`）。
 - **文档与跨仓守卫**：文档中禁止写死动态递增的当前版本号数字；修改原生绑定或 `bridge/engine.py` 后，运行 `uv run python tools/ci_guardrails.py`（或上游 `../libmozitoolkit/tools/ci_guardrails.py`）立即核验跨仓对齐。
 
 ---

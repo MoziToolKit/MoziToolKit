@@ -25,8 +25,10 @@ logger = logging.getLogger("MoziToolKit.Bridge.Engine")
 
 _libmtk: Optional[Any] = None
 _libmtk_dna: Optional[Any] = None
+_libmtk_selector: Optional[Any] = None
 _api_error: Optional[str] = None
 _dna_api_error: Optional[str] = None
+_selector_api_error: Optional[str] = None
 
 # Integer ABI/API contract expected from libmtk_py. Bump together with
 # `bindings/mtk-py/src/lib.rs::API_VERSION` whenever the Python surface changes
@@ -48,6 +50,8 @@ _dna_api_error: Optional[str] = None
 REQUIRED_API_VERSION = 12
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
+# v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract
+REQUIRED_SELECTOR_API_VERSION = 1
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent
@@ -385,6 +389,73 @@ def has_libmtk_dna() -> bool:
     return get_libmtk_dna() is not None
 
 
+def _validate_selector_api(module: Any) -> bool:
+    """Checks the standalone 3D selector wheel API contract and package version."""
+    global _selector_api_error
+    version = getattr(module, "api_version", None)
+    if version is None:
+        _selector_api_error = (
+            "libmtk_selector is missing api_version(); reinstall the matching "
+            "libmtk_selector wheel."
+        )
+        return False
+    try:
+        actual = int(version())
+    except Exception as exc:
+        _selector_api_error = f"libmtk_selector api_version() failed: {exc}"
+        return False
+    if actual != REQUIRED_SELECTOR_API_VERSION:
+        _selector_api_error = (
+            f"libmtk_selector API version {actual} is incompatible with this addon "
+            f"(required {REQUIRED_SELECTOR_API_VERSION}). Reinstall the matching selector wheel."
+        )
+        return False
+    pkg_error = _validate_package_version(
+        module,
+        dist_name="libmtk_selector",
+        expected_key="libmtk_selector_version",
+    )
+    if pkg_error is not None:
+        _selector_api_error = pkg_error
+        return False
+    _selector_api_error = None
+    return True
+
+
+def get_libmtk_selector() -> Optional[Any]:
+    """Returns the standalone `libmtk_selector` wheel module, or None if unavailable."""
+    global _libmtk_selector
+    if _libmtk_selector is not None:
+        return _libmtk_selector
+
+    try:
+        import libmtk_selector
+    except ImportError:
+        try:
+            from ..dev import loader
+            loader.setup_dev_environment()
+            import libmtk_selector
+        except (ImportError, ValueError, AttributeError):
+            return None
+
+    if not _validate_selector_api(libmtk_selector):
+        logger.warning("Standalone 3D selector wheel disabled: %s", _selector_api_error)
+        return None
+    _libmtk_selector = libmtk_selector
+    return _libmtk_selector
+
+
+def get_selector_api_error() -> Optional[str]:
+    """Returns the last selector wheel API validation error, if any."""
+    return _selector_api_error
+
+
+def has_libmtk_selector() -> bool:
+    """Returns True if `libmtk_selector` is loaded and its native binary is present."""
+    sel = get_libmtk_selector()
+    return sel is not None and bool(sel.is_available())
+
+
 def require_libmtk(feature: str = "") -> Any:
     """
     Returns the native libmtk_py module, or raises a descriptive RuntimeError.
@@ -427,7 +498,9 @@ def get_engine_info() -> Dict[str, Any]:
     """
     mtk = get_libmtk()
     dna = get_libmtk_dna()
+    sel = get_libmtk_selector()
     build_info, build_info_err = _read_build_info()
+    sel_bin = sel.binary_path() if sel is not None else None
     info = {
         "available": mtk is not None,
         "mode": "Not Found",
@@ -441,6 +514,14 @@ def get_engine_info() -> Dict[str, Any]:
             if dna is not None
             else None
         ),
+        "selector_available": sel is not None and bool(sel.is_available()),
+        "selector_version": "Unknown",
+        "selector_api_version": (
+            getattr(sel, "api_version", lambda: None)()
+            if sel is not None
+            else None
+        ),
+        "selector_binary_path": str(sel_bin) if sel_bin is not None else "None",
         "is_dev": False,
         "channel": build_info.get("channel") if build_info else "source-dev",
         "addon_version": (
@@ -450,6 +531,7 @@ def get_engine_info() -> Dict[str, Any]:
         ),
         "api_error": _api_error or build_info_err,
         "dna_api_error": _dna_api_error,
+        "selector_api_error": _selector_api_error,
     }
 
     if mtk is not None:
@@ -477,6 +559,13 @@ def get_engine_info() -> Dict[str, Any]:
             info["dna_version"] = str(dna_ver_fn())
         elif hasattr(dna, "__version__"):
             info["dna_version"] = str(getattr(dna, "__version__"))
+
+    if sel is not None:
+        sel_ver_fn = getattr(sel, "version", None)
+        if callable(sel_ver_fn):
+            info["selector_version"] = str(sel_ver_fn())
+        elif hasattr(sel, "__version__"):
+            info["selector_version"] = str(getattr(sel, "__version__"))
 
     return info
 

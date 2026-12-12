@@ -4,14 +4,15 @@ MoziToolKit Architectural Guardrails (CI & Local Gate).
 
 Enforces the Golden Rules in `MoziToolKit/GEMINI.md` and `libmozitoolkit/GEMINI.md`:
 1. Layer Isolation (Rule 2): `ui/`, `operators/`, and `utils/` must NEVER directly import
-   `libmtk_py` or `libmtk_blender_dna`.
+   `libmtk_py`, `libmtk_blender_dna`, or `libmtk_selector`.
 2. Pure Data Bridge & No Runtime Probing (Rule 2 & Rust Rule 1): `bridge/` must not probe native
    capabilities with `hasattr(cloud_data/mesh_data/reader, ...)` or retain per-face string
    provenance fallback (`inject_face_source_texture_keys`).
 3. Blender 4.2+ / 5.x / 6.0 Compatibility (Rule 6): No `.use_nodes`, no `ShaderNodeMixRGB`.
 4. No MagicMock in Tests (Rule 9): `tests/` must never import or use `MagicMock`.
-5. Zero Dead Native Symbols: Every stable symbol exported on `libmtk_py` and `libmtk_blender_dna`
-   must have at least one consumer in `MoziToolKit` production code (`bridge/`, `utils/`, `operators/`, `ui/`, `dev/`).
+5. Zero Dead Native Symbols: Every stable symbol exported on `libmtk_py`, `libmtk_blender_dna`,
+   and `libmtk_selector` must have at least one consumer in `MoziToolKit` production code
+   (`bridge/`, `utils/`, `operators/`, `ui/`, `dev/`).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ ROOT_PARENT = MOZI_ROOT.parent
 
 def check_layer_isolation() -> list[str]:
     errors: list[str] = []
-    forbidden_modules = {"libmtk_py", "libmtk_blender_dna"}
+    forbidden_modules = {"libmtk_py", "libmtk_blender_dna", "libmtk_selector"}
     for sub in ("ui", "operators", "utils"):
         base = MOZI_ROOT / sub
         if not base.exists():
@@ -157,16 +158,25 @@ def check_bridge_purity_and_no_probing() -> list[str]:
     return errors
 
 
+def _mount_dev_native_paths() -> None:
+    if str(ROOT_PARENT) not in sys.path:
+        sys.path.insert(0, str(ROOT_PARENT))
+    dev_lib = MOZI_ROOT / "dev" / "lib"
+    if dev_lib.exists() and str(dev_lib) not in sys.path:
+        sys.path.insert(0, str(dev_lib))
+    selector_py = ROOT_PARENT / "libmozitoolkit" / "crates" / "mtk-selector" / "python"
+    if selector_py.is_dir() and str(selector_py) not in sys.path:
+        sys.path.insert(0, str(selector_py))
+
+
 def check_native_api_consumers() -> list[str]:
     errors: list[str] = []
-    sys.path.insert(0, str(ROOT_PARENT))
-    dev_lib = MOZI_ROOT / "dev" / "lib"
-    if dev_lib.exists():
-        sys.path.insert(0, str(dev_lib))
+    _mount_dev_native_paths()
 
     try:
         import libmtk_py  # type: ignore
         import libmtk_blender_dna  # type: ignore
+        import libmtk_selector  # type: ignore
     except ImportError as exc:
         errors.append(f"Native modules not importable for consumer audit: {exc}")
         return errors
@@ -203,10 +213,16 @@ def check_native_api_consumers() -> list[str]:
                 f"libmtk_blender_dna.{name}: 0 consumers in MoziToolKit production code (Rule 1 & 9)"
             )
 
+    for name in sorted(n for n in dir(libmtk_selector) if not n.startswith("_")):
+        if not re.search(rf"\b{re.escape(name)}\b", prod_blob):
+            errors.append(
+                f"libmtk_selector.{name}: 0 consumers in MoziToolKit production code (Rule 1 & 9)"
+            )
+
     return errors
 
 
-def _read_engine_api_versions() -> tuple[int, int]:
+def _read_engine_api_versions() -> tuple[int, int, int]:
     engine_py = MOZI_ROOT / "bridge" / "engine.py"
     tree = ast.parse(engine_py.read_text(encoding="utf-8"), filename=str(engine_py))
     values: dict[str, int] = {}
@@ -216,19 +232,25 @@ def _read_engine_api_versions() -> tuple[int, int]:
                 if isinstance(target, ast.Name) and target.id in (
                     "REQUIRED_API_VERSION",
                     "REQUIRED_DNA_API_VERSION",
+                    "REQUIRED_SELECTOR_API_VERSION",
                 ):
                     values[target.id] = int(node.value.value)
-    return values["REQUIRED_API_VERSION"], values["REQUIRED_DNA_API_VERSION"]
+    return (
+        values["REQUIRED_API_VERSION"],
+        values["REQUIRED_DNA_API_VERSION"],
+        values["REQUIRED_SELECTOR_API_VERSION"],
+    )
 
 
 def check_version_contracts(*, skip_native: bool) -> list[str]:
     errors: list[str] = []
-    req_py, req_dna = _read_engine_api_versions()
+    req_py, req_dna, req_sel = _read_engine_api_versions()
 
     lib_root = ROOT_PARENT / "libmozitoolkit"
     if lib_root.is_dir():
         py_lib = lib_root / "bindings" / "mtk-py" / "src" / "lib.rs"
         dna_lib = lib_root / "adapters" / "blender" / "mtk-blender-dna-py" / "src" / "lib.rs"
+        sel_init = lib_root / "crates" / "mtk-selector" / "python" / "libmtk_selector" / "__init__.py"
         if py_lib.is_file():
             m = re.search(r"^\s*pub\s+const\s+API_VERSION\s*:\s*u32\s*=\s*(\d+)\s*;", py_lib.read_text(encoding="utf-8"), re.MULTILINE)
             if m and int(m.group(1)) != req_py:
@@ -243,15 +265,20 @@ def check_version_contracts(*, skip_native: bool) -> list[str]:
                     f"Version mismatch: bridge/engine.py REQUIRED_DNA_API_VERSION={req_dna} != "
                     f"../libmozitoolkit/adapters/blender/mtk-blender-dna-py API_VERSION={m.group(1)}"
                 )
+        if sel_init.is_file():
+            m = re.search(r"^\s*_API_VERSION\s*=\s*(\d+)\s*$", sel_init.read_text(encoding="utf-8"), re.MULTILINE)
+            if m and int(m.group(1)) != req_sel:
+                errors.append(
+                    f"Version mismatch: bridge/engine.py REQUIRED_SELECTOR_API_VERSION={req_sel} != "
+                    f"../libmozitoolkit/crates/mtk-selector/python/libmtk_selector _API_VERSION={m.group(1)}"
+                )
 
     if not skip_native:
-        sys.path.insert(0, str(ROOT_PARENT))
-        dev_lib = MOZI_ROOT / "dev" / "lib"
-        if dev_lib.exists():
-            sys.path.insert(0, str(dev_lib))
+        _mount_dev_native_paths()
         try:
             import libmtk_py  # type: ignore
             import libmtk_blender_dna  # type: ignore
+            import libmtk_selector  # type: ignore
             if libmtk_py.api_version() != req_py:
                 errors.append(
                     f"Loaded libmtk_py.api_version()={libmtk_py.api_version()} != REQUIRED_API_VERSION={req_py}"
@@ -259,6 +286,10 @@ def check_version_contracts(*, skip_native: bool) -> list[str]:
             if libmtk_blender_dna.api_version() != req_dna:
                 errors.append(
                     f"Loaded libmtk_blender_dna.api_version()={libmtk_blender_dna.api_version()} != REQUIRED_DNA_API_VERSION={req_dna}"
+                )
+            if libmtk_selector.api_version() != req_sel:
+                errors.append(
+                    f"Loaded libmtk_selector.api_version()={libmtk_selector.api_version()} != REQUIRED_SELECTOR_API_VERSION={req_sel}"
                 )
         except ImportError:
             pass  # check_native_api_consumers reports missing native modules

@@ -54,6 +54,7 @@ PATTERNS = {
 
 SECTION_MESHER_ALLOWED = (
     "libmozitoolkit/crates/mtk-voxel/",
+    "libmozitoolkit/crates/mtk-selector/",
     "libmozitoolkit/bindings/mtk-wasm/",
     "libmozitoolkit/crates/mtk-bench/",
     "libmozitoolkit/crates/libmtk/src/lib.rs",

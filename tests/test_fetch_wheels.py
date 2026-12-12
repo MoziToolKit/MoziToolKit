@@ -33,6 +33,11 @@ NEW_LINUX_DNA = _asset(
     "2026-10-19T05:51:53Z",
     3,
 )
+NEW_LINUX_SELECTOR = _asset(
+    "libmtk_selector-0.1.0-py3-none-manylinux_2_28_x86_64.whl",
+    "2026-10-19T05:51:54Z",
+    4,
+)
 
 
 class TestMatchesPlatform(unittest.TestCase):
@@ -44,6 +49,12 @@ class TestMatchesPlatform(unittest.TestCase):
             "libmtk_py-0.1.0-cp311-abi3-win_arm64.whl": "windows-arm64",
             "libmtk_py-0.1.0-cp311-abi3-macosx_10_12_x86_64.whl": "macos-x64",
             "libmtk_py-0.1.0-cp311-abi3-macosx_11_0_arm64.whl": "macos-arm64",
+            "libmtk_selector-0.1.0-py3-none-manylinux_2_28_x86_64.whl": "linux-x64",
+            "libmtk_selector-0.1.0-py3-none-manylinux_2_28_aarch64.whl": "linux-arm64",
+            "libmtk_selector-0.1.0-py3-none-win_amd64.whl": "windows-x64",
+            "libmtk_selector-0.1.0-py3-none-win_arm64.whl": "windows-arm64",
+            "libmtk_selector-0.1.0-py3-none-macosx_11_0_x86_64.whl": "macos-x64",
+            "libmtk_selector-0.1.0-py3-none-macosx_11_0_arm64.whl": "macos-arm64",
         }
         for filename, platform_id in cases.items():
             with self.subTest(platform=platform_id):
@@ -80,14 +91,18 @@ class TestFetchWheels(unittest.TestCase):
 
     def test_prefers_newest_matching_asset(self):
         downloaded, download = self._run(
-            {"assets": [OLD_LINUX, NEW_LINUX, NEW_LINUX_DNA]},
+            {"assets": [OLD_LINUX, NEW_LINUX, NEW_LINUX_DNA, NEW_LINUX_SELECTOR]},
             release="ci-latest",
         )
-        self.assertEqual({p.name for p in downloaded}, {NEW_LINUX["name"], NEW_LINUX_DNA["name"]})
-        self.assertEqual(download.call_count, 2)
+        self.assertEqual(
+            {p.name for p in downloaded},
+            {NEW_LINUX["name"], NEW_LINUX_DNA["name"], NEW_LINUX_SELECTOR["name"]},
+        )
+        self.assertEqual(download.call_count, 3)
         downloaded_urls = {call.args[0] for call in download.call_args_list}
         self.assertIn(NEW_LINUX["name"], " ".join(downloaded_urls))
         self.assertIn(NEW_LINUX_DNA["name"], " ".join(downloaded_urls))
+        self.assertIn(NEW_LINUX_SELECTOR["name"], " ".join(downloaded_urls))
 
     def test_latest_falls_back_to_ci_latest(self):
         calls = []
@@ -96,7 +111,7 @@ class TestFetchWheels(unittest.TestCase):
             calls.append(release_tag)
             if release_tag == "latest":
                 raise RuntimeError("Release 'latest' not found in repo 'owner/repo'.")
-            return {"assets": [NEW_LINUX, NEW_LINUX_DNA]}
+            return {"assets": [NEW_LINUX, NEW_LINUX_DNA, NEW_LINUX_SELECTOR]}
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -111,7 +126,10 @@ class TestFetchWheels(unittest.TestCase):
             )
 
         self.assertEqual(calls, ["latest", "ci-latest"])
-        self.assertEqual({p.name for p in downloaded}, {NEW_LINUX["name"], NEW_LINUX_DNA["name"]})
+        self.assertEqual(
+            {p.name for p in downloaded},
+            {NEW_LINUX["name"], NEW_LINUX_DNA["name"], NEW_LINUX_SELECTOR["name"]},
+        )
 
     def test_no_fallback_propagates_error(self):
         tmp = tempfile.TemporaryDirectory()
@@ -132,7 +150,7 @@ class TestFetchWheels(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         with mock.patch.object(
-            fw, "get_release_data", return_value={"assets": [NEW_LINUX, NEW_LINUX_DNA]}
+            fw, "get_release_data", return_value={"assets": [NEW_LINUX, NEW_LINUX_DNA, NEW_LINUX_SELECTOR]}
         ), mock.patch.object(fw, "download_file"):
             with self.assertRaises(RuntimeError) as ctx:
                 fw.fetch_wheels(
@@ -150,9 +168,11 @@ class TestFetchWheels(unittest.TestCase):
         stale.write_bytes(b"stale")
         stale_dna = Path(tmp.name) / "libmtk_blender_dna-0.1.0-cp311-abi3-win_amd64.whl"
         stale_dna.write_bytes(b"stale")
+        stale_sel = Path(tmp.name) / "libmtk_selector-0.1.0-py3-none-win_amd64.whl"
+        stale_sel.write_bytes(b"stale")
 
         with mock.patch.object(
-            fw, "get_release_data", return_value={"assets": [NEW_LINUX, NEW_LINUX_DNA]}
+            fw, "get_release_data", return_value={"assets": [NEW_LINUX, NEW_LINUX_DNA, NEW_LINUX_SELECTOR]}
         ), mock.patch.object(fw, "download_file"):
             fw.fetch_wheels(
                 repo="owner/repo",
@@ -164,6 +184,7 @@ class TestFetchWheels(unittest.TestCase):
 
         self.assertFalse(stale.exists())
         self.assertFalse(stale_dna.exists())
+        self.assertFalse(stale_sel.exists())
 
 
 if __name__ == "__main__":

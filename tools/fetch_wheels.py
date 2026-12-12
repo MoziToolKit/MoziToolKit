@@ -2,7 +2,7 @@
 """
 Wheel Fetcher for MoziToolKit.
 
-Downloads precompiled libmtk_py + libmtk_blender_dna abi3 wheels from libmozitoolkit GitHub Releases.
+Downloads precompiled libmtk_py + libmtk_blender_dna + libmtk_selector wheels from libmozitoolkit GitHub Releases.
 Supports:
   - Downloading a specific platform wheel (e.g. for CI testing: linux-x64)
   - Downloading all 6 supported platform wheels (for packaging: --all)
@@ -28,7 +28,7 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-REQUIRED_WHEEL_DISTRIBUTIONS = ("libmtk_py", "libmtk_blender_dna")
+REQUIRED_WHEEL_DISTRIBUTIONS = ("libmtk_py", "libmtk_blender_dna", "libmtk_selector")
 
 SUPPORTED_PLATFORMS = [
     "linux-x64",

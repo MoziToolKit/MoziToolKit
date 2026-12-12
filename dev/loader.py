@@ -14,6 +14,7 @@ DEV_LIB_DIR = DEV_DIR / "lib"
 DEV_BIN_DIR = DEV_DIR / "bin"
 TOOLKIT_ROOT = DEV_DIR.parent.resolve()
 RUST_ROOT = TOOLKIT_ROOT.parent / "libmozitoolkit"
+SELECTOR_PY_DIR = RUST_ROOT / "crates" / "mtk-selector" / "python"
 
 
 def _ensure_module_binary(module_name: str) -> Path | None:
@@ -164,14 +165,19 @@ def reload_dev_binary() -> bool:
 
 def setup_dev_environment() -> bool:
     """
-    Ensures dev/lib is added to sys.path and libmtk_py is importable.
+    Ensures dev/lib and dev selector Python sources are added to sys.path so
+    libmtk_py, libmtk_blender_dna, and libmtk_selector are importable.
     Returns True if libmtk_py is successfully available.
     """
     dev_bin = ensure_dev_binary()
     ensure_dna_binary()
-    ensure_selector_binary()
+    selector_bin = ensure_selector_binary()
     if dev_bin and str(DEV_LIB_DIR) not in sys.path:
         sys.path.insert(0, str(DEV_LIB_DIR))
+    if SELECTOR_PY_DIR.is_dir() and str(SELECTOR_PY_DIR) not in sys.path:
+        sys.path.insert(0, str(SELECTOR_PY_DIR))
+    if selector_bin is not None:
+        os.environ.setdefault("MTK_SELECTOR_BIN", str(selector_bin))
 
     try:
         import libmtk_py  # noqa: F401

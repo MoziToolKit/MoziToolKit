@@ -1,29 +1,23 @@
 """
-MoziToolKit 3D Selector Sidecar Bridge (`mtk-selector`).
+MoziToolKit 3D Selector Blender Bridge.
 
-Handles:
-1. Resolving the native `mtk-selector` binary (dev/bin, packaged bin, or sibling cargo target).
-2. Extracting the active Blender theme (`preferences.themes[0]`), UI scale, and language.
-3. Spawning `mtk-selector --session-stdin` with a loopback JSONL TCP IPC channel and
-   polling `apply` / `apply_and_close` / `cancel` events via `bpy.app.timers`.
+Thin Blender host adapter over the standalone `libmtk_selector` wheel:
+1. Extracts the active Blender theme (`preferences.themes[0]`), UI scale, and language.
+2. Delegates OS process launch, binary discovery, and loopback JSONL IPC to `libmtk_selector`.
+3. Pumps `apply` / `apply_and_close` / `cancel` events on Blender's main thread via `bpy.app.timers`.
 """
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 from pathlib import Path
-import queue
-import socket
-import subprocess
-import sys
-import threading
 from typing import Any, Callable, Dict, Optional, Tuple
+
+from .engine import get_libmtk_selector, get_selector_api_error
 
 logger = logging.getLogger("MoziToolKit.Bridge.Selector")
 
-_ADDON_ROOT = Path(__file__).resolve().parents[1]
+ApplyCallback = Callable[[str, Tuple[int, int, int], Tuple[int, int, int], bool], Optional[str]]
 
 
 def _rgba(color: Any, default: Tuple[float, float, float, float]) -> list[float]:
@@ -42,30 +36,21 @@ def _rgba(color: Any, default: Tuple[float, float, float, float]) -> list[float]
 
 
 def resolve_selector_binary() -> Optional[Path]:
-    """Locates the native `mtk-selector` executable."""
-    exe_name = "mtk-selector.exe" if sys.platform == "win32" else "mtk-selector"
-    candidates = [
-        _ADDON_ROOT / "dev" / "bin" / exe_name,
-        _ADDON_ROOT / "bin" / exe_name,
-        _ADDON_ROOT.parent / "libmozitoolkit" / "target" / "release" / exe_name,
-        _ADDON_ROOT.parent / "libmozitoolkit" / "target" / "debug" / exe_name,
-    ]
-    for cand in candidates:
-        if cand.is_file() and os.access(cand, os.X_OK):
-            return cand
-    return None
+    """Locates the native `mtk-selector` executable via the `libmtk_selector` wheel."""
+    sel = get_libmtk_selector()
+    if sel is None:
+        return None
+    return sel.binary_path()
 
 
 def is_selector_available() -> bool:
-    """Returns True when a runnable `mtk-selector` native binary is present."""
-    return resolve_selector_binary() is not None
+    """Returns True when the `libmtk_selector` wheel and its native binary are available."""
+    sel = get_libmtk_selector()
+    return sel is not None and bool(sel.is_available())
 
 
 def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
-    """
-    Extracts active Blender theme colors, UI scale, and UI language into a
-    JSON-serializable dict matching `mtk-selector`'s `ThemePalette` + UI settings.
-    """
+    """Extracts active Blender theme colors, UI scale, and UI language for `mtk-selector`."""
     palette: Dict[str, Any] = {
         "is_dark": True,
         "viewport_bg_high": [0.239, 0.239, 0.239, 1.0],
@@ -180,7 +165,6 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
                         getattr(info, "info_warning", None), tuple(palette["warning"])
                     )
 
-                # Infer dark/light mode from panel background luminance
                 pbg = palette["panel_bg"]
                 luma = 0.2126 * pbg[0] + 0.7152 * pbg[1] + 0.0722 * pbg[2]
                 palette["is_dark"] = luma < 0.5
@@ -194,11 +178,8 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
     }
 
 
-ApplyCallback = Callable[[str, Tuple[int, int, int], Tuple[int, int, int], bool], Optional[str]]
-
-
 class SelectorSession:
-    """Manages one live `mtk-selector` child process and its loopback JSONL IPC channel."""
+    """Blender main-thread timer adapter around a `libmtk_selector.SelectorSession`."""
 
     def __init__(
         self,
@@ -218,140 +199,53 @@ class SelectorSession:
         self.initial_selection = initial_selection
         self.window_title = window_title
         self._theme_snap = extract_blender_theme_snapshot(context)
-
-        self._inbox: "queue.Queue[Dict[str, Any]]" = queue.Queue()
-        self._server_sock: Optional[socket.socket] = None
-        self._client_sock: Optional[socket.socket] = None
-        self._client_lock = threading.Lock()
-        self._proc: Optional[subprocess.Popen[bytes]] = None
+        self._native: Optional[Any] = None
         self._closed = False
 
     def start(self) -> None:
-        binary = resolve_selector_binary()
-        if binary is None:
-            raise FileNotFoundError(
-                "mtk-selector binary not found. Run `cargo build-selector` (and symlink to MoziToolKit/dev/bin/mtk-selector) "
-                "or uncheck 'Use 3D Selector UI' to enter coordinates manually."
+        sel = get_libmtk_selector()
+        if sel is None:
+            detail = get_selector_api_error()
+            msg = (
+                "libmtk_selector wheel is not available. Reinstall the matching MoziToolKit "
+                "package (or in development mode build with `cargo build-selector`), or uncheck "
+                "'Use 3D Selector UI' to enter coordinates manually."
             )
+            if detail:
+                msg = f"{detail}\n{msg}"
+            raise FileNotFoundError(msg)
 
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
-        srv.settimeout(1.0)
-        port = srv.getsockname()[1]
-        self._server_sock = srv
-
-        accept_thread = threading.Thread(
-            target=self._ipc_loop,
-            name="mtk-selector-ipc",
-            daemon=True,
+        native: sel.SelectorSession = sel.open_session(
+            world_dir=self.world_dir,
+            cache_path=self.cache_path,
+            dimension=self.dimension,
+            initial_selection=self.initial_selection,
+            window_title=self.window_title,
+            language=self._theme_snap["language"],
+            ui_scale=self._theme_snap["ui_scale"],
+            theme=self._theme_snap["theme"],
         )
-        accept_thread.start()
-
-        payload: Dict[str, Any] = {
-            "world_dir": str(self.world_dir),
-            "cache_path": str(self.cache_path) if self.cache_path else None,
-            "dimension": self.dimension,
-            "initial_selection": (
-                [
-                    int(self.initial_selection[0][0]),
-                    int(self.initial_selection[0][1]),
-                    int(self.initial_selection[0][2]),
-                    int(self.initial_selection[1][0]),
-                    int(self.initial_selection[1][1]),
-                    int(self.initial_selection[1][2]),
-                ]
-                if self.initial_selection is not None
-                else None
-            ),
-            "ipc_addr": f"127.0.0.1:{port}",
-            "window_title": self.window_title,
-            "language": self._theme_snap["language"],
-            "ui_scale": self._theme_snap["ui_scale"],
-            "theme": self._theme_snap["theme"],
-        }
-
-        self._proc = subprocess.Popen(
-            [str(binary), "--session-stdin"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
-        assert self._proc.stdin is not None
-        self._proc.stdin.write(json.dumps(payload).encode("utf-8"))
-        self._proc.stdin.close()
+        self._native = native
 
         import bpy
 
         bpy.app.timers.register(self._poll_timer, first_interval=0.1)
 
-    def _ipc_loop(self) -> None:
-        srv = self._server_sock
-        if srv is None:
-            return
-        client: Optional[socket.socket] = None
-        while not self._closed:
-            if self._proc is not None and self._proc.poll() is not None:
-                break
-            try:
-                client, _ = srv.accept()
-                break
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-
-        if client is None:
-            return
-
-        with self._client_lock:
-            self._client_sock = client
-
-        try:
-            with client.makefile("r", encoding="utf-8", errors="replace") as reader:
-                for raw_line in reader:
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        msg = json.loads(line)
-                        if isinstance(msg, dict):
-                            self._inbox.put(msg)
-                    except json.JSONDecodeError:
-                        continue
-        except OSError:
-            pass
-
     def send_status(self, *, busy: bool, message: str) -> None:
-        with self._client_lock:
-            sock = self._client_sock
-        if sock is None:
-            return
-        try:
-            line = json.dumps({"type": "sync_status", "busy": bool(busy), "message": str(message)}) + "\n"
-            sock.sendall(line.encode("utf-8"))
-        except OSError:
-            pass
+        if self._native is not None:
+            self._native.send_status(busy=busy, message=message)
 
     def _poll_timer(self) -> Optional[float]:
-        if self._closed:
+        if self._closed or self._native is None:
             return None
 
-        while True:
-            try:
-                msg = self._inbox.get_nowait()
-            except queue.Empty:
-                break
-
-            mtype = msg.get("type")
+        for event in self._native.poll_events():
+            mtype = event.get("type")
             if mtype in ("apply", "apply_and_close"):
-                close_after = mtype == "apply_and_close"
-                dim = str(msg.get("dimension") or "overworld")
-                mn = msg.get("min") or [-64, -64, -64]
-                mx = msg.get("max") or [64, 320, 64]
-                min_t = (int(mn[0]), int(mn[1]), int(mn[2]))
-                max_t = (int(mx[0]), int(mx[1]), int(mx[2]))
+                close_after = bool(event.get("close_after"))
+                dim = str(event.get("dimension") or "overworld")
+                min_t = tuple(event["min"])
+                max_t = tuple(event["max"])
                 self.send_status(busy=True, message="Syncing...")
                 try:
                     status_msg = self.on_apply(dim, min_t, max_t, close_after) or "Synced"
@@ -366,7 +260,11 @@ class SelectorSession:
                 self.close()
                 return None
 
-        if self._proc is not None and self._proc.poll() is not None:
+        if not self._native.is_running():
+            rc = self._native.exit_code()
+            if rc not in (None, 0):
+                tail = self._native.recent_stderr()
+                logger.warning("mtk-selector exited with code %s%s", rc, f":\n{tail}" if tail else "")
             self.close()
             return None
 
@@ -376,24 +274,9 @@ class SelectorSession:
         if self._closed:
             return
         self._closed = True
-        with self._client_lock:
-            if self._client_sock is not None:
-                try:
-                    self._client_sock.close()
-                except OSError:
-                    pass
-                self._client_sock = None
-        if self._server_sock is not None:
-            try:
-                self._server_sock.close()
-            except OSError:
-                pass
-            self._server_sock = None
-        if self._proc is not None and self._proc.poll() is None:
-            try:
-                self._proc.terminate()
-            except OSError:
-                pass
+        if self._native is not None:
+            self._native.close()
+            self._native = None
         _ACTIVE_SESSIONS.discard(self)
 
 
@@ -433,6 +316,9 @@ def close_all_selector_sessions() -> None:
     """Terminates any running selector windows (called on addon unregister)."""
     for sess in list(_ACTIVE_SESSIONS):
         sess.close()
+    sel = get_libmtk_selector()
+    if sel is not None:
+        sel.close_all_sessions()
 
 
 __all__ = [

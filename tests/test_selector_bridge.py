@@ -55,6 +55,11 @@ def test_selector_operators_and_preference_registered():
 
 
 def test_resolve_selector_binary_finds_built_binary():
+    from MoziToolKit.bridge.engine import REQUIRED_SELECTOR_API_VERSION, get_libmtk_selector
+
+    sel = get_libmtk_selector()
+    assert sel is not None
+    assert sel.api_version() == REQUIRED_SELECTOR_API_VERSION
     res = resolve_selector_binary()
     assert res is not None
     assert res.is_file()

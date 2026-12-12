@@ -223,7 +223,7 @@ jobs:
           set -euo pipefail
           python3 -m venv .venv-test
           .venv-test/bin/pip install --upgrade pip pytest
-          .venv-test/bin/pip install --no-index --find-links wheels libmtk_py libmtk_blender_dna
+          .venv-test/bin/pip install --no-index --find-links wheels libmtk_py libmtk_blender_dna libmtk_selector
           echo "SITE_PACKAGES=$(.venv-test/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" >> "$GITHUB_ENV"
 
       - name: Run architectural guardrails & API surface checks

@@ -3,6 +3,10 @@
     "venv": ".venv",
     "pythonVersion": "3.13",
     "typeCheckingMode": "off",
+    "extraPaths": [
+        "..",
+        "dev/lib"
+    ],
     "exclude": [
         "**/.venv",
         "**/__pycache__",

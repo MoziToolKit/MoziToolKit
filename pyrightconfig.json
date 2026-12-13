@@ -1,0 +1,14 @@
+{
+    "venvPath": ".",
+    "venv": ".venv",
+    "pythonVersion": "3.13",
+    "typeCheckingMode": "off",
+    "exclude": [
+        "**/.venv",
+        "**/__pycache__",
+        "**/.ci-cache",
+        "build"
+    ],
+    "reportInvalidTypeForm": "none",
+    "reportMissingModuleSource": "none"
+}

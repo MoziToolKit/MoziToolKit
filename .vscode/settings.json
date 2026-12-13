@@ -1,6 +1,6 @@
 {
     "blender.additionalArguments": [
         "./workfile.blend"
-    ]
-
+    ],
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python"
 }

@@ -53,7 +53,8 @@ REQUIRED_API_VERSION = 13
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 # v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract
-REQUIRED_SELECTOR_API_VERSION = 1
+# v2: added `skin_cache_dir` (local-only cache hit) and optional `enable_animated_textures`
+REQUIRED_SELECTOR_API_VERSION = 2
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent

@@ -215,9 +215,20 @@ class SelectorSession:
                 msg = f"{detail}\n{msg}"
             raise FileNotFoundError(msg)
 
+        skin_cache_dir: Optional[Path] = None
+        try:
+            from .assets import get_cache_dir
+
+            sc = get_cache_dir(None) / "skins"
+            if sc.is_dir():
+                skin_cache_dir = sc
+        except Exception:
+            skin_cache_dir = None
+
         native: sel.SelectorSession = sel.open_session(
             world_dir=self.world_dir,
             cache_path=self.cache_path,
+            skin_cache_dir=skin_cache_dir,
             dimension=self.dimension,
             initial_selection=self.initial_selection,
             window_title=self.window_title,

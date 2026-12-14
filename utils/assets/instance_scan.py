@@ -104,6 +104,7 @@ _IS_UPDATING_INSTANCE: bool = False
 
 _STARTUP_BOOTSTRAP_ATTEMPTS: int = 0
 _MAX_STARTUP_BOOTSTRAP_ATTEMPTS: int = 40
+_RESTART_NOTICE_SHOWN: bool = False
 
 
 def _is_background_mode() -> bool:
@@ -251,9 +252,70 @@ def _apply_scan_results_to_preferences(
         on_complete(_CACHED_DISCOVERED_INSTANCES)
 
 
+def _notify_restart_required_once() -> Optional[float]:
+    """One-shot GUI notice shown after installing/updating native binaries pending restart."""
+    global _RESTART_NOTICE_SHOWN
+    if _RESTART_NOTICE_SHOWN or not _is_addon_registered() or _is_background_mode():
+        return None
+    try:
+        from ...bridge.engine import ENGINE_STATE_RESTART_REQUIRED, get_engine_status
+        from ...i18n import tr
+
+        status = get_engine_status()
+        if status.get("state") != ENGINE_STATE_RESTART_REQUIRED:
+            return None
+
+        wm = getattr(getattr(bpy, "context", None), "window_manager", None)
+        if wm is None or not hasattr(wm, "popup_menu"):
+            return None
+
+        _RESTART_NOTICE_SHOWN = True
+
+        def _draw_popup(self, _context):
+            col = self.layout.column(align=True)
+            col.label(text=tr("MoziToolKit native binaries are installed on disk and pending activation."))
+            col.label(text=tr("Close and reopen Blender to activate the native engine. The add-on remains enabled."))
+
+        wm.popup_menu(
+            _draw_popup,
+            title=tr("MoziToolKit: Restart Blender Required"),
+            icon="FILE_REFRESH",
+        )
+        logger.info("Native engine pending Blender restart: %s", status.get("reason"))
+    except Exception:
+        logger.debug("Failed showing restart-required popup notice", exc_info=True)
+    return None
+
+
+def _schedule_restart_notice_if_needed() -> None:
+    if _RESTART_NOTICE_SHOWN or _is_background_mode() or not _timers_available():
+        return
+    try:
+        from ...bridge.engine import is_restart_required
+
+        if not is_restart_required():
+            return
+        if not bpy.app.timers.is_registered(_notify_restart_required_once):
+            bpy.app.timers.register(_notify_restart_required_once, first_interval=0.15)
+    except Exception:
+        logger.debug("Failed scheduling restart-required popup notice", exc_info=True)
+
+
 def _initialize_prefs_and_scan(prefs: Any) -> None:
     """Hydrate preferences from ConfigManager, push thread budget, and warm instance discovery."""
     is_bg = _is_background_mode()
+    try:
+        from ...bridge.engine import ENGINE_STATE_READY, get_engine_status
+
+        engine_state = get_engine_status().get("state")
+    except Exception:
+        engine_state = None
+
+    if engine_state != ENGINE_STATE_READY:
+        ensure_preferences_initialized(prefs, schedule_probes=False)
+        _schedule_restart_notice_if_needed()
+        return
+
     ensure_preferences_initialized(prefs, schedule_probes=not is_bg)
 
     try:
@@ -290,6 +352,8 @@ def bootstrap_addon_preferences_and_scan() -> None:
     global _STARTUP_BOOTSTRAP_ATTEMPTS
     _STARTUP_BOOTSTRAP_ATTEMPTS = 0
 
+    _schedule_restart_notice_if_needed()
+
     prefs = _safe_get_prefs()
     if prefs is not None:
         _initialize_prefs_and_scan(prefs)
@@ -310,6 +374,11 @@ def cancel_startup_bootstrap() -> None:
     try:
         if bpy.app.timers.is_registered(_deferred_startup_bootstrap):
             bpy.app.timers.unregister(_deferred_startup_bootstrap)
+    except Exception:
+        pass
+    try:
+        if bpy.app.timers.is_registered(_notify_restart_required_once):
+            bpy.app.timers.unregister(_notify_restart_required_once)
     except Exception:
         pass
     try:

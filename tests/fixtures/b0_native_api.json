@@ -11,7 +11,7 @@
     "selector_canonical_surface": true
   },
   "forbidden_hits": [],
-  "generated_at": "2026-12-12T08:20:06.341413+00:00",
+  "generated_at": "2026-12-14T15:17:43.626697+00:00",
   "libmtk_blender_dna": {
     "api_version": 2,
     "functions": [
@@ -28,7 +28,7 @@
     ]
   },
   "libmtk_py": {
-    "api_version": 12,
+    "api_version": 13,
     "mesh_data_methods": [
       "add_attribute_from_buffer",
       "add_string_attribute",
@@ -132,7 +132,7 @@
     ]
   },
   "libmtk_selector": {
-    "api_version": 1,
+    "api_version": 2,
     "symbols": [
       "SelectorSession",
       "api_version",

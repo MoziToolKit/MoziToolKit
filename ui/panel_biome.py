@@ -19,13 +19,27 @@ from ..utils.materials.biome import (
     detect_object_material_mode,
     update_object_biome,
 )
+from ..bridge.engine import has_libmtk
 from ..bridge.mesh.attribute_schema import ATTR_BIOME_TINT_DATA
 from ..utils.mesh.ownership import classify_origin
 from ..bridge.material import get_biome_meta
 from ..i18n import tr
+from .common import draw_native_engine_warning
 
 #: Mesh origins whose tint attributes are baked from real voxel world biomes.
 _WORLD_ORIGINS = {"SAVE", "SYNC_WORLD", "SYNC_SECTION", "VOXEL"}
+
+# Neutral RNA slider registration defaults used only when native libmtk_py is not
+# loaded yet (e.g. Windows first-install RESTART_REQUIRED). Runtime biome tinting
+# always queries Rust SSOT via `get_biome_meta`.
+_RNA_PENDING_DEFAULTS: dict[str, Any] = {
+    "temperature": 0.8,
+    "humidity": 0.4,
+    "grass_linear": (1.0, 1.0, 1.0, 1.0),
+    "foliage_linear": (1.0, 1.0, 1.0, 1.0),
+    "dry_foliage_linear": (1.0, 1.0, 1.0, 1.0),
+    "water_linear": (1.0, 1.0, 1.0, 1.0),
+}
 
 _PLAINS_META: Optional[dict[str, Any]] = None
 
@@ -35,6 +49,12 @@ def _get_plains_meta() -> dict[str, Any]:
     if _PLAINS_META is None:
         _PLAINS_META = get_biome_meta("PLAINS")
     return _PLAINS_META
+
+
+def _get_registration_defaults() -> dict[str, Any]:
+    if has_libmtk():
+        return _get_plains_meta()
+    return _RNA_PENDING_DEFAULTS
 
 
 def _resolve_biome_preset(obj) -> str:
@@ -93,6 +113,9 @@ def _on_custom_param_changed(self, context):
 
 
 def _draw_biome_ui(layout, context, obj: bpy.types.Object):
+    if draw_native_engine_warning(layout, separator=False):
+        return
+
     mode = detect_object_material_mode(obj)
     current_biome = _resolve_biome_preset(obj)
     is_custom = current_biome == "CUSTOM"
@@ -155,7 +178,7 @@ def _draw_biome_ui(layout, context, obj: bpy.types.Object):
     else:
         # Standard Biome Preset Info
         biome_info = get_biome_colors(current_biome)
-        plains_meta = _get_plains_meta()
+        plains_meta = _get_registration_defaults()
         col_info = box.column(align=True)
         row_temp = col_info.row(align=True)
         row_temp.label(text=f"{tr('Temperature')}: {biome_info.get('temperature', plains_meta['temperature']):.2f}")
@@ -252,7 +275,7 @@ def register():
         except ValueError:
             pass
 
-    plains_meta = _get_plains_meta()
+    plains_meta = _get_registration_defaults()
 
     bpy.types.Object.mtk_biome = EnumProperty(
         name="Biome",

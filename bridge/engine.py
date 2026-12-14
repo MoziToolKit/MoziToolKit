@@ -8,6 +8,7 @@ and Release Mode (Blender 4.2+ native extension wheels).
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import json
 import logging
@@ -15,6 +16,16 @@ from pathlib import Path
 import re
 import sys
 from typing import Any, Dict, Optional
+
+from . import engine_lifecycle as _lifecycle
+from .engine_lifecycle import (
+    ENGINE_STATE_ERROR,
+    ENGINE_STATE_READY,
+    ENGINE_STATE_RESTART_REQUIRED,
+    evaluate_engine_lifecycle,
+    has_installed_native_artifact,
+    resolve_expected_native_version,
+)
 
 try:
     import tomllib
@@ -27,8 +38,12 @@ _libmtk: Optional[Any] = None
 _libmtk_dna: Optional[Any] = None
 _libmtk_selector: Optional[Any] = None
 _api_error: Optional[str] = None
+_import_error: Optional[str] = None
+_stale_in_memory: bool = False
 _dna_api_error: Optional[str] = None
 _selector_api_error: Optional[str] = None
+_cached_status_key: Optional[tuple] = None
+_cached_status_value: Optional[Dict[str, Any]] = None
 
 # Integer ABI/API contract expected from libmtk_py. Bump together with
 # `bindings/mtk-py/src/lib.rs::API_VERSION` whenever the Python surface changes
@@ -204,10 +219,15 @@ def _validate_package_version(
 
     if actual_ver != expected_ver:
         disk_ver = _read_installed_wheel_version(dist_name)
-        if disk_ver == expected_ver:
+        if disk_ver == expected_ver or has_installed_native_artifact(
+            root,
+            dist_name,
+            expected_ver,
+            installed_wheel_ver=disk_ver,
+        ):
             return (
                 f"{dist_name} in memory is v{actual_ver}, but this MoziToolKit build "
-                f"requires v{expected_ver} (already extracted on disk). "
+                f"requires v{expected_ver} (already installed on disk). "
                 "Please restart Blender to load the updated native library."
             )
         return (
@@ -219,9 +239,29 @@ def _validate_package_version(
     return None
 
 
+def _is_stale_in_memory_upgrade(dist_name: str, expected_key: str, actual_ver: Optional[str]) -> bool:
+    """Return True when a packaged build has a newer matching wheel on disk than in memory."""
+    build_info, info_err = _read_build_info(_ADDON_ROOT)
+    if info_err is not None or build_info is None:
+        return False
+    expected_ver = resolve_expected_native_version(build_info, expected_key)
+    if not expected_ver:
+        return False
+    if actual_ver is not None and actual_ver == expected_ver:
+        return False
+    disk_ver = _read_installed_wheel_version(dist_name)
+    return has_installed_native_artifact(
+        _ADDON_ROOT,
+        dist_name,
+        expected_ver,
+        installed_wheel_ver=disk_ver,
+    )
+
+
 def _validate_native_api(module: Any) -> bool:
     """Checks the integer native API contract and records an actionable error."""
-    global _api_error
+    global _api_error, _import_error, _stale_in_memory
+    _stale_in_memory = False
     version = getattr(module, "api_version", None)
     if version is None:
         _api_error = (
@@ -236,6 +276,15 @@ def _validate_native_api(module: Any) -> bool:
         _api_error = f"libmtk_py api_version() failed: {exc}"
         return False
     if actual != REQUIRED_API_VERSION:
+        actual_ver = _read_module_version(module)
+        if _is_stale_in_memory_upgrade("libmtk_py", "libmtk_py_version", actual_ver):
+            _stale_in_memory = True
+            _api_error = (
+                f"libmtk_py in memory has incompatible API version {actual} "
+                f"(required {REQUIRED_API_VERSION}), while the updated package is already "
+                "installed on disk. Please restart Blender to load the updated native library."
+            )
+            return False
         _api_error = (
             f"libmtk_py API version {actual} is incompatible with this addon "
             f"(required {REQUIRED_API_VERSION}). Reinstall the matching libmtk_py wheel "
@@ -248,15 +297,25 @@ def _validate_native_api(module: Any) -> bool:
         expected_key="libmtk_py_version",
     )
     if pkg_error is not None:
+        actual_ver = _read_module_version(module)
+        if _is_stale_in_memory_upgrade("libmtk_py", "libmtk_py_version", actual_ver):
+            _stale_in_memory = True
         _api_error = pkg_error
         return False
     _api_error = None
+    _import_error = None
+    _stale_in_memory = False
     return True
 
 
 def get_api_error() -> Optional[str]:
     """Returns the last native API validation error, if any."""
     return _api_error
+
+
+def get_import_error() -> Optional[str]:
+    """Returns the last native module import/OS load error, if any."""
+    return _import_error
 
 
 def _accept_native(module: Any) -> Optional[Any]:
@@ -274,7 +333,7 @@ def _resolve_libmtk() -> Optional[Any]:
     Dynamically resolves libmtk_py module with fallback to development bootstrap.
     Safe across development mode, release extension wheels, and headless unit tests.
     """
-    global _libmtk
+    global _libmtk, _import_error
 
     # 0. Return cached reference if already resolved
     if _libmtk is not None:
@@ -285,26 +344,94 @@ def _resolve_libmtk() -> Optional[Any]:
         return _accept_native(sys.modules["libmtk_py"])
 
     # 2. Try standard import (works in release wheel, or if dev/lib already in sys.path)
+    load_exc: Optional[BaseException] = None
     try:
         import libmtk_py
         accepted = _accept_native(libmtk_py)
         if accepted is not None:
             return accepted
-    except ImportError:
-        pass
+    except (ImportError, OSError):
+        # Blender's `_extension_sync_wheels` appends site-packages without calling
+        # `importlib.invalidate_caches()`; retry once with fresh finder caches.
+        importlib.invalidate_caches()
+        try:
+            import libmtk_py
+            accepted = _accept_native(libmtk_py)
+            if accepted is not None:
+                return accepted
+        except (ImportError, OSError) as retry_exc:
+            load_exc = retry_exc
 
     # 3. Try development environment bootstrap (dev/loader.py) if in dev mode
     try:
         from ..dev import loader
         if loader.setup_dev_environment():
+            importlib.invalidate_caches()
             import libmtk_py
             accepted = _accept_native(libmtk_py)
             if accepted is not None:
                 return accepted
-    except (ImportError, ValueError, AttributeError):
+    except (ImportError, OSError, ValueError, AttributeError):
         pass
 
+    if load_exc is not None:
+        _import_error = f"{type(load_exc).__name__}: {load_exc}"
+
     return None
+
+
+def get_engine_status() -> Dict[str, Any]:
+    """Evaluate and return the native engine lifecycle state machine report.
+
+    States:
+    - ``READY``: Native ``libmtk_py`` loaded and validated.
+    - ``RESTART_REQUIRED``: Packaged binaries are installed on disk, but the active
+      Blender process must restart to activate/replace them.
+    - ``ERROR``: Hard failure not resolved by restarting Blender.
+    """
+    global _cached_status_key, _cached_status_value
+
+    mtk = get_libmtk()
+    build_info, build_info_err = _read_build_info(_ADDON_ROOT)
+    installed_ver = None if mtk is not None else _read_installed_wheel_version("libmtk_py")
+
+    cache_key = (
+        mtk is not None,
+        str(_ADDON_ROOT),
+        str(_lifecycle._STATE_DIR_OVERRIDE) if _lifecycle._STATE_DIR_OVERRIDE else "",
+        _lifecycle.PROCESS_SESSION_ID,
+        _api_error,
+        _import_error,
+        _stale_in_memory,
+        build_info_err,
+        (
+            (build_info.get("addon_version"), build_info.get("libmtk_py_version"))
+            if isinstance(build_info, dict)
+            else None
+        ),
+        installed_ver,
+    )
+    if _cached_status_key == cache_key and _cached_status_value is not None:
+        return dict(_cached_status_value)
+
+    status = evaluate_engine_lifecycle(
+        is_loaded=mtk is not None,
+        addon_root=_ADDON_ROOT,
+        build_info=build_info,
+        build_info_err=build_info_err,
+        api_error=_api_error,
+        import_error=_import_error,
+        stale_in_memory=_stale_in_memory,
+        installed_wheel_ver=installed_ver,
+    )
+    _cached_status_key = cache_key
+    _cached_status_value = dict(status)
+    return status
+
+
+def is_restart_required() -> bool:
+    """Return True when the native engine is installed on disk and pending a Blender restart."""
+    return get_engine_status()["state"] == ENGINE_STATE_RESTART_REQUIRED
 
 
 def get_libmtk() -> Optional[Any]:
@@ -367,13 +494,18 @@ def get_libmtk_dna() -> Optional[Any]:
 
     try:
         import libmtk_blender_dna
-    except ImportError:
+    except (ImportError, OSError):
+        importlib.invalidate_caches()
         try:
-            from ..dev import loader
-            loader.setup_dev_environment()
             import libmtk_blender_dna
-        except (ImportError, ValueError, AttributeError):
-            return None
+        except (ImportError, OSError):
+            try:
+                from ..dev import loader
+                loader.setup_dev_environment()
+                importlib.invalidate_caches()
+                import libmtk_blender_dna
+            except (ImportError, OSError, ValueError, AttributeError):
+                return None
 
     if not _validate_dna_api(libmtk_blender_dna):
         logger.warning("Standalone Blender DNA adapter disabled: %s", _dna_api_error)
@@ -433,13 +565,18 @@ def get_libmtk_selector() -> Optional[Any]:
 
     try:
         import libmtk_selector
-    except ImportError:
+    except (ImportError, OSError):
+        importlib.invalidate_caches()
         try:
-            from ..dev import loader
-            loader.setup_dev_environment()
             import libmtk_selector
-        except (ImportError, ValueError, AttributeError):
-            return None
+        except (ImportError, OSError):
+            try:
+                from ..dev import loader
+                loader.setup_dev_environment()
+                importlib.invalidate_caches()
+                import libmtk_selector
+            except (ImportError, OSError, ValueError, AttributeError):
+                return None
 
     if not _validate_selector_api(libmtk_selector):
         logger.warning("Standalone 3D selector wheel disabled: %s", _selector_api_error)
@@ -462,18 +599,19 @@ def has_libmtk_selector() -> bool:
 def require_libmtk(feature: str = "") -> Any:
     """
     Returns the native libmtk_py module, or raises a descriptive RuntimeError.
-    Provides actionable guidance depending on dev vs release mode.
+    Provides actionable guidance depending on lifecycle state and dev vs release mode.
     """
     mtk = get_libmtk()
     if mtk is None:
         feat_msg = f" for '{feature}'" if feature else ""
-        is_dev = False
-        try:
-            from ..dev import loader  # noqa: F401
-            is_dev = True
-        except (ImportError, ValueError):
-            pass
+        status = get_engine_status()
+        if status["state"] == ENGINE_STATE_RESTART_REQUIRED:
+            raise RuntimeError(
+                f"MoziToolKit native engine requires a Blender restart{feat_msg}.\n"
+                f"{status['reason']}"
+            )
 
+        is_dev = (_ADDON_ROOT / "dev").is_dir()
         if is_dev:
             hint = (
                 "Development Mode: Rust core binary (.so / .pyd) is missing or uncompiled.\n"
@@ -482,11 +620,12 @@ def require_libmtk(feature: str = "") -> Any:
             )
         else:
             hint = (
-                "Release Mode: The libmtk_py native extension wheel is missing or incompatible.\n"
+                "Release Mode: The libmtk_py native extension wheel is missing or failed to load.\n"
                 "Please verify platform compatibility or reinstall the release extension package."
             )
-        if _api_error:
-            hint = f"{_api_error}\n{hint}"
+        detail = _api_error or status.get("reason") or _import_error
+        if detail:
+            hint = f"{detail}\n{hint}"
 
         raise RuntimeError(
             f"Native libmtk_py engine is not available{feat_msg}.\n{hint}"
@@ -500,12 +639,16 @@ def get_engine_info() -> Dict[str, Any]:
     Compatible with both development mode and release mode.
     """
     mtk = get_libmtk()
+    status = get_engine_status()
     dna = get_libmtk_dna()
     sel = get_libmtk_selector()
     build_info, build_info_err = _read_build_info()
     sel_bin = sel.binary_path() if sel is not None else None
     info = {
         "available": mtk is not None,
+        "state": status["state"],
+        "requires_restart": status["requires_restart"],
+        "status_reason": status["reason"],
         "mode": "Not Found",
         "path": "None",
         "version": "Unknown",
@@ -533,6 +676,7 @@ def get_engine_info() -> Dict[str, Any]:
             else _read_manifest_version(_ADDON_ROOT)
         ),
         "api_error": _api_error or build_info_err,
+        "import_error": _import_error,
         "dna_api_error": _dna_api_error,
         "selector_api_error": _selector_api_error,
     }

@@ -264,6 +264,10 @@ def _get_biome_enum_items():
         ("CUSTOM", "Custom", "Custom Biome (Temperature / Humidity & Color Overrides)"),
     ]
     if not has_libmtk():
+        # Preserve the default "PLAINS" enum identifier so Blender RNA registration
+        # (MOZI_AddonPreferences / MOZI_OT_set_object_biome) succeeds cleanly while
+        # the native engine is pending a Blender restart.
+        items.append(("PLAINS", "Plains", "Plains Biome (requires native engine)"))
         return items
     biomes = get_all_biomes()
     return items + [(b["id"].upper(), b["name"], f"{b['name']} Biome ({b['temperature']} / {b['humidity']})") for b in biomes]

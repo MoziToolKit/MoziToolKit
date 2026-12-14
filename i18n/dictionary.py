@@ -1221,6 +1221,17 @@ translations_dict = {
         ('*', 'Failed to precompile assets before launching 3D Selector.'): '启动 3D 选区器前预编译资产失败。',
         ('*', 'Local save folder not found; please relink the save folder.'): '未找到本地存档目录，请先重新关联存档文件夹。',
         ('*', 'No valid Minecraft Save container selected.'): '未选中有效的 Minecraft 存档容器。',
+
+        # --- Native Engine Lifecycle & Restart Guidance ---
+        ('*', 'Restart Blender Required'): '需要重启 Blender',
+        ('*', 'MoziToolKit: Restart Blender Required'): 'MoziToolKit：需要重启 Blender',
+        ('*', 'MoziToolKit native binaries are installed on disk and pending activation.'): 'MoziToolKit 原生二进制库已安装到磁盘，正在等待激活。',
+        ('*', 'Close and reopen Blender to activate the native engine. The add-on remains enabled.'): '请关闭并重新打开 Blender 以激活原生引擎（插件将保持启用状态，无需重新勾选）。',
+        ('*', 'Native Engine Unavailable'): '原生引擎不可用',
+        ('*', 'Native engine (libmtk_py) failed to load.'): '原生引擎 (libmtk_py) 加载失败。',
+        ('*', 'MoziToolKit native engine is installed. Please restart Blender to activate.'): 'MoziToolKit 原生引擎已安装，请重启 Blender 以完成激活。',
+        ('*', 'Cache Status: Pending Blender restart'): '缓存状态：等待重启 Blender 以激活原生引擎',
+        ('*', 'Cache Status: Native engine unavailable'): '缓存状态：原生引擎不可用',
     }
 }
 

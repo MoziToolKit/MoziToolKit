@@ -12,9 +12,14 @@ from .debug import (
     load_debug_world_storage,
 )
 from .engine import (
+    ENGINE_STATE_ERROR,
+    ENGINE_STATE_READY,
+    ENGINE_STATE_RESTART_REQUIRED,
     get_engine_info,
+    get_engine_status,
     get_libmtk,
     has_libmtk,
+    is_restart_required,
     require_libmtk,
 )
 from .assets import (
@@ -115,9 +120,14 @@ from .world import (
 
 __all__ = [
     # Engine
+    "ENGINE_STATE_ERROR",
+    "ENGINE_STATE_READY",
+    "ENGINE_STATE_RESTART_REQUIRED",
     "get_engine_info",
+    "get_engine_status",
     "get_libmtk",
     "has_libmtk",
+    "is_restart_required",
     "require_libmtk",
     # Assets (Precompile & Cache Read)
     "get_configured_pack_paths",

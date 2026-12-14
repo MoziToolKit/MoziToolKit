@@ -8,6 +8,7 @@ from __future__ import annotations
 import bpy
 from bpy.props import BoolProperty, EnumProperty
 
+from ..bridge.engine import ENGINE_STATE_READY, get_engine_status
 from ..utils.materials.biome import (
     BIOME_ENUM_ITEMS,
     is_mtk_object,
@@ -36,6 +37,11 @@ class MOZI_OT_set_object_biome(bpy.types.Operator):
     )
 
     def execute(self, context):
+        status = get_engine_status()
+        if status.get("state") != ENGINE_STATE_READY:
+            self.report({"WARNING"}, status.get("reason") or "Native engine (libmtk) is not loaded.")
+            return {"CANCELLED"}
+
         target_objs = (
             resolve_biome_targets(getattr(context, "selected_objects", []))
             if self.apply_to_selected

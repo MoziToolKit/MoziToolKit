@@ -345,3 +345,294 @@ class TestThreadPolicy:
         workers = apply_thread_count(AutoPrefs())
         assert mtk.threading_info()["override"] == 0
         assert workers == max(1, mtk.threading_info()["available"] - 2)
+
+
+class TestEngineLifecycleStateMachine:
+    """Verifies the READY / RESTART_REQUIRED / ERROR lifecycle state machine and safe registration."""
+
+    def _make_packaged_root(self, tmp_path, *, addon_ver="2.0.0-beta.2", wheel_ver="2.0.0b2", wheel_name=None):
+        import json
+
+        (tmp_path / "blender_manifest.toml").write_text(
+            f'id = "mozitoolkit"\nversion = "{addon_ver}"\n',
+            encoding="utf-8",
+        )
+        build_info = {
+            "schema_version": 1,
+            "channel": "beta",
+            "addon_version": addon_ver,
+            "libmtk_py_version": wheel_ver,
+            "libmtk_blender_dna_version": wheel_ver,
+            "libmtk_selector_version": wheel_ver,
+        }
+        (tmp_path / "build_info.json").write_text(json.dumps(build_info), encoding="utf-8")
+        if wheel_name:
+            wheels_dir = tmp_path / "wheels"
+            wheels_dir.mkdir(exist_ok=True)
+            (wheels_dir / wheel_name).write_bytes(b"")
+        return build_info
+
+    def test_first_install_windows_restart_then_ready(self, tmp_path):
+        from MoziToolKit.bridge.engine_lifecycle import (
+            ENGINE_STATE_READY,
+            ENGINE_STATE_RESTART_REQUIRED,
+            LIFECYCLE_STATE_FILENAME,
+            evaluate_engine_lifecycle,
+        )
+
+        addon_root = tmp_path / "addon"
+        addon_root.mkdir()
+        state_dir = tmp_path / "user_state"
+        build_info = self._make_packaged_root(
+            addon_root,
+            wheel_name="libmtk_py-2.0.0b2-cp311-abi3-win_amd64.whl",
+        )
+
+        # First Blender session: DLL cannot be hot-loaded yet -> RESTART_REQUIRED
+        res1 = evaluate_engine_lifecycle(
+            is_loaded=False,
+            addon_root=addon_root,
+            build_info=build_info,
+            build_info_err=None,
+            api_error=None,
+            import_error="ImportError: DLL load failed while importing libmtk_py",
+            stale_in_memory=False,
+            session_id="session-install-1",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res1["state"] == ENGINE_STATE_RESTART_REQUIRED
+        assert res1["requires_restart"] is True
+        assert res1["artifact_installed"] is True
+        assert (state_dir / LIFECYCLE_STATE_FILENAME).is_file()
+
+        # Repeated checks in the same session stay RESTART_REQUIRED
+        res1_again = evaluate_engine_lifecycle(
+            is_loaded=False,
+            addon_root=addon_root,
+            build_info=build_info,
+            build_info_err=None,
+            api_error=None,
+            import_error="ImportError: DLL load failed while importing libmtk_py",
+            stale_in_memory=False,
+            session_id="session-install-1",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res1_again["state"] == ENGINE_STATE_RESTART_REQUIRED
+
+        # After restarting Blender (new session), libmtk_py loads -> READY and marker cleared
+        res2 = evaluate_engine_lifecycle(
+            is_loaded=True,
+            addon_root=addon_root,
+            build_info=build_info,
+            build_info_err=None,
+            api_error=None,
+            import_error=None,
+            stale_in_memory=False,
+            session_id="session-restart-2",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res2["state"] == ENGINE_STATE_READY
+        assert res2["requires_restart"] is False
+        assert not (state_dir / LIFECYCLE_STATE_FILENAME).exists()
+
+    def test_persistent_failure_after_restart_escalates_to_error(self, tmp_path):
+        from MoziToolKit.bridge.engine_lifecycle import (
+            ENGINE_STATE_ERROR,
+            ENGINE_STATE_RESTART_REQUIRED,
+            evaluate_engine_lifecycle,
+        )
+
+        addon_root = tmp_path / "addon"
+        addon_root.mkdir()
+        state_dir = tmp_path / "user_state"
+        build_info = self._make_packaged_root(
+            addon_root,
+            wheel_name="libmtk_py-2.0.0b2-cp311-abi3-win_amd64.whl",
+        )
+
+        # Session 1 -> RESTART_REQUIRED
+        res1 = evaluate_engine_lifecycle(
+            is_loaded=False,
+            addon_root=addon_root,
+            build_info=build_info,
+            build_info_err=None,
+            api_error=None,
+            import_error="OSError: [WinError 126] The specified module could not be found",
+            stale_in_memory=False,
+            session_id="session-1",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res1["state"] == ENGINE_STATE_RESTART_REQUIRED
+
+        # Session 2 (post-restart) still fails -> escalates to ERROR (no infinite restart loop)
+        res2 = evaluate_engine_lifecycle(
+            is_loaded=False,
+            addon_root=addon_root,
+            build_info=build_info,
+            build_info_err=None,
+            api_error=None,
+            import_error="OSError: [WinError 126] The specified module could not be found",
+            stale_in_memory=False,
+            session_id="session-2",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res2["state"] == ENGINE_STATE_ERROR
+        assert res2["requires_restart"] is False
+        assert "WinError 126" in res2["reason"]
+
+        # Upgrading to a newer build resets the pending cycle cleanly
+        build_info_next = self._make_packaged_root(
+            addon_root,
+            addon_ver="2.0.0-beta.3",
+            wheel_ver="2.0.0b3",
+            wheel_name="libmtk_py-2.0.0b3-cp311-abi3-win_amd64.whl",
+        )
+        res3 = evaluate_engine_lifecycle(
+            is_loaded=False,
+            addon_root=addon_root,
+            build_info=build_info_next,
+            build_info_err=None,
+            api_error=None,
+            import_error="ImportError: DLL load failed",
+            stale_in_memory=False,
+            session_id="session-2",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res3["state"] == ENGINE_STATE_RESTART_REQUIRED
+
+    def test_missing_platform_wheel_is_immediate_error(self, tmp_path):
+        from MoziToolKit.bridge.engine_lifecycle import (
+            ENGINE_STATE_ERROR,
+            evaluate_engine_lifecycle,
+        )
+
+        addon_root = tmp_path / "addon"
+        addon_root.mkdir()
+        state_dir = tmp_path / "user_state"
+        build_info = self._make_packaged_root(
+            addon_root,
+            wheel_name="libmtk_py-2.0.0b2-cp311-abi3-macosx_11_0_arm64.whl",
+        )
+
+        res = evaluate_engine_lifecycle(
+            is_loaded=False,
+            addon_root=addon_root,
+            build_info=build_info,
+            build_info_err=None,
+            api_error=None,
+            import_error="ModuleNotFoundError: No module named 'libmtk_py'",
+            stale_in_memory=False,
+            session_id="session-1",
+            state_dir=state_dir,
+            sys_platform="win32",
+            machine="AMD64",
+        )
+        assert res["state"] == ENGINE_STATE_ERROR
+        assert res["artifact_installed"] is False
+
+    def test_stale_in_memory_abi_upgrade_reports_restart_required(self, tmp_path, monkeypatch):
+        from MoziToolKit.bridge import engine, engine_lifecycle
+
+        addon_root = tmp_path / "addon"
+        addon_root.mkdir()
+        state_dir = tmp_path / "user_state"
+        self._make_packaged_root(addon_root)
+
+        monkeypatch.setattr(engine, "_ADDON_ROOT", addon_root)
+        monkeypatch.setattr(engine_lifecycle, "_STATE_DIR_OVERRIDE", state_dir)
+        monkeypatch.setattr(engine, "_libmtk", None)
+        monkeypatch.setattr(engine, "_api_error", None)
+        monkeypatch.setattr(engine, "_import_error", None)
+        monkeypatch.setattr(engine, "_stale_in_memory", False)
+        monkeypatch.setattr(engine, "_cached_status_key", None)
+        monkeypatch.setattr(engine, "_cached_status_value", None)
+        monkeypatch.setattr(
+            engine,
+            "_read_installed_wheel_version",
+            lambda dist: "2.0.0b2" if dist == "libmtk_py" else None,
+        )
+
+        class OldAbiModule:
+            @staticmethod
+            def api_version():
+                return engine.REQUIRED_API_VERSION - 1
+
+            @staticmethod
+            def version():
+                return "2.0.0b1"
+
+        assert engine._validate_native_api(OldAbiModule()) is False
+        assert "restart Blender" in (engine.get_api_error() or "")
+        assert engine._stale_in_memory is True
+
+        # Ensure get_engine_status() and require_libmtk() report RESTART_REQUIRED
+        monkeypatch.setattr(engine, "get_libmtk", lambda: None)
+        status = engine.get_engine_status()
+        assert status["state"] == engine.ENGINE_STATE_RESTART_REQUIRED
+        assert engine.is_restart_required() is True
+
+        with pytest.raises(RuntimeError, match="restart"):
+            engine.require_libmtk("world_meshing")
+
+    def test_biome_registration_and_guards_succeed_without_native(self, monkeypatch):
+        """When native libmtk_py is not loaded yet, addon registration must NOT raise."""
+        import bpy
+        from MoziToolKit.bridge import engine
+        from MoziToolKit.ui import panel_biome
+        from MoziToolKit.utils.assets import guard_eval
+        from MoziToolKit.utils.materials.biome import biome as biome_mod
+        from MoziToolKit.utils.diagnostics import collect_diagnostics_report
+
+        # 1. BIOME_ENUM_ITEMS keeps the "PLAINS" default so EnumProperty registration succeeds
+        monkeypatch.setattr(biome_mod, "has_libmtk", lambda: False)
+        fallback_items = biome_mod._get_biome_enum_items()
+        ids = [item[0] for item in fallback_items]
+        assert "WORLD" in ids
+        assert "CUSTOM" in ids
+        assert "PLAINS" in ids
+
+        # 2. panel_biome.register() must succeed cleanly without invoking require_libmtk()
+        monkeypatch.setattr(panel_biome, "has_libmtk", lambda: False)
+        monkeypatch.setattr(panel_biome, "_PLAINS_META", None)
+        panel_biome.unregister()
+        try:
+            panel_biome.register()
+            assert hasattr(bpy.types.Object, "mtk_biome")
+            assert hasattr(bpy.types.Object, "mtk_biome_temp")
+        finally:
+            # Restore normal registration state with native loaded
+            monkeypatch.setattr(panel_biome, "has_libmtk", lambda: True)
+            panel_biome.unregister()
+            panel_biome.register()
+
+        # 3. Asset pipeline guard surfaces clear restart message in RESTART_REQUIRED state
+        monkeypatch.setattr(guard_eval, "has_libmtk", lambda: False)
+        monkeypatch.setattr(
+            guard_eval,
+            "get_engine_status",
+            lambda: {
+                "state": engine.ENGINE_STATE_RESTART_REQUIRED,
+                "requires_restart": True,
+                "reason": "Restart Blender",
+            },
+        )
+        can_run, reason = guard_eval.can_execute_asset_pipeline(None)
+        assert can_run is False
+        assert "restart" in reason.lower() or "重启" in reason
+
+        # 4. Diagnostics report includes lifecycle state
+        report = collect_diagnostics_report()
+        assert "Engine State:" in report
+        assert "Import Error:" in report

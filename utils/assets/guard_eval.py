@@ -10,7 +10,11 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from ...bridge.engine import has_libmtk
+from ...bridge.engine import (
+    ENGINE_STATE_RESTART_REQUIRED,
+    get_engine_status,
+    has_libmtk,
+)
 from ...i18n import tr
 from ...utils.system import get_prefs
 from ...bridge.assets.cache import get_cache_dir
@@ -107,6 +111,12 @@ def _get_pack_signature(prefs=None) -> tuple:
 
 
 
+def _native_unavailable_message() -> str:
+    if get_engine_status().get("state") == ENGINE_STATE_RESTART_REQUIRED:
+        return tr("MoziToolKit native engine is installed. Please restart Blender to activate.")
+    return tr("Native engine (libmtk) is not loaded.")
+
+
 def can_execute_asset_pipeline(prefs=None, check_status_fn=None) -> Tuple[bool, str]:
     """
     Evaluates whether the asset pipeline (meshing, material replacement, precompilation) can be executed.
@@ -114,11 +124,11 @@ def can_execute_asset_pipeline(prefs=None, check_status_fn=None) -> Tuple[bool, 
     When False, reason_message provides a clear, user-facing explanation suitable for UI tooltips or reports.
     """
     if not has_libmtk():
-        return False, tr("Native engine (libmtk) is not loaded.")
+        return False, _native_unavailable_message()
     if not has_valid_vanilla_pack(prefs):
         status = check_status_fn(prefs) if check_status_fn else "NO_VANILLA"
         if status == "NO_NATIVE":
-            return False, tr("Native engine (libmtk) is not loaded.")
+            return False, _native_unavailable_message()
         if status == "NO_PACKS":
             return False, tr("No Minecraft resource packs configured. Please configure a Vanilla Client JAR in Preferences.")
         return False, tr("A Minecraft Vanilla Client JAR is required. Resource packs and mods cannot be used without a vanilla base pack.")

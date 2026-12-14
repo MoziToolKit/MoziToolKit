@@ -396,9 +396,12 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         from ..utils.assets.instance_scan import ensure_preferences_initialized
+        from .common import draw_native_engine_warning
+
         ensure_preferences_initialized(self, schedule_probes=True)
 
         layout = self.layout
+        draw_native_engine_warning(layout, show_diagnostics=True, separator=True)
 
         cat_row = layout.row(align=True)
         cat_row.prop(self, "category_tab", expand=True)

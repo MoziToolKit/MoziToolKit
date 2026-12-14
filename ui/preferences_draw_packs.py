@@ -132,6 +132,14 @@ def draw_resource_packs_tab(prefs: Any, layout: Any, context: Any) -> None:
     elif status == "NO_VANILLA":
         st_row.alert = True
         st_row.label(text=tr("Cache Status: Disabled (Minecraft Vanilla Client JAR required)"), icon="ERROR")
+    elif status == "NO_NATIVE":
+        from ..bridge.engine import is_restart_required
+
+        st_row.alert = True
+        if is_restart_required():
+            st_row.label(text=tr("Cache Status: Pending Blender restart"), icon="FILE_REFRESH")
+        else:
+            st_row.label(text=tr("Cache Status: Native engine unavailable"), icon="ERROR")
     else:
         st_row.label(text=tr("Cache Status: No resource packs configured"), icon="INFO")
 

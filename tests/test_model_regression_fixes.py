@@ -144,14 +144,22 @@ class TestModelRegressionFixes(unittest.TestCase):
             "rotation=0 and rotation=8 must produce rotated skull vertices",
         )
 
-        # Dragon head (4 internal contact faces between horns/nostrils and base are deduplicated: 42 - 4 = 38)
+        # Dragon head: lossless baked model preserves 42 raw faces; DCC coplanar deduplication
+        # removes 4 internal contact faces between horns/nostrils and base (42 - 4 = 38).
+        dragon_raw = self.db.get_mesh("minecraft:dragon_head[rotation=0]", False, False, False)
+        self.assertIsNotNone(dragon_raw)
+        self.assertEqual(dragon_raw[0].face_count, 42, "Lossless dragon head model has 42 raw faces")
         dragon = self.db.get_mesh("minecraft:dragon_head[rotation=0]", False)
         self.assertIsNotNone(dragon)
         mesh_d, tex_d = dragon
         self.assertEqual(mesh_d.face_count, 38, "Dragon head model has 38 faces after deduplicating 4 internal contact faces")
         self.assertIn("minecraft:entity/enderdragon/dragon", tex_d)
 
-        # Piglin head (5 internal contact faces between tusks/snout and head are deduplicated; rotated ears preserve all faces: 36 - 5 = 31)
+        # Piglin head: lossless baked model has 36 faces; DCC coplanar deduplication removes 5
+        # internal contact faces between tusks/snout and head while preserving rotated ears (36 - 5 = 31).
+        piglin_raw = self.db.get_mesh("minecraft:piglin_head[rotation=0]", False, False, False)
+        self.assertIsNotNone(piglin_raw)
+        self.assertEqual(piglin_raw[0].face_count, 36, "Lossless piglin head model has 36 raw faces")
         piglin = self.db.get_mesh("minecraft:piglin_head[rotation=0]", False)
         self.assertIsNotNone(piglin)
         mesh_p, tex_p = piglin

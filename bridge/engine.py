@@ -47,7 +47,9 @@ _selector_api_error: Optional[str] = None
 # v11: added `prune_cache_dir` and `max_cache_size_mb` LRU cache capacity enforcement on
 #      `precompile_all_assets`.
 # v12: added `get_dynamic_entity_slots()` on `VoxelWorld` and `LiveSyncSession`.
-REQUIRED_API_VERSION = 12
+# v13: added `MesherConfig.deduplicate_coplanar_faces` (default True for DCC hosts) after
+#      moving coplanar/zero-thickness face deduplication from prebake to meshing time.
+REQUIRED_API_VERSION = 13
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 # v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract

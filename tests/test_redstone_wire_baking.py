@@ -86,21 +86,32 @@ class TestRedstoneWireBakingAndAddressing(unittest.TestCase):
         self.assertEqual(info_legacy_off.get("hardcoded_hex"), "#4B0000")
 
     def test_redstone_wire_builtin_fallback_baking(self):
-        """Redstone wire models must bake correctly from resource pack assets with hardcoded tints."""
+        """Redstone wire models bake lossless double-sided planes and dedup cleanly when enabled."""
         if self.stack.get_pack_count() == 0:
             raise unittest.SkipTest("No resource pack available for redstone wire")
 
         # 1. Straight line along Z (off state)
-        mesh_z, tex_z = self.baker.bake_blockstate(
+        #    Lossless (clip_hidden=False) preserves both up/down faces of each zero-thickness arm;
+        #    meshing-time dedup (clip_hidden=True) collapses redundant down back faces to 2 faces.
+        mesh_z_raw, _ = self.baker.bake_blockstate(
             self.stack, "minecraft:redstone_wire[north=side,south=side,power=0]", False
         )
+        self.assertIsNotNone(mesh_z_raw)
+        self.assertEqual(
+            mesh_z_raw.face_count,
+            4,
+            "Lossless straight line must keep 4 faces (north/south up + down)",
+        )
+        mesh_z, tex_z = self.baker.bake_blockstate(
+            self.stack, "minecraft:redstone_wire[north=side,south=side,power=0]", True
+        )
         self.assertIsNotNone(mesh_z)
-        self.assertEqual(mesh_z.face_count, 2, "Straight line must have 2 faces (north arm + south arm)")
+        self.assertEqual(mesh_z.face_count, 2, "Deduplicated straight line must have 2 faces (north arm + south arm)")
         self.assertNotIn("mtk_emission", mesh_z.attribute_names())
 
         # 2. Power 15 with vertical wall wire (north=up, south=side)
         mesh_up, tex_up = self.baker.bake_blockstate(
-            self.stack, "minecraft:redstone_wire[north=up,power=15,south=side]", False
+            self.stack, "minecraft:redstone_wire[north=up,power=15,south=side]", True
         )
         self.assertIsNotNone(mesh_up)
         self.assertGreater(mesh_up.face_count, 0)
@@ -108,34 +119,59 @@ class TestRedstoneWireBakingAndAddressing(unittest.TestCase):
         self.assertNotIn("mtk_emission", mesh_up.attribute_names())
 
         # 3. Intermediate power 8 dot wire
-        mesh_dot, tex_dot = self.baker.bake_blockstate(
+        mesh_dot_raw, _ = self.baker.bake_blockstate(
             self.stack, "minecraft:redstone_wire[east=none,north=none,power=8,south=none,west=none]", False
         )
+        self.assertIsNotNone(mesh_dot_raw)
+        self.assertEqual(mesh_dot_raw.face_count, 2, "Lossless isolated dot wire must keep 2 faces (up + down)")
+        mesh_dot, tex_dot = self.baker.bake_blockstate(
+            self.stack, "minecraft:redstone_wire[east=none,north=none,power=8,south=none,west=none]", True
+        )
         self.assertIsNotNone(mesh_dot)
-        self.assertEqual(mesh_dot.face_count, 1, "Isolated dot wire must have 1 face")
+        self.assertEqual(mesh_dot.face_count, 1, "Deduplicated isolated dot wire must have 1 face")
         self.assertNotIn("mtk_emission", mesh_dot.attribute_names())
 
     def test_redstone_wire_directional_geometry(self):
-        """Corner and cross wires must generate appropriate geometry faces."""
+        """Corner and cross wires must preserve lossless planes and dedup cleanly at meshing time."""
         if self.stack.get_pack_count() == 0:
             raise unittest.SkipTest("No resource pack available for redstone wire")
 
         # Corner wire (north=side, east=side): dot + north arm + east arm
-        mesh_corner, tex_corner = self.baker.bake_blockstate(
+        mesh_corner_raw, _ = self.baker.bake_blockstate(
             self.stack, "minecraft:redstone_wire[north=side,east=side,power=15]", False
         )
+        self.assertIsNotNone(mesh_corner_raw)
+        self.assertEqual(
+            mesh_corner_raw.face_count,
+            6,
+            "Lossless corner wire must keep 6 faces (dot + 2 arms, up + down)",
+        )
+        mesh_corner, tex_corner = self.baker.bake_blockstate(
+            self.stack, "minecraft:redstone_wire[north=side,east=side,power=15]", True
+        )
         self.assertIsNotNone(mesh_corner)
-        self.assertEqual(mesh_corner.face_count, 3, "Corner wire must have 3 faces (dot + 2 arms)")
+        self.assertEqual(mesh_corner.face_count, 3, "Deduplicated corner wire must have 3 faces (dot + 2 arms)")
         self.assertTrue(any("redstone_dust_dot" in t for t in tex_corner))
 
         # Four-way cross wire: dot + all 4 arms
-        mesh_cross, tex_cross = self.baker.bake_blockstate(
+        mesh_cross_raw, _ = self.baker.bake_blockstate(
             self.stack,
             "minecraft:redstone_wire[north=side,south=side,east=side,west=side,power=15]",
             False,
         )
+        self.assertIsNotNone(mesh_cross_raw)
+        self.assertEqual(
+            mesh_cross_raw.face_count,
+            10,
+            "Lossless cross wire must keep 10 faces (dot + 4 arms, up + down)",
+        )
+        mesh_cross, tex_cross = self.baker.bake_blockstate(
+            self.stack,
+            "minecraft:redstone_wire[north=side,south=side,east=side,west=side,power=15]",
+            True,
+        )
         self.assertIsNotNone(mesh_cross)
-        self.assertEqual(mesh_cross.face_count, 5, "Cross wire must have 5 faces (dot + 4 arms)")
+        self.assertEqual(mesh_cross.face_count, 5, "Deduplicated cross wire must have 5 faces (dot + 4 arms)")
         self.assertTrue(any("redstone_dust_dot" in t for t in tex_cross))
 
 

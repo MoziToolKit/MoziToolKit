@@ -87,11 +87,14 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
         import bpy
 
         from ...bridge.config_validation import sanitize_dimension, sanitize_int_vec3_property
+        from ...bridge.meshing_options import parse_region_chunks, resolve_meshing_options
+        from ...utils.system.dependencies import get_prefs
         from ...utils.system.save_registry import get_save_registry
         from .properties import get_save_properties
 
         resolved_world = Path(world_dir).resolve()
         registry = get_save_registry()
+        prefs = get_prefs(getattr(bpy, "context", None))
 
         for obj in bpy.data.objects:
             if not is_save_root_container(obj):
@@ -122,6 +125,15 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
                     "mtk_max_coord", obj.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64)
                 )
 
+            meshing_props = getattr(obj, "mozi_meshing", None)
+            if meshing_props is not None and not getattr(meshing_props, "is_initialized", False):
+                meshing_props = None
+            resolved_opts = resolve_meshing_options(props=meshing_props, obj=obj, prefs=prefs)
+            selector_opts = dict(resolved_opts)
+            selector_opts["region_chunks"] = parse_region_chunks(
+                resolved_opts.get("region_chunks", "4"), default=4
+            )
+
             targets.append(
                 {
                     "id": save_uuid,
@@ -129,6 +141,7 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
                     "dimension": dim,
                     "min": [int(min_b[0]), int(min_b[1]), int(min_b[2])],
                     "max": [int(max_b[0]), int(max_b[1]), int(max_b[2])],
+                    "meshing_options": selector_opts,
                 }
             )
     except Exception as exc:
@@ -142,26 +155,51 @@ def build_save_selector_apply_handler(
     *,
     world_dir: Path,
     import_opts: Optional[Dict[str, Any]] = None,
-) -> Callable[[Optional[str], str, Tuple[int, int, int], Tuple[int, int, int], bool], str]:
+) -> Callable[
+    [
+        Optional[str],
+        str,
+        Tuple[int, int, int],
+        Tuple[int, int, int],
+        Dict[str, Any],
+        bool,
+    ],
+    str,
+]:
     """Builds the unified `on_apply` callback shared by `import_minecraft_save` and `open_save_selector`.
 
-    - When `target_id` is `None` ("+ New Container"): imports a new save container for `world_dir`.
-    - When `target_id` is a `save_uuid`: updates that container's bounds in-place (resilient to
-      Blender object renames) and triggers `mozi.refresh_save_mesh`.
+    - When `target_id` is `None` ("+ New Container"): imports a new save container for `world_dir`
+      using the per-selection meshing options sent by the 3D Selector.
+    - When `target_id` is a `save_uuid`: updates that container's bounds, dimension, and
+      per-container meshing options in-place (resilient to Blender object renames) and triggers
+      `mozi.refresh_save_mesh`.
     """
     resolved_dir = Path(world_dir).resolve()
-    captured = dict(import_opts or {})
+    fallback_opts = dict(import_opts or {})
 
     def _on_apply(
         target_id: Optional[str],
         sel_dim: str,
         sel_min: Tuple[int, int, int],
         sel_max: Tuple[int, int, int],
+        meshing_opts: Dict[str, Any],
         _close_after: bool,
     ) -> str:
         import bpy
 
+        from ...bridge.meshing_options import (
+            resolve_meshing_options,
+            write_meshing_options_to_object,
+        )
+        from ...utils.system.dependencies import get_prefs
+        from ..mesh.meshing_props import sync_object_meshing_props
         from .properties import get_save_properties, sync_save_properties_to_custom_props
+
+        prefs = get_prefs(getattr(bpy, "context", None))
+        merged_explicit = dict(fallback_opts)
+        if meshing_opts:
+            merged_explicit.update(meshing_opts)
+        resolved_opts = resolve_meshing_options(explicit=merged_explicit, prefs=prefs, log=logger)
 
         if target_id:
             existing_obj = find_save_container_by_uuid(target_id)
@@ -177,6 +215,8 @@ def build_save_selector_apply_handler(
                     existing_obj["mtk_dimension"] = sel_dim
                     existing_obj["mtk_min_coord"] = list(sel_min)
                     existing_obj["mtk_max_coord"] = list(sel_max)
+                write_meshing_options_to_object(existing_obj, resolved_opts, log=logger)
+                sync_object_meshing_props(existing_obj, resolved_opts, clear_dirty=True)
                 if bpy.context.view_layer is not None:
                     bpy.context.view_layer.objects.active = existing_obj
                 try:
@@ -195,7 +235,7 @@ def build_save_selector_apply_handler(
             min_coord=sel_min,
             max_coord=sel_max,
             run_async=True,
-            **captured,
+            **resolved_opts,
         )
         return f"Importing ({sel_dim})"
 

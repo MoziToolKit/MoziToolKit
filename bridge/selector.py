@@ -18,7 +18,14 @@ from .engine import get_libmtk_selector, get_selector_api_error
 logger = logging.getLogger("MoziToolKit.Bridge.Selector")
 
 ApplyCallback = Callable[
-    [Optional[str], str, Tuple[int, int, int], Tuple[int, int, int], bool],
+    [
+        Optional[str],
+        str,
+        Tuple[int, int, int],
+        Tuple[int, int, int],
+        Dict[str, Any],
+        bool,
+    ],
     Optional[str],
 ]
 TargetsProvider = Callable[[], list[Dict[str, Any]]]
@@ -367,6 +374,7 @@ class SelectorSession:
         dimension: Optional[str] = None,
         initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
         window_title: Optional[str] = None,
+        meshing_options: Optional[Dict[str, Any]] = None,
         active_target_id: Optional[str] = None,
         targets_provider: Optional[TargetsProvider] = None,
         context: Any = None,
@@ -377,6 +385,7 @@ class SelectorSession:
         self.dimension = dimension
         self.initial_selection = initial_selection
         self.window_title = window_title
+        self.meshing_options = dict(meshing_options) if meshing_options else None
         self.active_target_id = str(active_target_id) if active_target_id else None
         self._targets_provider: TargetsProvider = targets_provider or (lambda: [])
         self._last_targets: list[Dict[str, Any]] = []
@@ -421,6 +430,7 @@ class SelectorSession:
             translation_file=translation_file,
             ui_scale=self._theme_snap["ui_scale"],
             theme=self._theme_snap["theme"],
+            meshing_options=self.meshing_options,
             targets=self._last_targets,
             active_target_id=self.active_target_id,
         )
@@ -468,6 +478,7 @@ class SelectorSession:
                 dim = str(event.get("dimension") or "overworld")
                 min_t = tuple(event["min"])
                 max_t = tuple(event["max"])
+                meshing_opts = dict(event.get("meshing_options") or {})
                 if not target_id:
                     current = self._targets_provider()
                     self._last_targets = current
@@ -477,7 +488,8 @@ class SelectorSession:
                 self.send_status(busy=True, message="Syncing...")
                 try:
                     status_msg = (
-                        self.on_apply(target_id, dim, min_t, max_t, close_after) or "Synced"
+                        self.on_apply(target_id, dim, min_t, max_t, meshing_opts, close_after)
+                        or "Synced"
                     )
                     self.send_status(busy=False, message=status_msg)
                 except Exception as exc:
@@ -526,18 +538,29 @@ def launch_3d_selector(
     dimension: Optional[str] = None,
     initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
     window_title: Optional[str] = None,
+    meshing_options: Optional[Dict[str, Any]] = None,
     active_target_id: Optional[str] = None,
     targets_provider: Optional[TargetsProvider] = None,
     context: Any = None,
 ) -> SelectorSession:
-    """Starts a new `mtk-selector` window attached to this Blender session."""
+    """Starts a new `mtk-selector` window attached to this Blender session.
+
+    Closes any pre-existing selector window bound to the same `world_dir` first so two
+    windows can never fight over the same set of Blender save containers.
+    """
+    resolved_world = Path(world_dir).resolve()
+    for existing in list(_ACTIVE_SESSIONS):
+        if existing.world_dir == resolved_world:
+            existing.close()
+
     session = SelectorSession(
-        world_dir=world_dir,
+        world_dir=resolved_world,
         cache_path=cache_path,
         on_apply=on_apply,
         dimension=dimension,
         initial_selection=initial_selection,
         window_title=window_title,
+        meshing_options=meshing_options,
         active_target_id=active_target_id,
         targets_provider=targets_provider,
         context=context,

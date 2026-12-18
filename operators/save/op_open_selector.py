@@ -106,24 +106,14 @@ class MOZI_OT_open_save_selector(bpy.types.Operator):
             min_b = sanitize_int_vec3_property("mtk_min_coord", target.get("mtk_min_coord", (-64, -64, -64)), (-64, -64, -64))
             max_b = sanitize_int_vec3_property("mtk_max_coord", target.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64))
 
+        from ...bridge.meshing_options import read_meshing_options_from_prefs
+
         world_name = str(target.get("mtk_world_name", world_dir.name))
-        inherited_opts = {}
-        if props is not None:
-            inherited_opts = {
-                "enable_ao": bool(props.enable_ao),
-                "mesh_fluids": bool(props.mesh_fluids),
-                "weld_mode": str(props.weld_mode),
-                "origin_centered": bool(props.origin_centered),
-                "enable_ctm": bool(props.enable_ctm),
-                "enable_animated_textures": bool(props.enable_animated_textures),
-                "smooth_biome_blend": bool(getattr(props, "smooth_biome_blend", True)),
-                "enable_greedy_meshing": bool(getattr(props, "enable_greedy_meshing", True)),
-                "region_chunks": str(getattr(props, "region_chunks", "4")),
-            }
+        default_opts = read_meshing_options_from_prefs(prefs)
 
         on_apply = build_save_selector_apply_handler(
             world_dir=world_dir,
-            import_opts=inherited_opts,
+            import_opts=default_opts,
         )
 
         try:
@@ -133,6 +123,7 @@ class MOZI_OT_open_save_selector(bpy.types.Operator):
                 dimension=dim,
                 initial_selection=(min_b, max_b),
                 window_title=f"MTK 3D Selector — {world_name}",
+                meshing_options=default_opts,
                 active_target_id=save_uuid,
                 on_apply=on_apply,
                 targets_provider=lambda: collect_world_save_targets(world_dir),

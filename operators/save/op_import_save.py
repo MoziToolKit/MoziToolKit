@@ -312,7 +312,8 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             col_hint = box_sel_mode.column(align=True)
             col_hint.scale_y = 0.85
             col_hint.label(text=tr("Opens native 3D Selector at the player's last location."))
-            col_hint.label(text=tr("Uncheck to enter dimension and coordinates manually."))
+            col_hint.label(text=tr("Selection bounds and meshing options are configured per container inside the 3D Selector."))
+            col_hint.label(text=tr("Uncheck to enter dimension, coordinates, and meshing options manually."))
             try:
                 from ...bridge.selector import is_selector_available
                 if not is_selector_available():
@@ -361,8 +362,8 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 icon="INFO",
             )
 
-        # 3. Meshing & Shading Options
-        self.draw_meshing_options(layout)
+            # 3. Meshing & Shading Options (manual mode only; 3D Selector configures these per container)
+            self.draw_meshing_options(layout)
 
     def execute(self, context):
         world_dir = resolve_operator_world_dir(self, context)
@@ -426,30 +427,22 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         # Interactive 3D Selector UI path (when checked in UI mode)
         if self.use_selector_ui and self.run_async:
             from ...bridge.assets import get_active_cache_package_path
+            from ...bridge.meshing_options import read_meshing_options_from_prefs
             from ...bridge.selector import launch_3d_selector
             from .utils import build_save_selector_apply_handler, collect_world_save_targets
 
             cache_path = get_active_cache_package_path(prefs)
-            captured_opts = {
-                "enable_ao": self.enable_ao,
-                "mesh_fluids": self.mesh_fluids,
-                "weld_mode": self.weld_mode,
-                "origin_centered": self.origin_centered,
-                "enable_ctm": self.enable_ctm,
-                "enable_animated_textures": self.enable_animated_textures,
-                "smooth_biome_blend": getattr(self, "smooth_biome_blend", True),
-                "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", True),
-                "region_chunks": getattr(self, "region_chunks", "4"),
-            }
+            default_opts = read_meshing_options_from_prefs(prefs)
             on_apply = build_save_selector_apply_handler(
                 world_dir=path,
-                import_opts=captured_opts,
+                import_opts=default_opts,
             )
 
             try:
                 launch_3d_selector(
                     world_dir=path,
                     cache_path=cache_path,
+                    meshing_options=default_opts,
                     on_apply=on_apply,
                     targets_provider=lambda: collect_world_save_targets(path),
                     context=context,

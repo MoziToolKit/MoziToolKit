@@ -119,6 +119,9 @@ def test_collect_world_save_targets_filters_same_world_and_tracks_renames(tmp_pa
     obj_a["mtk_dimension"] = "overworld"
     obj_a["mtk_min_coord"] = [0, 60, 0]
     obj_a["mtk_max_coord"] = [15, 75, 15]
+    obj_a["mtk_region_chunks"] = "2"
+    obj_a["mtk_enable_ctm"] = False
+    obj_a["mtk_weld_mode"] = "per_vertex"
     bpy.context.collection.objects.link(obj_a)
 
     obj_b = bpy.data.objects.new("Other_World_B", None)
@@ -135,6 +138,9 @@ def test_collect_world_save_targets_filters_same_world_and_tracks_renames(tmp_pa
         assert targets[0]["name"] == "Castle_A"
         assert targets[0]["min"] == [0, 60, 0]
         assert targets[0]["max"] == [15, 75, 15]
+        assert targets[0]["meshing_options"]["region_chunks"] == 2
+        assert targets[0]["meshing_options"]["enable_ctm"] is False
+        assert targets[0]["meshing_options"]["weld_mode"] == "per_vertex"
 
         # Renaming the Blender object preserves UUID lookup and updates target display name.
         obj_a.name = "Castle_Renamed"
@@ -144,3 +150,72 @@ def test_collect_world_save_targets_filters_same_world_and_tracks_renames(tmp_pa
     finally:
         bpy.data.objects.remove(obj_a, do_unlink=True)
         bpy.data.objects.remove(obj_b, do_unlink=True)
+
+
+def test_selector_apply_handler_syncs_per_container_meshing_options(tmp_path, monkeypatch):
+    from MoziToolKit.operators.save import op_refresh_save
+    from MoziToolKit.operators.save.utils import build_save_selector_apply_handler
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_apply"
+    world_dir.mkdir()
+    uid = "test-sel-apply-uuid"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    obj = bpy.data.objects.new("Apply_Target", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_dimension"] = "overworld"
+    obj["mtk_min_coord"] = [0, 60, 0]
+    obj["mtk_max_coord"] = [15, 75, 15]
+    bpy.context.collection.objects.link(obj)
+
+    refreshed = []
+
+    def _capture_refresh(_self, context):
+        refreshed.append(context.view_layer.objects.active.name)
+        return {"FINISHED"}
+
+    monkeypatch.setattr(op_refresh_save.MOZI_OT_refresh_save_mesh, "execute", _capture_refresh)
+
+    try:
+        handler = build_save_selector_apply_handler(world_dir=world_dir)
+        status = handler(
+            uid,
+            "the_nether",
+            (-16, 32, -16),
+            (32, 80, 32),
+            {
+                "weld_mode": "per_vertex",
+                "region_chunks": 8,
+                "enable_ao": False,
+                "mesh_fluids": False,
+                "origin_centered": False,
+                "enable_ctm": False,
+                "enable_animated_textures": False,
+                "smooth_biome_blend": False,
+                "enable_greedy_meshing": False,
+            },
+            False,
+        )
+        assert "Apply_Target" in status
+        assert refreshed == ["Apply_Target"]
+        assert obj["mtk_dimension"] == "the_nether"
+        assert list(obj["mtk_min_coord"]) == [-16, 32, -16]
+        assert list(obj["mtk_max_coord"]) == [32, 80, 32]
+        assert obj["mtk_weld_mode"] == "per_vertex"
+        assert obj["mtk_region_chunks"] == "8"
+        assert bool(obj["mtk_enable_ao"]) is False
+        assert bool(obj["mtk_enable_ctm"]) is False
+        assert obj.mozi_meshing.weld_mode == "per_vertex"
+        assert obj.mozi_meshing.region_chunks == "8"
+        assert obj.mozi_meshing.enable_ao is False
+        assert obj.mozi_meshing.smooth_biome_blend is False
+    finally:
+        bpy.data.objects.remove(obj, do_unlink=True)

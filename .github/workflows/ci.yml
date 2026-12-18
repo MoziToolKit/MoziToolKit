@@ -10,6 +10,11 @@ on:
         description: "Build or fetch libmozitoolkit from this git ref/tag (empty = use the ci-latest wheel)"
         required: false
         default: ""
+      full_windows_matrix:
+        description: "Run all 3 Blender versions on Windows (default tests primary LTS 5.2.1; Linux always tests all 3)"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,6 +35,32 @@ env:
   BLENDER_VERSION: "5.2.1"
 
 jobs:
+  guardrails:
+    name: Guardrails & Native API Snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Rust is only installed when dispatching a custom git ref that may require a source build.
+      - if: github.event.inputs.libmtk_ref != ''
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Resolve libmtk wheels
+        run: bash .github/scripts/fetch_libmtk_wheel.sh wheel "${{ github.event.inputs.libmtk_ref }}" linux-x64
+
+      - name: Install native wheels
+        run: python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
+
+      - name: Run architectural guardrails & API surface checks
+        run: |
+          python tools/check_legacy_symbols.py
+          python tools/ci_guardrails.py
+          python tools/b0_native_snapshot.py
+
   blender:
     name: Blender ${{ matrix.blender-version }} headless suite (Linux)
     runs-on: ubuntu-latest
@@ -44,55 +75,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Rust is only a fallback for building libmtk_py when the ci-latest wheel is
-      # unavailable. Do not use Swatinem/rust-cache here: this repository has no
-      # Cargo.toml, so its cargo metadata probe fails with exit code 101.
-      - uses: dtolnay/rust-toolchain@stable
+      - if: github.event.inputs.libmtk_ref != ''
+        uses: dtolnay/rust-toolchain@stable
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Resolve libmtk_py wheel
+      - name: Resolve libmtk wheels
         run: bash .github/scripts/fetch_libmtk_wheel.sh wheel "${{ github.event.inputs.libmtk_ref }}" linux-x64
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip pytest
-          python -m pip install --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
+          python -m pip install --quiet pytest
+          python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
-      - name: Run architectural guardrails & API surface checks
-        run: |
-          python tools/check_legacy_symbols.py
-          python tools/ci_guardrails.py
-          python tools/b0_native_snapshot.py
+      - name: Set up Blender ${{ matrix.blender-version }}
+        uses: ./.github/actions/setup-blender
+        with:
+          version: ${{ matrix.blender-version }}
+          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
 
-      - name: Install system dependencies & unzip
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            curl xz-utils libgl1 libegl1 libxi6 libxxf86vm1 libxfixes3 \
-            libxrender1 libxkbcommon0 libsm6 libxext6 unzip
+      - name: Cache real Minecraft asset archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mtk-assets-dl
+          key: mtk-ci-assets-v1-Linux
 
-      - name: Download Blender
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/blender"
-          ver="${{ matrix.blender-version }}"
-          major_minor="${ver%.*}"
-          tar_name="blender-${ver}-linux-x64.tar.xz"
-          mkdir -p "$work"
-          if ! curl -fL --retry 3 -o "$work/$tar_name" "$MTK_CI_ASSETS_BASE/$tar_name"; then
-            echo "::warning::Blender mirror unavailable; falling back to download.blender.org"
-            curl -fL --retry 3 -o "$work/$tar_name" \
-              "https://download.blender.org/release/Blender${major_minor}/$tar_name"
-          fi
-          mkdir -p "$work/opt"
-          tar -xJf "$work/$tar_name" -C "$work/opt" --strip-components=1
-          echo "$work/opt" >> "$GITHUB_PATH"
-          "$work/opt/blender" --version
-
-      - name: Download real Minecraft assets
+      - name: Prepare real Minecraft assets
         run: python .github/scripts/fetch_test_assets.py
 
       - name: Precompile asset cache
@@ -111,7 +121,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        blender-version: ["4.2.23", "4.5.16", "5.2.1"]
+        # Linux already verifies all 3 Blender API baselines (4.2/4.5/5.2);
+        # Windows tests the primary LTS by default to cut runner load, with opt-in full matrix.
+        blender-version: ${{ fromJSON(github.event.inputs.full_windows_matrix == 'true' && '["4.2.23", "4.5.16", "5.2.1"]' || '["5.2.1"]') }}
     env:
       MOZI_CACHE_DIR: ${{ github.workspace }}/.ci-cache
       MTK_TEST_CACHE: ${{ github.workspace }}/.ci-cache
@@ -119,51 +131,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - if: github.event.inputs.libmtk_ref != ''
+        uses: dtolnay/rust-toolchain@stable
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Resolve libmtk_py wheel
+      - name: Resolve libmtk wheels
         run: bash .github/scripts/fetch_libmtk_wheel.sh wheel "${{ github.event.inputs.libmtk_ref }}" windows-x64
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip pytest
-          python -m pip install --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
+          python -m pip install --quiet pytest
+          python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
-      - name: Run architectural guardrails & API surface checks
-        run: |
-          python tools/check_legacy_symbols.py
-          python tools/ci_guardrails.py
-          python tools/b0_native_snapshot.py
+      - name: Set up Blender ${{ matrix.blender-version }}
+        uses: ./.github/actions/setup-blender
+        with:
+          version: ${{ matrix.blender-version }}
+          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
 
-      - name: Download & extract Blender
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $ProgressPreference = "SilentlyContinue"
-          $work = Join-Path $env:RUNNER_TEMP "blender"
-          $zip = Join-Path $work "blender.zip"
-          New-Item -ItemType Directory -Force -Path $work | Out-Null
-          $ver = "${{ matrix.blender-version }}"
-          $majorMinor = ($ver.Split('.')[0..1] -join '.')
-          $name = "blender-$ver-windows-x64.zip"
-          try {
-            Invoke-WebRequest -Uri "$env:MTK_CI_ASSETS_BASE/$name" -OutFile $zip -UseBasicParsing -TimeoutSec 600
-          } catch {
-            Write-Warning "Blender mirror unavailable; falling back to download.blender.org"
-            Invoke-WebRequest -Uri "https://download.blender.org/release/Blender$majorMinor/$name" -OutFile $zip -UseBasicParsing -TimeoutSec 600
-          }
-          $opt = Join-Path $work "opt"
-          Expand-Archive -Path $zip -DestinationPath $opt -Force
-          $blender_dir = Join-Path $opt "blender-$ver-windows-x64"
-          $exe = Join-Path $blender_dir "blender.exe"
-          & $exe --version
-          Split-Path $exe | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Cache real Minecraft asset archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mtk-assets-dl
+          key: mtk-ci-assets-v1-Windows
 
-      - name: Download real Minecraft assets
+      - name: Prepare real Minecraft assets
         run: python .github/scripts/fetch_test_assets.py
 
       - name: Precompile asset cache
@@ -179,7 +174,7 @@ jobs:
 
   rolling-build:
     name: Build & Publish Rolling Packages
-    needs: [blender, blender-windows]
+    needs: [guardrails, blender, blender-windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -192,25 +187,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system dependencies & Blender
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            curl xz-utils libgl1 libegl1 libxi6 libxxf86vm1 libxfixes3 \
-            libxrender1 libxkbcommon0 libsm6 libxext6 unzip
-          work="$RUNNER_TEMP/blender"
-          tar_name="blender-${{ env.BLENDER_VERSION }}-linux-x64.tar.xz"
-          mkdir -p "$work"
-          if ! curl -fL --retry 3 -o "$work/$tar_name" "$MTK_CI_ASSETS_BASE/$tar_name"; then
-            echo "::warning::Blender mirror unavailable; falling back to download.blender.org"
-            curl -fL --retry 3 -o "$work/$tar_name" \
-              "https://download.blender.org/release/Blender5.2/$tar_name"
-          fi
-          mkdir -p "$work/opt"
-          tar -xJf "$work/$tar_name" -C "$work/opt" --strip-components=1
-          echo "$work/opt" >> "$GITHUB_PATH"
-          "$work/opt/blender" --version
+      - name: Set up Blender ${{ env.BLENDER_VERSION }}
+        id: setup-blender
+        uses: ./.github/actions/setup-blender
+        with:
+          version: ${{ env.BLENDER_VERSION }}
+          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
 
       - name: Fetch all 6 platform wheels from libmozitoolkit
         run: |
@@ -219,7 +201,7 @@ jobs:
       - name: Build & Package Extension (all platforms)
         run: |
           set -euo pipefail
-          python3 build.py --channel dev --blender "$RUNNER_TEMP/blender/opt/blender"
+          python3 build.py --channel dev --blender "${{ steps.setup-blender.outputs.blender-bin }}"
 
       - name: Upload Rolling Build Artifacts
         uses: actions/upload-artifact@v4

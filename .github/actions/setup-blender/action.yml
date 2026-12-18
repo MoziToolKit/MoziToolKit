@@ -1,0 +1,99 @@
+name: Setup Blender
+description: Install runtime libs (Linux), restore/download cached Blender archive, extract, and expose on PATH.
+
+inputs:
+  version:
+    description: Blender version to install (e.g. 5.2.1)
+    required: true
+  assets-base:
+    description: Mirror base URL hosting Blender archives (falls back to download.blender.org)
+    required: true
+
+outputs:
+  blender-bin:
+    description: Absolute path to the extracted Blender executable
+    value: ${{ runner.os == 'Windows' && steps.install-win.outputs.blender-bin || steps.install-linux.outputs.blender-bin }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Linux runtime dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          curl xz-utils libgl1 libegl1 libxi6 libxxf86vm1 libxfixes3 \
+          libxrender1 libxkbcommon0 libsm6 libxext6 unzip
+
+    - name: Cache Blender archive
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/blender-dl
+        key: blender-${{ runner.os }}-${{ inputs.version }}-v1
+
+    - name: Download & extract Blender (Linux)
+      id: install-linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        ver="${{ inputs.version }}"
+        major_minor="${ver%.*}"
+        tar_name="blender-${ver}-linux-x64.tar.xz"
+        dl="$RUNNER_TEMP/blender-dl"
+        opt="$RUNNER_TEMP/blender/opt"
+        mkdir -p "$dl" "$opt"
+
+        if [ ! -s "$dl/$tar_name" ]; then
+          if ! curl -fL --retry 3 -sS -o "$dl/$tar_name.part" "${{ inputs.assets-base }}/$tar_name"; then
+            echo "::warning::Blender mirror unavailable; falling back to download.blender.org"
+            curl -fL --retry 3 -sS -o "$dl/$tar_name.part" \
+              "https://download.blender.org/release/Blender${major_minor}/$tar_name"
+          fi
+          mv "$dl/$tar_name.part" "$dl/$tar_name"
+        else
+          echo "Using cached Blender archive: $dl/$tar_name"
+        fi
+
+        tar -xJf "$dl/$tar_name" -C "$opt" --strip-components=1
+        echo "$opt" >> "$GITHUB_PATH"
+        echo "blender-bin=$opt/blender" >> "$GITHUB_OUTPUT"
+        "$opt/blender" --version
+
+    - name: Download & extract Blender (Windows)
+      id: install-win
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        $ProgressPreference = "SilentlyContinue"
+        $ver = "${{ inputs.version }}"
+        $majorMinor = ($ver.Split('.')[0..1] -join '.')
+        $name = "blender-$ver-windows-x64.zip"
+        $dl = Join-Path $env:RUNNER_TEMP "blender-dl"
+        $zip = Join-Path $dl $name
+        $opt = Join-Path $env:RUNNER_TEMP "blender\opt"
+        New-Item -ItemType Directory -Force -Path $dl, $opt | Out-Null
+
+        if (-not (Test-Path $zip) -or ((Get-Item $zip).Length -eq 0)) {
+          $part = "$zip.part"
+          try {
+            Invoke-WebRequest -Uri "${{ inputs.assets-base }}/$name" -OutFile $part -UseBasicParsing -TimeoutSec 600
+          } catch {
+            Write-Warning "Blender mirror unavailable; falling back to download.blender.org"
+            Invoke-WebRequest -Uri "https://download.blender.org/release/Blender$majorMinor/$name" -OutFile $part -UseBasicParsing -TimeoutSec 600
+          }
+          Move-Item -Force $part $zip
+        } else {
+          Write-Host "Using cached Blender archive: $zip"
+        }
+
+        # Windows built-in bsdtar extracts Blender zips ~3-5x faster than Expand-Archive.
+        tar -xf $zip -C $opt
+        $blender_dir = Join-Path $opt "blender-$ver-windows-x64"
+        $exe = Join-Path $blender_dir "blender.exe"
+        & $exe --version
+        $blender_dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "blender-bin=$exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

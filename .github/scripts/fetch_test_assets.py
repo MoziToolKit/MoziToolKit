@@ -102,7 +102,10 @@ def _download_urllib(url: str, dest: Path) -> bool:
 
 
 def download(url: str, dest: Path) -> bool:
-    """Download *url* to *dest*; returns False (with a warning) on failure."""
+    """Download *url* to *dest* (reusing non-empty cached files); returns False on failure."""
+    if dest.is_file() and dest.stat().st_size > 0:
+        print(f"Using cached asset: {dest.name}")
+        return True
     dest.parent.mkdir(parents=True, exist_ok=True)
     if _download_curl(url, dest):
         return True
@@ -144,10 +147,13 @@ def main() -> int:
         print("::error::MTK_CI_ASSETS_BASE is not set")
         return 1
 
-    work = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "mtk-assets"
+    temp_root = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+    dl = Path(os.environ.get("MTK_CI_ASSETS_DL_DIR") or (temp_root / "mtk-assets-dl"))
+    work = temp_root / "mtk-assets"
+    dl.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
 
-    jar = work / "mc.jar"
+    jar = dl / "26.2-Fabric.jar"
     if download(f"{base}/26.2-Fabric.jar", jar):
         mc_dir = work / "mc"
         shutil.rmtree(mc_dir, ignore_errors=True)
@@ -164,7 +170,7 @@ def main() -> int:
     else:
         print("::warning::Minecraft jar unavailable; real-pack tests will fall back to vendored fixtures.")
 
-    resource_pack = work / "SPBR-21.zip"
+    resource_pack = dl / "SPBR-21.zip"
     if download(f"{base}/SPBR-21.zip", resource_pack):
         export_vars({
             "MTK_TEST_RESOURCE_PACK": str(resource_pack),
@@ -173,7 +179,7 @@ def main() -> int:
     else:
         print("::warning::External resource pack unavailable; companion-pack tests will be skipped.")
 
-    save_archive = work / "mtk-save-world.tar.gz"
+    save_archive = dl / "mtk-save-world.tar.gz"
     if download(f"{base}/mtk-save-world.tar.gz", save_archive):
         try:
             extract_tar_gz(save_archive, work)
@@ -183,7 +189,7 @@ def main() -> int:
     else:
         print("::warning::Sample save world unavailable; save-bridge tests will be skipped.")
 
-    mod_archive = work / "mod-samples.tar.gz"
+    mod_archive = dl / "mod-samples.tar.gz"
     if download(f"{base}/mod-samples.tar.gz", mod_archive):
         try:
             extract_tar_gz(mod_archive, work)
@@ -195,11 +201,11 @@ def main() -> int:
     else:
         print("::warning::Sample mod archive unavailable; OBJ mod pipeline tests will be skipped.")
 
-    scene_v11 = work / "scene_v11.mtkscene"
+    scene_v11 = dl / "scene_v11.mtkscene"
     if download(f"{base}/scene_v11.mtkscene", scene_v11):
         export_vars({"MTK_TEST_SCENE_V11": str(scene_v11)})
     else:
-        print("::warning::v11 golden .mtkscene fixture unavailable; backward-compat test will be skipped.")
+        print("::warning::v11 golden .mtkscene fixture unavailable; backward-compat test will skip if not present.")
 
     return 0
 

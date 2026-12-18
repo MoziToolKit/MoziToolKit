@@ -175,39 +175,12 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install System Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            curl \
-            xz-utils \
-            libgl1 \
-            libegl1 \
-            libxi6 \
-            libxxf86vm1 \
-            libxfixes3 \
-            libxrender1 \
-            libxkbcommon0 \
-            libsm6 \
-            libxext6 \
-            unzip
-
-      - name: Download & Install Blender ${{ matrix.blender-version }}
-        run: |
-          set -euo pipefail
-          ver="${{ matrix.blender-version }}"
-          major_minor="${ver%.*}"
-          tar_name="blender-${ver}-linux-x64.tar.xz"
-          if ! curl -fL --retry 3 -o "$tar_name" "$MTK_CI_ASSETS_BASE/$tar_name"; then
-            echo "::warning::Blender mirror unavailable; falling back to download.blender.org"
-            curl -fL --retry 3 -o "$tar_name" \
-              "https://download.blender.org/release/Blender${major_minor}/$tar_name"
-          fi
-          mkdir -p /opt/blender
-          tar -xJf "$tar_name" -C /opt/blender --strip-components=1
-          rm -f "$tar_name"
-          echo "/opt/blender" >> "$GITHUB_PATH"
-          /opt/blender/blender --version
+      - name: Set up Blender ${{ matrix.blender-version }}
+        id: setup-blender
+        uses: ./.github/actions/setup-blender
+        with:
+          version: ${{ matrix.blender-version }}
+          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
 
       - name: Fetch precompiled Linux wheels from libmozitoolkit release
         env:
@@ -222,17 +195,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv .venv-test
-          .venv-test/bin/pip install --upgrade pip pytest
-          .venv-test/bin/pip install --no-index --find-links wheels libmtk_py libmtk_blender_dna libmtk_selector
+          .venv-test/bin/pip install --quiet pytest
+          .venv-test/bin/pip install --quiet --no-index --find-links wheels libmtk_py libmtk_blender_dna libmtk_selector
           echo "SITE_PACKAGES=$(.venv-test/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" >> "$GITHUB_ENV"
 
       - name: Run architectural guardrails & API surface checks
+        if: matrix.blender-version == env.BLENDER_VERSION
         run: |
           .venv-test/bin/python tools/check_legacy_symbols.py
           .venv-test/bin/python tools/ci_guardrails.py
           .venv-test/bin/python tools/b0_native_snapshot.py
 
-      - name: Download real Minecraft assets
+      - name: Cache real Minecraft asset archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mtk-assets-dl
+          key: mtk-ci-assets-v1-Linux
+
+      - name: Prepare real Minecraft assets
         run: .venv-test/bin/python .github/scripts/fetch_test_assets.py
 
       - name: Precompile asset cache
@@ -241,7 +221,7 @@ jobs:
       - name: Run Test Suite (Blender ${{ matrix.blender-version }})
         run: |
           MTK_TEST_SITE_PACKAGES="$SITE_PACKAGES" \
-            /opt/blender/blender -b --python tests/run_tests.py -- -q -rs
+            "${{ steps.setup-blender.outputs.blender-bin }}" -b --python tests/run_tests.py -- -q -rs
 
   build-and-release:
     name: Build Multi-Platform Packages & Release
@@ -259,37 +239,12 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install System Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            curl \
-            xz-utils \
-            libgl1 \
-            libegl1 \
-            libxi6 \
-            libxxf86vm1 \
-            libxfixes3 \
-            libxrender1 \
-            libxkbcommon0 \
-            libsm6 \
-            libxext6 \
-            unzip
-
-      - name: Download & Install Blender
-        run: |
-          set -euo pipefail
-          tar_name="blender-${{ env.BLENDER_VERSION }}-linux-x64.tar.xz"
-          if ! curl -fL --retry 3 -o "$tar_name" "$MTK_CI_ASSETS_BASE/$tar_name"; then
-            echo "::warning::Blender mirror unavailable; falling back to download.blender.org"
-            curl -fL --retry 3 -o "$tar_name" \
-              "https://download.blender.org/release/Blender5.2/$tar_name"
-          fi
-          mkdir -p /opt/blender
-          tar -xJf "$tar_name" -C /opt/blender --strip-components=1
-          rm -f "$tar_name"
-          echo "/opt/blender" >> $GITHUB_PATH
-          /opt/blender/blender --version
+      - name: Set up Blender ${{ env.BLENDER_VERSION }}
+        id: setup-blender
+        uses: ./.github/actions/setup-blender
+        with:
+          version: ${{ env.BLENDER_VERSION }}
+          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
 
       - name: Fetch precompiled wheels from libmozitoolkit release
         env:
@@ -305,7 +260,7 @@ jobs:
           set -euo pipefail
           CHANNEL="${{ needs.resolve-meta.outputs.channel }}"
           BETA_NUMBER="${{ needs.resolve-meta.outputs.beta_number }}"
-          BUILD_ARGS=(--channel "$CHANNEL" --blender /opt/blender/blender)
+          BUILD_ARGS=(--channel "$CHANNEL" --blender "${{ steps.setup-blender.outputs.blender-bin }}")
           if [ "$CHANNEL" = "beta" ]; then
             BUILD_ARGS+=(--beta-number "$BETA_NUMBER")
           fi
@@ -343,6 +298,6 @@ jobs:
           python3 tools/publish_cdn.py \
             --dist-dir dist \
             --version "${{ needs.resolve-meta.outputs.addon_version }}" \
-            --blender /opt/blender/blender \
+            --blender "${{ steps.setup-blender.outputs.blender-bin }}" \
             --cdn-base "https://assets.mozi1924.com" \
             --prefix "mozitoolkit"

@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0-beta.2] - 2026-12-19
+
+### 🧭 独立原生 3D 存档选区器 (`mtk-selector` / `libmtk_selector` API v5)
+- **独立平台 Wheel 分发**：新增原生 3D Minecraft 存档选区器 `mtk-selector`，以独立 `libmtk_selector` 平台 wheel 打包交付，前端通过 `bridge/selector` 走 JSONL IPC 通信。
+- **视口驱动多 LOD 流式渲染**：支持多级平均色 LOD 并行流式加载、自动视口填充地平线、16-chunk 近景细节距离、核心模型/材质管线 SSOT 统一、分层渲染与 depth-peeling OIT，以及 Y 轴裁剪截面封口。
+- **Blender 风格交互与主题同步**：支持 SmoothView、启动过渡、Auto-Depth 导航、macOS 滚轮缩放归一化、`Shift+LMB` 保护；前端支持 Blender 5.x 主题色提取（含 alpha 混合）并同步至选区器。
+- **多目标容器与每容器 Meshing 选项**：网格化选项迁入 3D 选区器按容器独立管理（API v5），支持双向目标容器绑定、live shader seam guides、本地化 i18n 外部 JSON、内嵌原生图标与本地皮肤缓存目录透传（API v2）。
+
+### 🧱 存档与核心管线
+- **Minecraft 26.3 / 26.4 兼容**：`mtk-save` 支持 compact chunk palettes 与新版存档布局。
+- **共面去重后置**：将共面/零厚度面去重从 prebake 阶段移至 meshing 阶段（`libmtk_py` API v13，`MesherConfig.deduplicate_coplanar_faces` 默认开启）；补充红石线无损与去重烘焙几何测试。
+- **Web Viewer**：修复 greedy-mesh 图集 UV 平铺支持。
+
+### ⚙️ 引擎生命周期、打包与 CI
+- **原生引擎生命周期状态机**：新增 `engine_lifecycle` 状态机与重启安全注册，对齐 beta 渠道打包、诊断信息与架构守卫。
+- **CI 优化**：`MoziToolKit` 抽取 `setup-blender` action 并引入测试资产缓存；`libmozitoolkit` 迁移至 `cargo-nextest` 并优化资产缓存与 wheel 构建。
+
 ### 🧽 第四轮 P2 批量清理（死接口 / 别名 / 胶水层宿主侵入 / 文档同步）
 - **`mtk-py` 零消费者接口删除**：`StageSpan.duration_us`、`ExecutionProfile.total_duration_us` / `stage_count` / `stage_ms()` / `summary()`、`StageSpan.to_dict()` / `ExecutionProfile.to_dict()` / `__str__`、`LiveSyncSession.set_model_db()`、`MeshData.remove_attribute()`（从未注册到 `pymethods`）、`MeshData.with_dynamic_entity_atlases()`。核心侧连带删除 `ExecutionProfile::stage_ms` / `summary_string`。
 - **buffer 缓冲层瘦身**：删除零调用 `create_zerocopy_memoryview` / `create_owned_bytes_memoryview` / `create_owned_u16_memoryview`，以及从未构造的 `BufferStorage::{I8, I16}` 变体。

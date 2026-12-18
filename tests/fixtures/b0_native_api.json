@@ -132,7 +132,7 @@
     ]
   },
   "libmtk_selector": {
-    "api_version": 2,
+    "api_version": 4,
     "symbols": [
       "SelectorSession",
       "api_version",

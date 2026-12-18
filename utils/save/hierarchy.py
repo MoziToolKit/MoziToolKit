@@ -145,6 +145,10 @@ def _apply_save_assembly(
     save_uuid = None
     if root_obj is not None and hasattr(root_obj, "get"):
         save_uuid = root_obj.get("mozi_save_uuid") or root_obj.get("mtk:container_id")
+    elif not reuse_existing:
+        # Each newly created Save container gets its own unique UUID so multiple imports from
+        # the same world & dimension stay independently addressable in 3D Selector and Blender.
+        save_uuid = uuid.uuid4().hex
 
     if get_save_registry is not None and world_dir:
         try:

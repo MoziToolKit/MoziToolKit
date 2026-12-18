@@ -427,7 +427,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         if self.use_selector_ui and self.run_async:
             from ...bridge.assets import get_active_cache_package_path
             from ...bridge.selector import launch_3d_selector
-            from .properties import get_save_properties, sync_save_properties_to_custom_props
+            from .utils import build_save_selector_apply_handler, collect_world_save_targets
 
             cache_path = get_active_cache_package_path(prefs)
             captured_opts = {
@@ -441,58 +441,17 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 "enable_greedy_meshing": getattr(self, "enable_greedy_meshing", True),
                 "region_chunks": getattr(self, "region_chunks", "4"),
             }
-            created_container: Dict[str, Optional[str]] = {"name": None}
-
-            def _on_selector_apply(
-                sel_dim: str,
-                sel_min: Tuple[int, int, int],
-                sel_max: Tuple[int, int, int],
-                _close_after: bool,
-            ) -> str:
-                existing_name = created_container["name"]
-                existing_obj = bpy.data.objects.get(existing_name) if existing_name else None
-                if existing_obj is not None:
-                    c_props = get_save_properties(existing_obj)
-                    if c_props is not None:
-                        c_props.dimension = sel_dim
-                        c_props.min_coord = sel_min
-                        c_props.max_coord = sel_max
-                        c_props.is_dirty = True
-                        sync_save_properties_to_custom_props(c_props, existing_obj, None)
-                    else:
-                        existing_obj["mtk_dimension"] = sel_dim
-                        existing_obj["mtk_min_coord"] = list(sel_min)
-                        existing_obj["mtk_max_coord"] = list(sel_max)
-                    if bpy.context.view_layer is not None:
-                        bpy.context.view_layer.objects.active = existing_obj
-                    bpy.ops.mozi.refresh_save_mesh("EXEC_DEFAULT", run_async=True)
-                    return f"Updated ({sel_dim})"
-
-                before_names = {obj.name for obj in bpy.data.objects}
-                bpy.ops.mozi.import_minecraft_save(
-                    "EXEC_DEFAULT",
-                    directory=str(path),
-                    use_selector_ui=False,
-                    use_yefira_selection=False,
-                    dimension=sel_dim,
-                    min_coord=sel_min,
-                    max_coord=sel_max,
-                    run_async=True,
-                    **captured_opts,
-                )
-                for obj in bpy.data.objects:
-                    if obj.name not in before_names and (
-                        obj.get("mozi_save_uuid") or obj.get("mtk:container_id")
-                    ):
-                        created_container["name"] = obj.name
-                        break
-                return f"Importing ({sel_dim})"
+            on_apply = build_save_selector_apply_handler(
+                world_dir=path,
+                import_opts=captured_opts,
+            )
 
             try:
                 launch_3d_selector(
                     world_dir=path,
                     cache_path=cache_path,
-                    on_apply=_on_selector_apply,
+                    on_apply=on_apply,
+                    targets_provider=lambda: collect_world_save_targets(path),
                     context=context,
                 )
             except FileNotFoundError as exc:

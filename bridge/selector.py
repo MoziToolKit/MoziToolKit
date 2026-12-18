@@ -17,7 +17,11 @@ from .engine import get_libmtk_selector, get_selector_api_error
 
 logger = logging.getLogger("MoziToolKit.Bridge.Selector")
 
-ApplyCallback = Callable[[str, Tuple[int, int, int], Tuple[int, int, int], bool], Optional[str]]
+ApplyCallback = Callable[
+    [Optional[str], str, Tuple[int, int, int], Tuple[int, int, int], bool],
+    Optional[str],
+]
+TargetsProvider = Callable[[], list[Dict[str, Any]]]
 
 
 def _rgba(color: Any, default: Tuple[float, float, float, float]) -> list[float]:
@@ -47,6 +51,57 @@ def is_selector_available() -> bool:
     """Returns True when the `libmtk_selector` wheel and its native binary are available."""
     sel = get_libmtk_selector()
     return sel is not None and bool(sel.is_available())
+
+
+_LOCALE_ALIASES: Dict[str, str] = {
+    "zh": "zh_hans",
+    "zh_cn": "zh_hans",
+    "zh_sg": "zh_hans",
+    "zh_hans_cn": "zh_hans",
+    "zh_hans_sg": "zh_hans",
+    "zh_tw": "zh_hant",
+    "zh_hk": "zh_hant",
+    "zh_mo": "zh_hant",
+    "zh_hant_tw": "zh_hant",
+    "zh_hant_hk": "zh_hant",
+}
+
+
+def resolve_selector_translation_file(language: Optional[str]) -> Optional[Path]:
+    """Resolves the best matching `i18n/selector/<locale>.json` pack for Blender's active language."""
+    if not language:
+        return None
+    tr_dir = Path(__file__).resolve().parent.parent / "i18n" / "selector"
+    if not tr_dir.is_dir():
+        return None
+
+    available: Dict[str, Path] = {
+        p.stem.lower(): p for p in sorted(tr_dir.glob("*.json")) if p.is_file()
+    }
+    if not available:
+        return None
+
+    norm = language.strip().split(".")[0].split("@")[0].replace("-", "_").lower()
+    if not norm:
+        return None
+
+    if norm in available:
+        return available[norm]
+
+    alias = _LOCALE_ALIASES.get(norm)
+    if alias and alias in available:
+        return available[alias]
+
+    primary = norm.split("_")[0]
+    if primary in available:
+        return available[primary]
+
+    prefix = f"{primary}_"
+    for stem, path in available.items():
+        if stem.startswith(prefix):
+            return path
+
+    return None
 
 
 def _blend_over(fg: list[float], bg: list[float]) -> list[float]:
@@ -312,6 +367,8 @@ class SelectorSession:
         dimension: Optional[str] = None,
         initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
         window_title: Optional[str] = None,
+        active_target_id: Optional[str] = None,
+        targets_provider: Optional[TargetsProvider] = None,
         context: Any = None,
     ) -> None:
         self.world_dir = Path(world_dir).resolve()
@@ -320,6 +377,11 @@ class SelectorSession:
         self.dimension = dimension
         self.initial_selection = initial_selection
         self.window_title = window_title
+        self.active_target_id = str(active_target_id) if active_target_id else None
+        self._targets_provider: TargetsProvider = targets_provider or (lambda: [])
+        self._last_targets: list[Dict[str, Any]] = []
+        self._awaiting_new_target_prev_ids: Optional[set[str]] = None
+        self._poll_tick_count: int = 0
         self._theme_snap = extract_blender_theme_snapshot(context)
         self._native: Optional[Any] = None
         self._closed = False
@@ -347,6 +409,8 @@ class SelectorSession:
         except Exception:
             skin_cache_dir = None
 
+        self._last_targets = self._targets_provider()
+        translation_file = resolve_selector_translation_file(self._theme_snap["language"])
         native: sel.SelectorSession = sel.open_session(
             world_dir=self.world_dir,
             cache_path=self.cache_path,
@@ -354,9 +418,11 @@ class SelectorSession:
             dimension=self.dimension,
             initial_selection=self.initial_selection,
             window_title=self.window_title,
-            language=self._theme_snap["language"],
+            translation_file=translation_file,
             ui_scale=self._theme_snap["ui_scale"],
             theme=self._theme_snap["theme"],
+            targets=self._last_targets,
+            active_target_id=self.active_target_id,
         )
         self._native = native
 
@@ -368,22 +434,54 @@ class SelectorSession:
         if self._native is not None:
             self._native.send_status(busy=busy, message=message)
 
+    def _sync_targets_to_selector(self) -> None:
+        if self._native is None:
+            return
+        fresh = self._targets_provider()
+        if self._awaiting_new_target_prev_ids is not None:
+            new_ids = [
+                item["id"]
+                for item in fresh
+                if item["id"] not in self._awaiting_new_target_prev_ids
+            ]
+            if new_ids:
+                self._awaiting_new_target_prev_ids = None
+                self._last_targets = fresh
+                self._native.send_targets(fresh, active_target_id=new_ids[-1])
+                return
+
+        if fresh != self._last_targets:
+            self._last_targets = fresh
+            self._native.send_targets(fresh)
+
     def _poll_timer(self) -> Optional[float]:
         if self._closed or self._native is None:
             return None
 
+        did_apply = False
         for event in self._native.poll_events():
             mtype = event.get("type")
             if mtype in ("apply", "apply_and_close"):
+                did_apply = True
                 close_after = bool(event.get("close_after"))
+                target_id = event.get("target_id")
                 dim = str(event.get("dimension") or "overworld")
                 min_t = tuple(event["min"])
                 max_t = tuple(event["max"])
+                if not target_id:
+                    current = self._targets_provider()
+                    self._last_targets = current
+                    self._awaiting_new_target_prev_ids = {item["id"] for item in current}
+                else:
+                    self._awaiting_new_target_prev_ids = None
                 self.send_status(busy=True, message="Syncing...")
                 try:
-                    status_msg = self.on_apply(dim, min_t, max_t, close_after) or "Synced"
+                    status_msg = (
+                        self.on_apply(target_id, dim, min_t, max_t, close_after) or "Synced"
+                    )
                     self.send_status(busy=False, message=status_msg)
                 except Exception as exc:
+                    self._awaiting_new_target_prev_ids = None
                     logger.exception("Selector apply callback failed")
                     self.send_status(busy=False, message=f"Error: {exc}")
                 if close_after:
@@ -392,6 +490,10 @@ class SelectorSession:
             elif mtype == "cancel":
                 self.close()
                 return None
+
+        self._poll_tick_count += 1
+        if did_apply or self._awaiting_new_target_prev_ids is not None or (self._poll_tick_count % 4 == 0):
+            self._sync_targets_to_selector()
 
         if not self._native.is_running():
             rc = self._native.exit_code()
@@ -424,6 +526,8 @@ def launch_3d_selector(
     dimension: Optional[str] = None,
     initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
     window_title: Optional[str] = None,
+    active_target_id: Optional[str] = None,
+    targets_provider: Optional[TargetsProvider] = None,
     context: Any = None,
 ) -> SelectorSession:
     """Starts a new `mtk-selector` window attached to this Blender session."""
@@ -434,6 +538,8 @@ def launch_3d_selector(
         dimension=dimension,
         initial_selection=initial_selection,
         window_title=window_title,
+        active_target_id=active_target_id,
+        targets_provider=targets_provider,
         context=context,
     )
     _ACTIVE_SESSIONS.add(session)
@@ -461,4 +567,5 @@ __all__ = [
     "is_selector_available",
     "launch_3d_selector",
     "resolve_selector_binary",
+    "resolve_selector_translation_file",
 ]

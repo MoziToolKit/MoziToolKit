@@ -69,7 +69,7 @@ REQUIRED_API_VERSION = 13
 REQUIRED_DNA_API_VERSION = 2
 # v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract
 # v2: added `skin_cache_dir` (local-only cache hit) and optional `enable_animated_textures`
-REQUIRED_SELECTOR_API_VERSION = 2
+REQUIRED_SELECTOR_API_VERSION = 4
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent

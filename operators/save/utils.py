@@ -8,13 +8,17 @@ Delegates all upward/downward hierarchy resolution to the canonical SSOT in
 
 from __future__ import annotations
 
-from typing import Any, Optional, Tuple
+import logging
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from ...utils.world.hierarchy import (
     get_container_type,
     is_mtk_container,
     resolve_hierarchy,
 )
+
+logger = logging.getLogger("MoziToolKit.Operators.Save.Utils")
 
 
 def is_save_root_container(obj: Optional[Any]) -> bool:
@@ -56,3 +60,143 @@ def resolve_save_container(
         return None, obj, ctx.point_cloud
 
     return None, None, None
+
+
+def find_save_container_by_uuid(save_uuid: Optional[str]) -> Optional[Any]:
+    """Finds a Blender root Save container Empty by its immutable `save_uuid` (resilient to renames)."""
+    if not save_uuid:
+        return None
+    try:
+        import bpy
+
+        for obj in bpy.data.objects:
+            if not is_save_root_container(obj):
+                continue
+            uid = str(obj.get("mozi_save_uuid") or obj.get("mtk:container_id") or "")
+            if uid == save_uuid:
+                return obj
+    except Exception as exc:
+        logger.debug("Failed locating save container %s: %s", save_uuid, exc)
+    return None
+
+
+def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
+    """Collects all Blender root Save containers linked to `world_dir` as `TargetContainer` dicts."""
+    targets: list[Dict[str, Any]] = []
+    try:
+        import bpy
+
+        from ...bridge.config_validation import sanitize_dimension, sanitize_int_vec3_property
+        from ...utils.system.save_registry import get_save_registry
+        from .properties import get_save_properties
+
+        resolved_world = Path(world_dir).resolve()
+        registry = get_save_registry()
+
+        for obj in bpy.data.objects:
+            if not is_save_root_container(obj):
+                continue
+            save_uuid = str(obj.get("mozi_save_uuid") or obj.get("mtk:container_id") or "")
+            if not save_uuid:
+                continue
+            reg_dir = registry.get_world_dir(save_uuid)
+            if reg_dir is None:
+                continue
+            try:
+                if Path(reg_dir).resolve() != resolved_world:
+                    continue
+            except OSError:
+                continue
+
+            props = get_save_properties(obj)
+            if props is not None:
+                dim = sanitize_dimension(props.dimension, name="dimension")
+                min_b = sanitize_int_vec3_property("min_coord", props.min_coord, (-64, -64, -64))
+                max_b = sanitize_int_vec3_property("max_coord", props.max_coord, (64, 320, 64))
+            else:
+                dim = sanitize_dimension(obj.get("mtk_dimension", "overworld"), name="mtk_dimension")
+                min_b = sanitize_int_vec3_property(
+                    "mtk_min_coord", obj.get("mtk_min_coord", (-64, -64, -64)), (-64, -64, -64)
+                )
+                max_b = sanitize_int_vec3_property(
+                    "mtk_max_coord", obj.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64)
+                )
+
+            targets.append(
+                {
+                    "id": save_uuid,
+                    "name": str(obj.name),
+                    "dimension": dim,
+                    "min": [int(min_b[0]), int(min_b[1]), int(min_b[2])],
+                    "max": [int(max_b[0]), int(max_b[1]), int(max_b[2])],
+                }
+            )
+    except Exception as exc:
+        logger.debug("Failed collecting world save targets for %s: %s", world_dir, exc)
+
+    targets.sort(key=lambda item: (item["name"].lower(), item["id"]))
+    return targets
+
+
+def build_save_selector_apply_handler(
+    *,
+    world_dir: Path,
+    import_opts: Optional[Dict[str, Any]] = None,
+) -> Callable[[Optional[str], str, Tuple[int, int, int], Tuple[int, int, int], bool], str]:
+    """Builds the unified `on_apply` callback shared by `import_minecraft_save` and `open_save_selector`.
+
+    - When `target_id` is `None` ("+ New Container"): imports a new save container for `world_dir`.
+    - When `target_id` is a `save_uuid`: updates that container's bounds in-place (resilient to
+      Blender object renames) and triggers `mozi.refresh_save_mesh`.
+    """
+    resolved_dir = Path(world_dir).resolve()
+    captured = dict(import_opts or {})
+
+    def _on_apply(
+        target_id: Optional[str],
+        sel_dim: str,
+        sel_min: Tuple[int, int, int],
+        sel_max: Tuple[int, int, int],
+        _close_after: bool,
+    ) -> str:
+        import bpy
+
+        from .properties import get_save_properties, sync_save_properties_to_custom_props
+
+        if target_id:
+            existing_obj = find_save_container_by_uuid(target_id)
+            if existing_obj is not None:
+                c_props = get_save_properties(existing_obj)
+                if c_props is not None:
+                    c_props.dimension = sel_dim
+                    c_props.min_coord = sel_min
+                    c_props.max_coord = sel_max
+                    c_props.is_dirty = True
+                    sync_save_properties_to_custom_props(c_props, existing_obj, None)
+                else:
+                    existing_obj["mtk_dimension"] = sel_dim
+                    existing_obj["mtk_min_coord"] = list(sel_min)
+                    existing_obj["mtk_max_coord"] = list(sel_max)
+                if bpy.context.view_layer is not None:
+                    bpy.context.view_layer.objects.active = existing_obj
+                try:
+                    bpy.ops.mozi.refresh_save_mesh("EXEC_DEFAULT", run_async=True)
+                except Exception as exc:
+                    logger.exception("Failed refreshing save mesh from 3D Selector")
+                    return f"Refresh failed: {exc}"
+                return f"Updating '{existing_obj.name}' ({sel_dim})"
+
+        bpy.ops.mozi.import_minecraft_save(
+            "EXEC_DEFAULT",
+            directory=str(resolved_dir),
+            use_selector_ui=False,
+            use_yefira_selection=False,
+            dimension=sel_dim,
+            min_coord=sel_min,
+            max_coord=sel_max,
+            run_async=True,
+            **captured,
+        )
+        return f"Importing ({sel_dim})"
+
+    return _on_apply

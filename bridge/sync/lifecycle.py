@@ -280,6 +280,7 @@ class SyncLifecycleMixin:
             origin_centered=origin_centered,
             enable_ctm=enable_ctm,
             enable_greedy_meshing=enable_greedy_meshing,
+            region_chunks=region_chunks,
         )
         if config is None or mtk is None:
             return False
@@ -404,6 +405,7 @@ class SyncLifecycleMixin:
             origin_centered=origin_centered,
             enable_ctm=enable_ctm,
             enable_greedy_meshing=enable_greedy_meshing,
+            region_chunks=region_chunks,
         )
         if config is None or mtk is None:
             return False
@@ -512,6 +514,12 @@ class SyncLifecycleMixin:
         point_cloud: Optional[Any] = None,
     ) -> bool:
         """Unified connect entrypoint: verifies fast-reconnect in Rust and falls back to full baseline."""
+        is_ipc = isinstance(url, str) and url.strip().lower().startswith("ipc://")
+        if not is_ipc and not is_online_access_allowed():
+            self._last_error = ONLINE_ACCESS_DENIED_MESSAGE
+            logger.warning("Refused LiveSync connect_auto: %s", ONLINE_ACCESS_DENIED_MESSAGE)
+            return False
+
         config, clean_token, mtk = self._prepare_config(
             url=url,
             model_db=model_db,

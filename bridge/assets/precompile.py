@@ -70,11 +70,10 @@ def precompile_stack(
     wrapped_cb = wrap_progress_callback(progress_callback)
 
     # Refuse before dropping mapped readers if another session/task owns the cache dir.
-    if hasattr(mtk, "cache_lock_status"):
-        lock_state = get_cache_lock_status(prefs, cache_dir=str(base_cache.resolve()))
-        if lock_state.get("is_locked"):
-            reason = lock_state.get("reason") or "Asset cache is currently in use"
-            raise RuntimeError(f"Asset cache at '{base_cache.resolve()}' is locked ({reason})")
+    lock_state = get_cache_lock_status(prefs, cache_dir=str(base_cache.resolve()))
+    if lock_state.get("is_locked"):
+        reason = lock_state.get("reason") or "Asset cache is currently in use"
+        raise RuntimeError(f"Asset cache at '{base_cache.resolve()}' is locked ({reason})")
 
     # Release our memory-mapped .mtkcache handle before the Rust writer publishes
     # the replacement. The writer stages to a temp file and renames atomically,

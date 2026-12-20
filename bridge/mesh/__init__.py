@@ -16,10 +16,7 @@ from ..dna import is_dna_enabled
 from ..engine import get_libmtk
 from .attributes import (
     inject_custom_attributes,
-    inject_face_attribute_float,
-    inject_face_attribute_float4,
     inject_face_attribute_int,
-    inject_face_attribute_vector,
     inject_face_source_texture_palette,
     resolve_source_texture_keys,
     resolve_source_texture_keys_paletted,
@@ -237,10 +234,7 @@ __all__ = [
     "extract_mesh_data_dna",
     "get_last_injection_sub_stages",
     "inject_custom_attributes",
-    "inject_face_attribute_float",
-    "inject_face_attribute_float4",
     "inject_face_attribute_int",
-    "inject_face_attribute_vector",
     "inject_face_materials_dna",
     "inject_face_source_texture_palette",
     "inject_mesh_data",

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 # Custom Property Keys on Materials and Images (namespaced with mtk:)
 PROP_ATLAS_MAPPING = "mtk:atlas_mapping"
-PROP_CREATED_BY = "mtk:created_by"
 
 
 def chunk_supports_tint(cm: dict, category: str) -> bool:

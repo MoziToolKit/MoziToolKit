@@ -270,7 +270,7 @@ def _validate_native_api(module: Any) -> bool:
     if version is None:
         _api_error = (
             "libmtk_py is missing api_version(); this is a pre-2.0 native build. "
-            "Rebuild with 'cargo build --release -p mtk-py --features extension-module' "
+            "Rebuild with '(cd ../libmozitoolkit && cargo build-all-py)' "
             "or reinstall the matching libmtk_py wheel."
         )
         return False
@@ -315,11 +315,6 @@ def _validate_native_api(module: Any) -> bool:
 def get_api_error() -> Optional[str]:
     """Returns the last native API validation error, if any."""
     return _api_error
-
-
-def get_import_error() -> Optional[str]:
-    """Returns the last native module import/OS load error, if any."""
-    return _import_error
 
 
 def _accept_native(module: Any) -> Optional[Any]:
@@ -633,12 +628,6 @@ def get_selector_api_error() -> Optional[str]:
     return _selector_api_error
 
 
-def has_libmtk_selector() -> bool:
-    """Returns True if `libmtk_selector` is loaded and its native binary is present."""
-    sel = get_libmtk_selector()
-    return sel is not None and bool(sel.is_available())
-
-
 def require_libmtk(feature: str = "") -> Any:
     """
     Returns the native libmtk_py module, or raises a descriptive RuntimeError.
@@ -658,7 +647,7 @@ def require_libmtk(feature: str = "") -> Any:
         if is_dev:
             hint = (
                 "Development Mode: Rust core binary (.so / .pyd) is missing or uncompiled.\n"
-                "Run 'cargo build --release -p mtk-py --features extension-module' in libmozitoolkit,\n"
+                "Run '(cd ../libmozitoolkit && cargo build-all-py)',\n"
                 "or check MoziToolKit/dev/lib/libmtk_py.so."
             )
         else:

@@ -12,7 +12,7 @@ import bpy
 from bpy.props import EnumProperty
 
 from ..utils.materials.biome import (
-    BIOME_ENUM_ITEMS,
+    get_biome_enum_items,
     get_biome_colors,
     is_mtk_object,
     resolve_biome_targets,
@@ -94,15 +94,16 @@ def _resolve_biome_preset(obj) -> str:
 
 def _get_object_biome(self) -> int:
     preset = _resolve_biome_preset(self)
-    for idx, item in enumerate(BIOME_ENUM_ITEMS):
+    for idx, item in enumerate(get_biome_enum_items()):
         if item[0] == preset:
             return idx
     return 0
 
 
 def _set_object_biome(self, value: int):
-    if 0 <= value < len(BIOME_ENUM_ITEMS):
-        biome_name = BIOME_ENUM_ITEMS[value][0]
+    items = get_biome_enum_items()
+    if 0 <= value < len(items):
+        biome_name = items[value][0]
         update_object_biome(self, biome_name)
 
 
@@ -280,7 +281,7 @@ def register():
     bpy.types.Object.mtk_biome = EnumProperty(
         name="Biome",
         description="Choose the Minecraft Biome color palette preset for grass, foliage, and water tinting",
-        items=BIOME_ENUM_ITEMS,
+        items=get_biome_enum_items,
         get=_get_object_biome,
         set=_set_object_biome,
     )

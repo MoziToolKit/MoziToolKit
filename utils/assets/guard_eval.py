@@ -27,13 +27,7 @@ from ...bridge.assets.pack import (
     _VANILLA_CHECK_CACHE,
     _VANILLA_PROBE_CACHE,
     has_valid_vanilla_pack,
-    path_provides_vanilla_client,
 )
-
-_path_provides_vanilla_client = path_provides_vanilla_client
-
-#: Block identifiers probed by Rust core for canonical base foundation.
-BASE_PROBE_BLOCKS = ("stone", "dirt", "oak_planks")
 
 
 class PurePackEntry:

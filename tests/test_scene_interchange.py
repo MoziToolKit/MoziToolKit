@@ -842,7 +842,6 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
         payload = json.dumps({"player_jaxlocke": [65520, 3]})
         root = bpy.data.objects.new("TestDynRoot", None)
         root["mtk:dynamic_entity_slots"] = payload
-        root["mtk_enable_ctm"] = False
 
         mesh_data = bpy.data.meshes.new("TestDynMesh")
         mesh = bpy.data.objects.new("TestDynMeshObj", mesh_data)
@@ -850,9 +849,7 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
 
         try:
             slots = op._resolve_export_dynamic_entity_slots(mesh, None)
-            enable_ctm = op._resolve_export_enable_ctm(mesh, None, None)
             self.assertEqual(slots, {"player_jaxlocke": (65520, 3)})
-            self.assertFalse(enable_ctm)
         finally:
             bpy.data.objects.remove(mesh)
             bpy.data.meshes.remove(mesh_data)

@@ -274,7 +274,7 @@ class MOZI_OT_scan_instances(bpy.types.Operator):
             _get_ui_delegate("refresh_ui_and_menus", refresh_ui_and_menus)(context)
             return {'FINISHED'}
 
-        from ...utils.launcher_scan import scan_all_instances
+        from ...utils.launcher import scan_all_instances
         try:
             custom_dirs = load_persisted_custom_directories()
             scanned = scan_all_instances(custom_dirs)
@@ -326,7 +326,7 @@ class MOZI_OT_pick_custom_instance_dir(bpy.types.Operator):
 
         target = Path(self.directory).expanduser().resolve()
 
-        from ...utils.launcher_scan import matches_launcher_filter, scan_custom_directory
+        from ...utils.launcher import matches_launcher_filter, scan_custom_directory
 
         found = scan_custom_directory(target)
         if not found:
@@ -361,7 +361,7 @@ class MOZI_OT_pick_custom_instance_dir(bpy.types.Operator):
                     finally:
                         set_is_updating_instance(False)
 
-                from ...utils.launcher_scan import apply_instance_to_preferences
+                from ...utils.launcher import apply_instance_to_preferences
                 apply_instance_to_preferences(first, prefs)
                 try:
                     from ...utils.assets.guard import invalidate_guard_cache
@@ -442,7 +442,7 @@ class MOZI_OT_remove_custom_instance_dir(bpy.types.Operator):
         _CACHED_DISCOVERED_INSTANCES.extend(kept)
 
         if prefs is not None:
-            from ...utils.launcher_scan import (
+            from ...utils.launcher import (
                 apply_instance_to_preferences,
                 find_latest_vanilla_instance,
                 matches_launcher_filter,

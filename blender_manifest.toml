@@ -88,4 +88,5 @@ paths_exclude_pattern = [
   "GEMINI.md",
   "NOTICE.md",
   "TODO.md",
+  "pyrightconfig.json",
 ]

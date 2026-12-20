@@ -18,7 +18,6 @@ from ...i18n import tr
 from ...utils.system import get_prefs
 from ...bridge.assets.cache import get_cache_dir
 from .guard_eval import (
-    BASE_PROBE_BLOCKS,
     ENV_ASSET_ARCHIVES,
     ENV_ASSET_ROOTS,
     PackConfigSnapshot,
@@ -26,7 +25,6 @@ from .guard_eval import (
     _VANILLA_CHECK_CACHE,
     _VANILLA_PROBE_CACHE,
     _get_pack_signature,
-    _path_provides_vanilla_client,
     can_execute_asset_pipeline as _eval_can_execute,
     has_valid_vanilla_pack,
     snapshot_pack_config,
@@ -402,7 +400,7 @@ def run_task_with_asset_guard(
 
     if status in ("NO_PACKS", "NO_VANILLA"):
         try:
-            from ..launcher_scan import auto_configure_initial_asset_stack
+            from ..launcher import auto_configure_initial_asset_stack
             if auto_configure_initial_asset_stack(prefs) is not None:
                 invalidate_guard_cache()
                 status = check_asset_cache_status(prefs)

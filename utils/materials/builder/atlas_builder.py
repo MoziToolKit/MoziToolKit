@@ -338,7 +338,6 @@ def build_atlas_chunk_material(
         dithered=True,
         transparency_overlap=True,
         raytrace_refraction=False,
-        screen_refraction=False,
     )
 
     register_archetype_material(mat, template_key)

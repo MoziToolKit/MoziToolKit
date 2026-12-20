@@ -381,10 +381,9 @@ def extract_world_point_cloud(obj: Any) -> Optional[Any]:
             return None
         if len(extracted) == 1:
             return extracted[0]
-        from ...bridge.engine import get_libmtk
+        from ...bridge.point_cloud import merge_voxel_point_clouds
 
-        mtk = get_libmtk()
-        return mtk.VoxelPointCloud.merge(extracted) if mtk is not None else None
+        return merge_voxel_point_clouds(extracted)
 
     from ..point_cloud import get_associated_voxel_cloud
 

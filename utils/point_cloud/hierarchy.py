@@ -84,24 +84,6 @@ def setup_voxel_mask_modifier(
     return mod
 
 
-def set_voxel_mask_threshold(
-    obj: Any,
-    threshold: float,
-    invert: Optional[bool] = None,
-    modifier_name: str = MASK_MODIFIER_NAME,
-) -> bool:
-    """Sets the threshold (0.0 to 1.0) and optional invert state of the Mask modifier."""
-    if obj is None:
-        return False
-    mod = obj.modifiers.get(modifier_name)
-    if mod is None or mod.type != "MASK":
-        return False
-    mod.threshold = max(0.0, min(1.0, float(threshold)))
-    if invert is not None:
-        mod.invert_vertex_group = bool(invert)
-    return True
-
-
 def set_voxel_cloud_visibility(
     obj: Any,
     visible: bool,

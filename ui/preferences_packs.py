@@ -196,7 +196,7 @@ def on_detected_instances_launcher_filter_changed(self, context) -> None:
 
     if not is_current_valid:
         if filtered:
-            from ..utils.launcher_scan import find_latest_vanilla_instance, apply_instance_to_preferences
+            from ..utils.launcher import find_latest_vanilla_instance, apply_instance_to_preferences
             best = find_latest_vanilla_instance(filtered) or filtered[0]
             set_is_updating_instance(True)
             try:
@@ -244,7 +244,7 @@ def on_detected_instance_changed(self, context) -> None:
 
     set_is_updating_instance(True)
     try:
-        from ..utils.launcher_scan import apply_instance_to_preferences
+        from ..utils.launcher import apply_instance_to_preferences
         apply_instance_to_preferences(target, self)
         from ..utils.assets.instance_scan import set_last_applied_instance_id
         set_last_applied_instance_id(target.instance_id)

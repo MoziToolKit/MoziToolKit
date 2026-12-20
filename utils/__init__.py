@@ -15,7 +15,7 @@ import bpy
 
 from . import node_groups
 from . import pack_detect
-from . import launcher_scan
+from . import launcher
 
 __all__ = [
     "system",
@@ -24,7 +24,7 @@ __all__ = [
     "async_task",
     "node_groups",
     "pack_detect",
-    "launcher_scan",
+    "launcher",
 ]
 
 

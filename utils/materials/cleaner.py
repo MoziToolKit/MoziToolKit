@@ -92,21 +92,6 @@ def clean_obsolete_mesh_attributes(mesh_or_obj: Any) -> list[str]:
 
     return removed
 
-def mesh_has_animation(mesh_or_obj: Any) -> bool:
-    """Returns True when the mesh carries at least one animated face."""
-    mesh = getattr(mesh_or_obj, "data", mesh_or_obj)
-    attributes = getattr(mesh, "attributes", None)
-    if attributes is None:
-        return False
-    attr = attributes.get(ATTR_ANIM_TIMING)
-    if attr is None or len(attr.data) == 0:
-        return False
-    if hasattr(attr.data, "foreach_get"):
-        raw = np.empty(len(attr.data) * 3, dtype=np.float32)
-        attr.data.foreach_get("vector", raw)
-        return bool((raw[0::3] > 1.0).any())
-    return False
-
 
 def prune_optional_mesh_attributes(
     mesh_or_obj: Any,

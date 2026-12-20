@@ -25,6 +25,71 @@ from .utils import resolve_save_container
 
 logger = logging.getLogger("MoziToolKit.Save.Properties")
 
+_PENDING_SAVE_INIT_NAMES: set[str] = set()
+_DEFERRED_SAVE_INIT_SCHEDULED = False
+
+
+def _flush_deferred_save_props_init() -> Optional[float]:
+    """Timer callback that initializes `mozi_save` outside Blender's read-only `Panel.draw()` lock."""
+    global _DEFERRED_SAVE_INIT_SCHEDULED
+    _DEFERRED_SAVE_INIT_SCHEDULED = False
+    names = list(_PENDING_SAVE_INIT_NAMES)
+    _PENDING_SAVE_INIT_NAMES.clear()
+    if not names or not hasattr(bpy, "data") or not hasattr(bpy.data, "objects"):
+        return None
+
+    initialized_any = False
+    for name in names:
+        obj = bpy.data.objects.get(name)
+        if obj is not None:
+            try:
+                props = get_save_properties(obj, ensure_synced=True)
+                if props is not None:
+                    initialized_any = True
+            except Exception as exc:
+                logger.debug("Deferred mozi_save init failed for %s: %s", name, exc)
+
+    ctx = getattr(bpy, "context", None)
+    if initialized_any and ctx is not None and getattr(ctx, "window_manager", None) is not None:
+        for win in ctx.window_manager.windows:
+            screen = getattr(win, "screen", None)
+            if screen is None:
+                continue
+            for area in screen.areas:
+                if area.type in ("VIEW_3D", "PROPERTIES"):
+                    area.tag_redraw()
+    return None
+
+
+def schedule_deferred_save_props_init(obj: Optional[Any]) -> None:
+    """Safe to call from `Panel.draw()`: schedules ID-writable `mozi_save` sync on next timer tick."""
+    global _DEFERRED_SAVE_INIT_SCHEDULED
+    if obj is None:
+        return
+    name = getattr(obj, "name", None)
+    if not isinstance(name, str) or not name:
+        return
+    _PENDING_SAVE_INIT_NAMES.add(name)
+    if not _DEFERRED_SAVE_INIT_SCHEDULED and hasattr(bpy, "app") and hasattr(bpy.app, "timers"):
+        _DEFERRED_SAVE_INIT_SCHEDULED = True
+        try:
+            bpy.app.timers.register(_flush_deferred_save_props_init, first_interval=0.0)
+        except Exception:
+            _DEFERRED_SAVE_INIT_SCHEDULED = False
+
+
+@bpy.app.handlers.persistent
+def _on_blend_file_post_load_save(_dummy=None) -> None:
+    """Eagerly initializes `mozi_save` for all Save root containers when a `.blend` file loads."""
+    if not hasattr(bpy, "data") or not hasattr(bpy.data, "objects"):
+        return
+    for obj in bpy.data.objects:
+        if hasattr(obj, "get") and obj.get("mtk:is_container") and obj.get("mtk:container_type") == "SAVE":
+            try:
+                get_save_properties(obj, ensure_synced=True)
+            except Exception as exc:
+                logger.debug("load_post mozi_save init skipped for %s: %s", getattr(obj, "name", ""), exc)
+
 
 def _on_save_property_changed(self, context):
     """Marks save properties as dirty when user edits bounds, dimension, or meshing flags."""
@@ -50,10 +115,10 @@ class MoziSaveProperties(bpy.types.PropertyGroup):
         options={"HIDDEN", "SKIP_SAVE"},
     )  # type: ignore
 
-    show_rebuild_settings: BoolProperty(
-        name="Show Re-mesh Settings",
-        description="Toggle re-mesh and selection settings collapsible section",
-        default=False,
+    use_selector_ui: BoolProperty(
+        name="Use 3D Selector UI",
+        description="Launch the native 3D Save Selector window to pick bounds visually. Uncheck to enter coordinates manually",
+        default=True,
     )  # type: ignore
 
     is_dirty: BoolProperty(
@@ -186,10 +251,29 @@ def register():
         except (ValueError, Exception):
             pass
 
+    try:
+        if _on_blend_file_post_load_save not in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.append(_on_blend_file_post_load_save)
+    except Exception:
+        pass
+
 
 def unregister():
     if not bpy:
         return
+    try:
+        if _on_blend_file_post_load_save in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.remove(_on_blend_file_post_load_save)
+    except Exception:
+        pass
+    try:
+        if bpy.app.timers.is_registered(_flush_deferred_save_props_init):
+            bpy.app.timers.unregister(_flush_deferred_save_props_init)
+    except Exception:
+        pass
+    _PENDING_SAVE_INIT_NAMES.clear()
+    global _DEFERRED_SAVE_INIT_SCHEDULED
+    _DEFERRED_SAVE_INIT_SCHEDULED = False
     if hasattr(bpy.types, "Object") and hasattr(bpy.types.Object, "mozi_save"):
         try:
             del bpy.types.Object.mozi_save

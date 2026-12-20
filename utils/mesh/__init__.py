@@ -19,11 +19,7 @@ from .texture import (
     find_face_image,
 )
 from .fluid_uv import (
-    is_fluid_texture_name,
-    is_flowing_fluid_texture,
     process_mesh_fluid_uv_repairs,
-    process_bmesh_fluid_uv_repairs,
-    process_raw_mesh_fluid_uv_repairs,
 )
 
 from .random_extrude import (
@@ -63,11 +59,7 @@ __all__ = [
     "set_select_mode",
     "find_albedo_image_from_material",
     "find_face_image",
-    "is_fluid_texture_name",
-    "is_flowing_fluid_texture",
     "process_mesh_fluid_uv_repairs",
-    "process_bmesh_fluid_uv_repairs",
-    "process_raw_mesh_fluid_uv_repairs",
     "get_face_pixel_step",
     "process_random_extrude",
     "process_random_extrude_mesh_batch",

@@ -78,6 +78,12 @@ def unregister():
         pass
 
     try:
+        from .utils.world.streamer import cancel_active_region_streams
+        cancel_active_region_streams()
+    except Exception:
+        pass
+
+    try:
         from .bridge.selector import close_all_selector_sessions
         close_all_selector_sessions()
     except Exception:

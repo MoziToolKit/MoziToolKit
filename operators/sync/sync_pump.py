@@ -122,38 +122,6 @@ def _register_sync_biome_storage(active_container: Any, storage: Any, context_la
         logger.debug("Failed registering/marking biome storage on %s: %s", context_label, e)
 
 
-def _resolve_sync_bounds(storage: Any = None, props: Any = None, active_container: Any = None) -> Optional[List[int]]:
-    if storage is not None and hasattr(storage, "bounds"):
-        try:
-            raw_b = storage.bounds
-            b = raw_b() if callable(raw_b) else raw_b
-            if b and len(b) == 6:
-                return [int(x) for x in b]
-            elif b and len(b) == 2 and len(b[0]) == 3 and len(b[1]) == 3:
-                return [int(b[0][0]), int(b[0][1]), int(b[0][2]), int(b[1][0]), int(b[1][1]), int(b[1][2])]
-        except Exception:
-            pass
-    if active_container is not None and hasattr(active_container, "get"):
-        cb = active_container.get("mtk_bounds") or active_container.get("mtk_sync_bounds")
-        if cb and len(cb) == 6:
-            return [int(x) for x in cb]
-    if props is not None:
-        try:
-            sx = int(getattr(props, "size_x", 0))
-            sy = int(getattr(props, "size_y", 0))
-            sz = int(getattr(props, "size_z", 0))
-            if sx > 0 and sy > 0 and sz > 0:
-                return [
-                    int(getattr(props, "min_x", 0)),
-                    int(getattr(props, "min_y", 0)),
-                    int(getattr(props, "min_z", 0)),
-                    sx, sy, sz,
-                ]
-        except Exception:
-            pass
-    return None
-
-
 def _get_active_props(context: Optional[bpy.types.Context] = None, root_container: Optional[bpy.types.Object] = None) -> Optional[bpy.types.PropertyGroup]:
     """Resolves active live sync properties bound to container or scene."""
     if root_container is not None and hasattr(root_container, "mozi_sync"):

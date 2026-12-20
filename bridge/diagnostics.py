@@ -243,6 +243,16 @@ def format_timing(
     )
 
 
+def get_native_threading_info() -> Optional[Dict[str, Any]]:
+    """Returns native Rayon worker pool diagnostics from `libmtk_py.threading_info()`, or None if unavailable."""
+    from .engine import get_libmtk
+
+    mtk = get_libmtk()
+    if mtk is None:
+        return None
+    return dict(mtk.threading_info())
+
+
 def clear_last_profile() -> None:
     """Clears the cached profile."""
     global _LAST_PROFILE

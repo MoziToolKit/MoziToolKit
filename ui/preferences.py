@@ -10,7 +10,7 @@ from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntPropert
 
 from ..bridge.meshing_options import MESHING_OPTION_DEFAULTS, REGION_CHUNKS_ITEMS, WELD_MODE_ITEMS
 from ..utils.config import get_config_manager
-from ..utils.materials.biome import BIOME_ENUM_ITEMS
+from ..utils.materials.biome import DEFAULT_BIOME_ENUM_INDEX, get_biome_enum_items
 
 from .preferences_utils import _safe_get_prefs, refresh_ui_and_menus
 from .preferences_packs import (
@@ -60,8 +60,6 @@ __all__ = [
     "on_item_label_changed",
     "reorder_resource_packs_by_tier",
     "populate_resource_packs",
-    "sync_prefs_from_json",
-    "save_prefs_to_json",
     "MOZI_PG_resource_pack_entry",
     "MOZI_UL_resource_packs_list",
     "MOZI_PG_context_menu_item",
@@ -83,7 +81,6 @@ __all__ = [
     "MOZI_OT_menu_export_config",
     "MOZI_OT_menu_import_config",
     "MOZI_AddonPreferences",
-    "PREFERENCES_CLASSES",
 ]
 
 
@@ -122,16 +119,6 @@ def on_dna_setting_changed(self, context):
     except Exception:
         pass
     refresh_ui_and_menus(context)
-
-
-def sync_prefs_from_json(prefs):
-    """Populate preferences PropertyGroups from central ConfigManager."""
-    get_config_manager().sync_to_preferences(prefs)
-
-
-def save_prefs_to_json(prefs):
-    """Save preferences PropertyGroups state to central ConfigManager."""
-    get_config_manager().sync_from_preferences(prefs)
 
 
 from ..bridge.prefs import get_root_package
@@ -193,8 +180,8 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
     biome_preset: EnumProperty(
         name="Biome Palette",
         description="Choose the Minecraft Biome color palette preset for grass, foliage, and water tinting",
-        items=BIOME_ENUM_ITEMS,
-        default='PLAINS',
+        items=get_biome_enum_items,
+        default=DEFAULT_BIOME_ENUM_INDEX,
         update=on_material_setting_changed,
     )
 
@@ -428,10 +415,3 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
 
     def draw_misc(self, layout, context):
         draw_misc_tab(self, layout, context)
-
-
-PREFERENCES_CLASSES = (
-    *PACKS_CLASSES,
-    *MENUS_CLASSES,
-    MOZI_AddonPreferences,
-)

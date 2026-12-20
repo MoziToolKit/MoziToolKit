@@ -27,6 +27,7 @@ from .properties import get_save_properties
 from .utils import (
     build_save_selector_apply_handler,
     collect_world_save_targets,
+    ensure_unique_save_uuid,
     resolve_save_container,
 )
 
@@ -78,7 +79,7 @@ class MOZI_OT_open_save_selector(bpy.types.Operator):
             self.report({"WARNING"}, "No valid Minecraft Save container selected.")
             return {"CANCELLED"}
 
-        save_uuid = str(target.get("mozi_save_uuid") or target.get("mtk:container_id") or "")
+        save_uuid = ensure_unique_save_uuid(target)
         world_dir = get_save_registry().get_world_dir(save_uuid)
         if not world_dir or not world_dir.exists():
             self.report({"WARNING"}, "Local save folder not found; please relink the save folder.")

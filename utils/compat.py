@@ -54,17 +54,12 @@ def ensure_material_node_tree(mat: Any) -> Any:
 
 
 def set_material_displacement_method(mat: Any, method: str = "BOTH") -> None:
-    """Configure material displacement method for Cycles and EEVEE across Blender versions."""
+    """Configure material displacement method for Cycles and EEVEE (Blender 4.2+)."""
     if not mat:
         return
     if hasattr(mat, "displacement_method"):
         try:
             mat.displacement_method = method
-        except Exception:
-            pass
-    elif hasattr(mat, "cycles") and hasattr(mat.cycles, "displacement_method"):
-        try:
-            mat.cycles.displacement_method = method
         except Exception:
             pass
 
@@ -75,20 +70,14 @@ def set_material_alpha_mode(
     dithered: bool = True,
     transparency_overlap: Optional[bool] = None,
     raytrace_refraction: Optional[bool] = None,
-    screen_refraction: Optional[bool] = None,
 ) -> None:
-    """Configure material alpha/transparency method across EEVEE Next (4.2+) and legacy APIs."""
+    """Configure material alpha/transparency method for EEVEE Next (Blender 4.2+)."""
     if not mat:
         return
 
     if hasattr(mat, "surface_render_method"):
         try:
             mat.surface_render_method = "DITHERED" if dithered else "BLENDED"
-        except Exception:
-            pass
-    elif hasattr(mat, "blend_method"):
-        try:
-            mat.blend_method = "HASHED" if dithered else "BLEND"
         except Exception:
             pass
 
@@ -100,11 +89,6 @@ def set_material_alpha_mode(
     if raytrace_refraction is not None and hasattr(mat, "use_raytrace_refraction"):
         try:
             mat.use_raytrace_refraction = bool(raytrace_refraction)
-        except Exception:
-            pass
-    if screen_refraction is not None and hasattr(mat, "use_screen_refraction"):
-        try:
-            mat.use_screen_refraction = bool(screen_refraction)
         except Exception:
             pass
 

@@ -10,17 +10,18 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from ..engine import get_libmtk, require_libmtk
+from ..engine import require_libmtk
 
 logger = logging.getLogger(__name__)
 
-mtk_inst = get_libmtk()
-TINT_TYPE_NONE: int = getattr(mtk_inst, "TINT_TYPE_NONE", 0) if mtk_inst else 0
-TINT_TYPE_GRASS: int = getattr(mtk_inst, "TINT_TYPE_GRASS", 1) if mtk_inst else 1
-TINT_TYPE_FOLIAGE: int = getattr(mtk_inst, "TINT_TYPE_FOLIAGE", 2) if mtk_inst else 2
-TINT_TYPE_WATER: int = getattr(mtk_inst, "TINT_TYPE_WATER", 3) if mtk_inst else 3
-TINT_TYPE_HARDCODED: int = getattr(mtk_inst, "TINT_TYPE_HARDCODED", 4) if mtk_inst else 4
-TINT_TYPE_DRY_FOLIAGE: int = getattr(mtk_inst, "TINT_TYPE_DRY_FOLIAGE", 5) if mtk_inst else 5
+# Canonical Tint Type protocol constants (aligned with libmtk_py::TINT_TYPE_*).
+# Kept as pure integer literals to avoid eagerly loading libmtk_py at import time.
+TINT_TYPE_NONE: int = 0
+TINT_TYPE_GRASS: int = 1
+TINT_TYPE_FOLIAGE: int = 2
+TINT_TYPE_WATER: int = 3
+TINT_TYPE_HARDCODED: int = 4
+TINT_TYPE_DRY_FOLIAGE: int = 5
 
 
 def get_biome_meta(biome_name: str) -> Dict[str, Any]:

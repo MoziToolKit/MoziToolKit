@@ -41,7 +41,7 @@ def _get_world_mod():
 
 
 def build_mesher_config(
-    mtk: Any,
+    mtk: Optional[Any] = None,
     *,
     enable_ao: bool = True,
     mesh_fluids: bool = True,
@@ -61,6 +61,8 @@ def build_mesher_config(
     allow_network: Optional[bool] = None,
 ) -> Any:
     """Build a native MesherConfig from canonical meshing parameters."""
+    if mtk is None:
+        mtk = require_libmtk("build_mesher_config")
     from ..network import is_online_access_allowed
 
     net_allowed = (
@@ -287,7 +289,7 @@ def mesh_voxel_storage(
             dirty_count = cached_world.sync_from_storage(storage)
             if sections_only:
                 if defer_meshing:
-                    if dirty_count > 0 and hasattr(cached_world, "clear_section_mesh_cache"):
+                    if dirty_count > 0:
                         cached_world.clear_section_mesh_cache()
                 elif dirty_count > 0:
                     if progress_callback is not None:

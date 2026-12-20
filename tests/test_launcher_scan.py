@@ -1,5 +1,5 @@
 """
-Tests for launcher and game instance discovery (``utils.launcher_scan``).
+Tests for launcher and game instance discovery (``utils.launcher``).
 
 Tests synthetic directory structures for Prism Launcher, Official Launcher, HMCL (isolated),
 Modrinth App, CurseForge, and custom directories.
@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from MoziToolKit.utils.launcher_scan import (
+from MoziToolKit.utils.launcher import (
     ISOLATION_ISOLATED,
     ISOLATION_SHARED,
     LAUNCHER_CURSEFORGE,
@@ -234,7 +234,7 @@ class TestLauncherScan(unittest.TestCase):
             LAUNCHER_MODRINTH: [],
             LAUNCHER_CURSEFORGE: [],
         }
-        with patch("MoziToolKit.utils.launcher_scan.get_default_search_roots", return_value=mock_roots):
+        with patch("MoziToolKit.utils.launcher.aggregate.get_default_search_roots", return_value=mock_roots):
             instances = scan_all_instances(custom_directories=[self.root / "MyCustomGame"])
             self.assertIsInstance(instances, list)
             for inst in instances:
@@ -299,7 +299,7 @@ class TestLauncherScan(unittest.TestCase):
         try:
             prefs.resource_packs.clear()
             prefs.initial_auto_setup_done = False
-            with patch("MoziToolKit.utils.launcher_scan.scan_all_instances", return_value=[candidate]):
+            with patch("MoziToolKit.utils.launcher.applier.scan_all_instances", return_value=[candidate]):
                 best = auto_configure_initial_asset_stack(prefs)
                 self.assertEqual(best, candidate)
                 self.assertTrue(prefs.initial_auto_setup_done)
@@ -422,12 +422,7 @@ class TestLauncherScan(unittest.TestCase):
                 pref_packs._set_is_reordering(False)
 
     def test_options_txt_resource_pack_priority_and_enabled_states(self):
-        """Tests that options.txt resourcePacks stack determines pack order and enabled status."""
-        from MoziToolKit.utils.launcher_scan import (
-            parse_options_resource_packs,
-            resolve_instance_resource_packs,
-        )
-
+        """Tests that options.txt resourcePacks stack determines pack order and enabled status via Rust launcher scanner."""
         game_dir = self.root / "game_opt_test"
         rp_dir = game_dir / "resourcepacks"
         rp_dir.mkdir(parents=True)
@@ -439,21 +434,14 @@ class TestLauncherScan(unittest.TestCase):
         (rp_dir / "pack_explicit_disabled.zip.disabled").write_bytes(b"dummy")
 
         # In Minecraft options.txt, pack_top overrides pack_overlay, which overrides pack_base.
-        # Order written in options.txt: ["vanilla", "file/pack_base.zip", "file/pack_overlay.zip", "file/pack_top.zip"]
         options_content = (
             'resourcePacks:["vanilla","file/pack_base.zip","file/pack_overlay.zip","file/pack_top.zip"]\n'
         )
         (game_dir / "options.txt").write_text(options_content, encoding="utf-8")
 
-        # 1. Test raw parser
-        parsed = parse_options_resource_packs(game_dir / "options.txt")
-        self.assertEqual(
-            parsed,
-            ["vanilla", "file/pack_base.zip", "file/pack_overlay.zip", "file/pack_top.zip"],
-        )
-
-        # 2. Test instance pack resolution and priority ordering
-        packs = resolve_instance_resource_packs(game_dir)
+        instances = scan_custom_directory(game_dir)
+        self.assertEqual(len(instances), 1)
+        packs = instances[0].resource_packs
         self.assertEqual(len(packs), 5)
 
         # In MoziToolKit (resolution stack): index 0 must be the highest priority (pack_top)
@@ -558,7 +546,7 @@ class TestLauncherScan(unittest.TestCase):
     def test_apply_instance_to_preferences_full_tier_stack_integration(self):
         """Tests that applying an instance to preferences populates enabled/disabled states and tier priority."""
         from MoziToolKit.utils.system import get_prefs
-        from MoziToolKit.utils.launcher_scan import DiscoveredResourcePack, DiscoveredMod
+        from MoziToolKit.utils.launcher import DiscoveredResourcePack, DiscoveredMod
 
         prefs = get_prefs()
         if prefs is None:
@@ -630,7 +618,7 @@ class TestLauncherScan(unittest.TestCase):
                 elem.enabled = enabled
 
     def test_matches_launcher_filter(self):
-        from MoziToolKit.utils.launcher_scan import (
+        from MoziToolKit.utils.launcher import (
             LAUNCHER_CURSEFORGE,
             LAUNCHER_CUSTOM,
             LAUNCHER_HMCL,

@@ -9,14 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-import numpy as np
-
 from .constants import (
-    ATTR_BLOCK_X,
-    ATTR_BLOCK_Y,
-    ATTR_BLOCK_Z,
-    ATTR_BIOME_IDX,
-    ATTR_BLOCK_STATE_IDX,
     PROP_BIOME_PALETTE,
     PROP_BLOCK_ENTITY_PALETTE,
     PROP_BLOCK_PALETTE,

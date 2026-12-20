@@ -366,8 +366,37 @@ def start_save_region_stream(
     return stream_task, _level_meta_to_dict(level_meta), setup_ms
 
 
+def normalize_dimension(raw_dim: Optional[str]) -> str:
+    """Normalizes a Minecraft dimension identifier via Rust `mtk-save`."""
+    mtk = require_libmtk("normalize_dimension")
+    if raw_dim is not None and not isinstance(raw_dim, str):
+        raw_dim = None
+    return mtk.normalize_dimension(raw_dim)
+
+
+def resolve_world_directory(path: str | Path | None) -> Optional[Path]:
+    """Resolves the root directory of a Minecraft save via Rust `mtk-save`."""
+    if not path:
+        return None
+    mtk = require_libmtk("resolve_world_directory")
+    resolved = mtk.resolve_world_directory(str(path))
+    return Path(resolved) if resolved else None
+
+
+def load_yefira_selection_raw(path: str | Path | None) -> Optional[Dict[str, Any]]:
+    """Loads raw Yefira selection dict via Rust `mtk-save`."""
+    if not path:
+        return None
+    mtk = require_libmtk("load_yefira_selection")
+    raw = mtk.load_yefira_selection(str(path))
+    return dict(raw) if raw else None
+
+
 __all__ = [
     "inspect_minecraft_save",
     "load_and_mesh_minecraft_save",
+    "load_yefira_selection_raw",
+    "normalize_dimension",
+    "resolve_world_directory",
     "start_save_region_stream",
 ]

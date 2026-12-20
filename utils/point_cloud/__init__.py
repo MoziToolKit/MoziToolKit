@@ -19,7 +19,6 @@ from .hierarchy import (
     is_voxel_cloud_visible,
     resolve_world_point_clouds,
     set_voxel_cloud_visibility,
-    set_voxel_mask_threshold,
     set_world_clouds_visibility,
     setup_voxel_mask_modifier,
 )
@@ -30,7 +29,6 @@ __all__ = [
     "is_voxel_cloud_object",
     "resolve_world_point_clouds",
     "setup_voxel_mask_modifier",
-    "set_voxel_mask_threshold",
     "set_voxel_cloud_visibility",
     "set_world_clouds_visibility",
     "is_voxel_cloud_visible",

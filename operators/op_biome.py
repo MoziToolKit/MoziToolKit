@@ -10,7 +10,8 @@ from bpy.props import BoolProperty, EnumProperty
 
 from ..bridge.engine import ENGINE_STATE_READY, get_engine_status
 from ..utils.materials.biome import (
-    BIOME_ENUM_ITEMS,
+    DEFAULT_BIOME_ENUM_INDEX,
+    get_biome_enum_items,
     is_mtk_object,
     resolve_biome_targets,
     update_object_biome,
@@ -27,8 +28,8 @@ class MOZI_OT_set_object_biome(bpy.types.Operator):
     biome_preset: EnumProperty(
         name="Biome",
         description="Choose the Minecraft Biome color palette preset",
-        items=BIOME_ENUM_ITEMS,
-        default="PLAINS",
+        items=get_biome_enum_items,
+        default=DEFAULT_BIOME_ENUM_INDEX,
     )
     apply_to_selected: BoolProperty(
         name="Apply to All Selected",

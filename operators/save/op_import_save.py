@@ -379,9 +379,28 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             self.report({"ERROR"}, f"Folder does not exist: {path}")
             return {"CANCELLED"}
 
-        # If Yefira selection is enabled, ensure latest coordinates are applied
-        if self.use_yefira_selection:
+        # If Yefira selection is enabled in manual mode, ensure latest coordinates are applied
+        if not self.use_selector_ui and self.use_yefira_selection:
             apply_yefira_selection_to_op(self, context)
+
+        from .utils import NEW_CONTAINER_APPLY_KEY, pop_pending_selector_apply
+
+        pending_apply = (
+            pop_pending_selector_apply(NEW_CONTAINER_APPLY_KEY)
+            if not self.use_selector_ui
+            else None
+        )
+        _notify_fired = False
+
+        def _notify_selector(ok: bool, msg: str) -> None:
+            nonlocal _notify_fired
+            if _notify_fired or pending_apply is None or pending_apply.on_done is None:
+                return
+            _notify_fired = True
+            try:
+                pending_apply.on_done(ok, msg)
+            except Exception as exc:
+                logger.debug("Selector import completion callback error: %s", exc)
 
         try:
             from ...utils.system.dependencies import get_prefs
@@ -399,10 +418,12 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         can_run, reason = can_execute_asset_pipeline(prefs)
         if not can_run:
             self.report({"WARNING"}, reason)
+            _notify_selector(False, reason)
             return {"CANCELLED"}
         blocked, lock_reason = is_cache_read_blocked(prefs)
         if blocked:
             self.report({"WARNING"}, lock_reason)
+            _notify_selector(False, lock_reason)
             return {"CANCELLED"}
 
         # Asset readiness gate. Precompilation and asset loading touch bpy, so they
@@ -411,6 +432,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         status = check_asset_cache_status(prefs)
         if status in ("NO_PACKS", "NO_VANILLA"):
             self.report({"WARNING"}, reason)
+            _notify_selector(False, reason)
             return {"CANCELLED"}
         if status in ("MISSING", "STALE"):
             try:
@@ -418,9 +440,11 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 success, _ = ensure_pipeline_assets_ready_sync(prefs)
             except Exception as e:
                 self.report({"ERROR"}, f"Failed to precompile assets: {e}")
+                _notify_selector(False, f"Failed to precompile assets: {e}")
                 return {"CANCELLED"}
             if not success:
                 self.report({"ERROR"}, "Failed to precompile assets.")
+                _notify_selector(False, "Failed to precompile assets.")
                 return {"CANCELLED"}
             status = "READY"
 
@@ -506,10 +530,12 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     )
 
                 _report_import_result(self, self.dimension, stats)
+                _notify_selector(True, f"Imported '{stats['level_name']}' ({self.dimension})")
                 return {"FINISHED"}
             except Exception as e:
                 logger.exception("Failed importing Minecraft world save")
                 self.report({"ERROR"}, f"Save import failed: {e}")
+                _notify_selector(False, f"Save import failed: {e}")
                 return {"CANCELLED"}
             finally:
                 end_cache_task(task_token, task_guard)
@@ -524,6 +550,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             )
         except Exception as e:
             self.report({"WARNING"}, str(e))
+            _notify_selector(False, str(e))
             return {"CANCELLED"}
 
         target_kwargs: Dict[str, Any] = {
@@ -572,8 +599,10 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         )
 
         dim_label = self.dimension
+        handed_off_to_stream = False
 
         def on_success(result_tuple):
+            nonlocal handed_off_to_stream
             result, did_precompile = result_tuple
             if did_precompile:
                 try:
@@ -587,14 +616,15 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     err = stream_stats.get("error")
                     if err:
                         logger.error("Save region stream error for '%s': %s", dim_label, err)
+                        _notify_selector(False, f"Import stream error: {err}")
                     else:
-                        logger.info(
-                            "Completed save stream '%s' (%s): %d regions, %d faces",
-                            meta.get("level_name", ""),
-                            dim_label,
-                            int(stream_stats.get("region_count", 0)),
-                            int(stream_stats.get("face_count", 0)),
+                        msg = (
+                            f"Imported '{meta.get('level_name', '')}' ({dim_label}): "
+                            f"{int(stream_stats.get('face_count', 0)):,} faces "
+                            f"across {int(stream_stats.get('region_count', 0))} regions"
                         )
+                        logger.info(msg)
+                        _notify_selector(True, msg)
 
                 obj, stats = apply_streamed_save_to_blender(
                     stream_task=stream_task,
@@ -622,12 +652,14 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     on_complete=_on_stream_done,
                 )
                 if stats.get("streaming"):
+                    handed_off_to_stream = True
                     self.report(
                         {"INFO"},
                         f"Streaming '{stats['level_name']}' ({dim_label}) across {stats['region_count']} regions...",
                     )
                 else:
                     _report_import_result(self, dim_label, stats)
+                    _notify_selector(True, f"Imported '{stats['level_name']}' ({dim_label})")
                 return
 
             mesh_data, meta, storage, elapsed_ms = result
@@ -655,6 +687,17 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 region_chunks=rc,
             )
             _report_import_result(self, dim_label, stats)
+            _notify_selector(True, f"Imported '{stats['level_name']}' ({dim_label})")
+
+        def on_error(err):
+            msg = f"Save import failed: {err}"
+            self.report({"ERROR"}, msg)
+            _notify_selector(False, msg)
+
+        def on_cleanup():
+            end_cache_task(task_token, task_guard)
+            if not handed_off_to_stream:
+                _notify_selector(False, "Import cancelled")
 
         reporter = BlenderProgressReporter(context=context, total=100, title=f"Import {self.dimension}")
         try:
@@ -666,10 +709,12 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 on_success=on_success,
                 title=f"Import {self.dimension}",
             )
-            self._runner.on_cleanup = lambda: end_cache_task(task_token, task_guard)
+            self._runner.on_error = on_error
+            self._runner.on_cleanup = on_cleanup
             return self._runner.start()
-        except Exception:
+        except Exception as exc:
             end_cache_task(task_token, task_guard)
+            _notify_selector(False, f"Import failed: {exc}")
             raise
 
     def modal(self, context, event):

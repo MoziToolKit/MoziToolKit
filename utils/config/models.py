@@ -102,6 +102,7 @@ class MaterialSettings:
     subsurface_method: str = "BURLEY"  # BURLEY | RANDOM_WALK
     enable_vertex_ao: bool = True
     max_cache_size_mb: int = 1024
+    use_3d_selector_ui: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -122,6 +123,7 @@ class MaterialSettings:
             "subsurface_method": self.subsurface_method,
             "enable_vertex_ao": self.enable_vertex_ao,
             "max_cache_size_mb": self.max_cache_size_mb,
+            "use_3d_selector_ui": self.use_3d_selector_ui,
         }
 
     @classmethod
@@ -174,6 +176,7 @@ class MaterialSettings:
             subsurface_method=sss_method,
             enable_vertex_ao=bool(data.get("enable_vertex_ao", True)),
             max_cache_size_mb=max_cache_size_mb,
+            use_3d_selector_ui=bool(data.get("use_3d_selector_ui", True)),
         )
 
 

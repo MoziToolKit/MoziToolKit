@@ -83,6 +83,15 @@ def _draw_meshing_panel_content(layout: bpy.types.UILayout, context) -> None:
     )
 
     # 3. Rebuild action bar
+    if container_type == "SAVE":
+        save_props = getattr(target, "mozi_save", None)
+        if save_props is not None and getattr(save_props, "is_dirty", False):
+            save_notice = layout.box()
+            save_notice.label(
+                text=tr("Selection bounds modified: use Refresh Model in World Save to reload chunks."),
+                icon="INFO",
+            )
+
     if props.is_dirty:
         notice = layout.box()
         notice.alert = True

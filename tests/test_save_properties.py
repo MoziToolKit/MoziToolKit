@@ -286,6 +286,7 @@ class TestSaveProperties(unittest.TestCase):
 
             m_props = ensure_object_meshing_props_initialized(self.root)
             m_props.enable_ao = False
+            m_props.region_chunks = "0"
 
             class DummyRefreshOp:
                 def __init__(self):
@@ -346,43 +347,66 @@ class TestSaveProperties(unittest.TestCase):
             self.assertEqual(self.root["mtk_dimension"], "the_end")
             self.assertFalse(props.is_dirty)
 
-    def test_ui_panel_rendering_collapsed_and_expanded(self):
-        """Verifies _draw_save_container_ui draws collapsible settings and dirty notices."""
+    def test_ui_panel_rendering_selector_and_manual_modes(self):
+        """Verifies _draw_save_container_ui toggles between 3D Selector mode and manual bounds + meshing options."""
+        from MoziToolKit.ui.panel_save import (
+            MOZI_PT_save_container_data,
+            MOZI_PT_save_container_object,
+        )
+
         tmp_path = Path(self.tmp_reg_dir.name) / "World"
         tmp_path.mkdir(exist_ok=True)
         (tmp_path / "level.dat").write_text("dummy")
         reg = get_save_registry()
         reg.relink_save("uuid-save-101", tmp_path)
 
-        layout = _DummyLayout()
-        ctx = types.SimpleNamespace(active_object=self.root)
+        ctx = types.SimpleNamespace(object=self.root, active_object=self.root)
+        # Properties Editor: both Object tab and Object Data tab must show for Save root container
+        self.assertTrue(MOZI_PT_save_container_object.poll(ctx))
+        self.assertTrue(MOZI_PT_save_container_data.poll(ctx))
+        ctx_child = types.SimpleNamespace(object=self.mesh, active_object=self.mesh)
+        self.assertTrue(MOZI_PT_save_container_object.poll(ctx_child))
 
-        # 1. Collapsed state
+        # 1. Default 3D Selector mode (use_selector_ui=True)
+        layout = _DummyLayout()
         props = get_save_properties(self.root)
-        props.show_rebuild_settings = False
+        self.assertTrue(props.use_selector_ui)
         props.is_dirty = False
         _draw_save_container_ui(layout, ctx)
 
         prop_names = [p[1] for p in layout.all_props()]
-        self.assertIn("show_rebuild_settings", prop_names)
+        op_ids = [op[0] for op in layout.all_operators()]
+        self.assertIn("use_selector_ui", prop_names)
         self.assertNotIn("dimension", prop_names)
+        self.assertNotIn("min_coord", prop_names)
+        self.assertEqual(op_ids.count("mozi.open_save_selector"), 1)
+        self.assertIn("mozi.refresh_save_mesh", op_ids)
 
-        # 2. Expanded and dirty state
+        # 2. Manual mode (use_selector_ui=False) shows dimension, bounds, and meshing options inline
         layout2 = _DummyLayout()
-        props.show_rebuild_settings = True
+        props.use_selector_ui = False
         props.is_dirty = True
         _draw_save_container_ui(layout2, ctx)
 
         prop_names2 = [p[1] for p in layout2.all_props()]
+        self.assertIn("use_selector_ui", prop_names2)
         self.assertIn("dimension", prop_names2)
         self.assertIn("min_coord", prop_names2)
         self.assertIn("max_coord", prop_names2)
+        self.assertIn("enable_ao", prop_names2)
+        self.assertIn("mesh_fluids", prop_names2)
+        self.assertIn("weld_mode", prop_names2)
+        self.assertIn("region_chunks", prop_names2)
+        self.assertIn("origin_centered", prop_names2)
+        self.assertIn("enable_ctm", prop_names2)
+        self.assertIn("enable_animated_textures", prop_names2)
 
-        op_ids = [op[0] for op in layout2.all_operators()]
-        self.assertIn("mozi.save_reset_settings", op_ids)
-        self.assertIn("mozi.refresh_save_mesh", op_ids)
+        op_ids2 = [op[0] for op in layout2.all_operators()]
+        self.assertNotIn("mozi.open_save_selector", op_ids2)
+        self.assertIn("mozi.save_reset_settings", op_ids2)
+        self.assertIn("mozi.refresh_save_mesh", op_ids2)
 
-        # 3. Meshing options live in the standalone SSOT Meshing Settings panel
+        # 3. Meshing options also remain available in the standalone SSOT Meshing Settings panel
         from MoziToolKit.ui.panel_meshing import MOZI_PT_view3d_meshing_options
 
         layout3 = _DummyLayout()

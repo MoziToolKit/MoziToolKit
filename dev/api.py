@@ -250,11 +250,6 @@ def clear_material_cache(prefs=None) -> int:
             prefs = None
 
     try:
-        bridge.reset_shared_face_culler()
-    except Exception:
-        pass
-
-    try:
         clear_last_profile()
     except Exception:
         pass

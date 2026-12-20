@@ -26,15 +26,8 @@ from .models import (
     matches_launcher_filter,
 )
 from .detector import (
-    _collect_candidate_pack_dirs,
-    _scan_directory_mods,
-    _scan_directory_packs,
-    _scan_single_pack_dir,
-    _verify_client_jar,
     filter_functional_mods,
     get_default_search_roots,
-    parse_options_resource_packs,
-    resolve_instance_resource_packs,
 )
 from .scanners import (
     _scan_single_prism_instance,
@@ -76,15 +69,8 @@ __all__ = [
     "DiscoveredMod",
     "DiscoveredResourcePack",
     "matches_launcher_filter",
-    "_collect_candidate_pack_dirs",
-    "_scan_directory_mods",
-    "_scan_directory_packs",
-    "_scan_single_pack_dir",
-    "_verify_client_jar",
     "filter_functional_mods",
     "get_default_search_roots",
-    "parse_options_resource_packs",
-    "resolve_instance_resource_packs",
     "_scan_single_prism_instance",
     "scan_all_instances",
     "scan_curseforge_instances",

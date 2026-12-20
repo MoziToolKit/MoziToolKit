@@ -13,7 +13,8 @@ from .biome import (
     get_biome_colors,
     compute_biome_tint_attributes_paletted,
     apply_biome_tint_attributes,
-    BIOME_ENUM_ITEMS,
+    get_biome_enum_items,
+    DEFAULT_BIOME_ENUM_INDEX,
 )
 import bpy
 from .updater import (
@@ -28,6 +29,8 @@ from .updater import (
 )
 
 def __getattr__(name: str):
+    if name == "BIOME_ENUM_ITEMS":
+        return get_biome_enum_items()
     if name == "BiomeResolver":
         from ....bridge.material import BiomeResolver
 
@@ -46,6 +49,8 @@ __all__ = [
     "get_biome_colors",
     "compute_biome_tint_attributes_paletted",
     "apply_biome_tint_attributes",
+    "get_biome_enum_items",
+    "DEFAULT_BIOME_ENUM_INDEX",
     "BIOME_ENUM_ITEMS",
     "is_mtk_object",
     "resolve_biome_targets",

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..engine import get_libmtk
 from ..prefs import get_prefs
@@ -22,19 +22,15 @@ ENV_ASSET_ARCHIVES = ("MTK_TEST_JAR", "MC_JAR")
 
 _CACHED_PACK_STACK: Optional[Any] = None
 _CACHED_STACK_SIGNATURE: Optional[tuple] = None
-_CACHED_CTM_SOLVER: Optional[Any] = None
-_CACHED_CTM_SIGNATURE: Optional[tuple] = None
 _VANILLA_PROBE_CACHE: Dict[Tuple[str, int, int], bool] = {}
 _VANILLA_CHECK_CACHE: Dict[Any, bool] = {}
 
 
 def invalidate_pack_stack_cache() -> None:
-    """Invalidates memoized ResourcePackStack, CtmSolver, and vanilla check caches."""
-    global _CACHED_PACK_STACK, _CACHED_STACK_SIGNATURE, _CACHED_CTM_SOLVER, _CACHED_CTM_SIGNATURE
+    """Invalidates memoized ResourcePackStack and vanilla check caches."""
+    global _CACHED_PACK_STACK, _CACHED_STACK_SIGNATURE
     _CACHED_PACK_STACK = None
     _CACHED_STACK_SIGNATURE = None
-    _CACHED_CTM_SOLVER = None
-    _CACHED_CTM_SIGNATURE = None
     _VANILLA_PROBE_CACHE.clear()
     _VANILLA_CHECK_CACHE.clear()
 
@@ -131,7 +127,6 @@ def get_configured_ctm_solver(prefs=None, force: bool = False) -> Optional[Any]:
     Runtime strictly reads precompiled CTM rules from the asset cache (SSOT).
     Returns None if cache is missing, invalid, or has no CTM rules.
     """
-    global _CACHED_CTM_SOLVER
     if not force and prefs is not None and not getattr(prefs, "enable_ctm", True):
         return None
 

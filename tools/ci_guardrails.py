@@ -32,6 +32,12 @@ ROOT_PARENT = MOZI_ROOT.parent
 def check_layer_isolation() -> list[str]:
     errors: list[str] = []
     forbidden_modules = {"libmtk_py", "libmtk_blender_dna", "libmtk_selector"}
+    forbidden_engine_getters = {
+        "get_libmtk",
+        "require_libmtk",
+        "get_libmtk_dna",
+        "get_libmtk_selector",
+    }
     for sub in ("ui", "operators", "utils"):
         base = MOZI_ROOT / sub
         if not base.exists():
@@ -51,6 +57,13 @@ def check_layer_isolation() -> list[str]:
                         errors.append(
                             f"{rel}:{node.lineno}: forbidden direct import from `{node.module}` outside bridge/ (Rule 2)"
                         )
+                    elif node.module.endswith("bridge.engine") or node.module == "bridge":
+                        for alias in node.names:
+                            if alias.name in forbidden_engine_getters:
+                                errors.append(
+                                    f"{rel}:{node.lineno}: forbidden direct native handle import `{alias.name}` "
+                                    f"from `{node.module}` outside bridge/ (Rule 2: wrap in bridge/)"
+                                )
     return errors
 
 

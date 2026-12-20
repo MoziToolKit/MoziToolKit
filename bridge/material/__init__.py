@@ -37,18 +37,14 @@ def is_material_bridge_available() -> bool:
 
 
 def __getattr__(name: str) -> Any:
-    mtk = get_libmtk()
     if name in ("BiomeResolver", "BakedAtlas"):
+        mtk = get_libmtk()
         if mtk is None:
             require_libmtk("material & biome bridge")
         val = getattr(mtk, name, None)
         if val is None:
             raise AttributeError(f"libmtk_py does not expose '{name}'")
         return val
-    if name.startswith("TINT_TYPE_"):
-        if mtk is None:
-            require_libmtk("material & biome bridge")
-        return getattr(mtk, name)
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 

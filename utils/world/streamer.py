@@ -14,12 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import bpy
 
-from ...bridge.mesh import inject_mesh_data
-from ...bridge.point_cloud import inject_voxel_point_cloud
-from ...bridge.world import resolve_dynamic_entity_atlases, resolve_dynamic_entity_slots
-from ..materials.builder.world_binding import ensure_world_materials
-from ..point_cloud.dirty_tracker import mark_cloud_clean, suppress_cloud_dirty_tracking
-from ..point_cloud.hierarchy import setup_voxel_mask_modifier
+from ...bridge.world import resolve_dynamic_entity_slots
 from ..progress import BlenderProgressReporter
 from .assembler import persist_dynamic_entity_slots
 from .regions import (

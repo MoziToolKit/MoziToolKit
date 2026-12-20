@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
 
-from ..engine import get_libmtk
+from ..engine import get_libmtk, require_libmtk
 from ..prefs import get_prefs
 from .pack import (
     get_configured_pack_paths,
@@ -40,12 +40,6 @@ def register_cache_invalidation_callback(callback: Any) -> None:
     """Registers a listener to be notified when the in-memory asset cache is invalidated."""
     if callback not in _CACHE_INVALIDATION_CALLBACKS:
         _CACHE_INVALIDATION_CALLBACKS.append(callback)
-
-
-def unregister_cache_invalidation_callback(callback: Any) -> None:
-    """Unregisters a previously registered asset cache invalidation listener."""
-    if callback in _CACHE_INVALIDATION_CALLBACKS:
-        _CACHE_INVALIDATION_CALLBACKS.remove(callback)
 
 
 def _resolve_prefs(prefs=None):
@@ -197,10 +191,6 @@ def _cheap_pack_paths_sig(prefs=None) -> Tuple[Tuple[str, int], ...]:
             mtime_ns = 0
         sig.append((raw, mtime_ns))
     return tuple(sig)
-
-
-def _get_active_cache_identity() -> Tuple[Optional[str], float]:
-    return _ACTIVE_CACHE_PKG_PATH, _ACTIVE_CACHE_MTIME
 
 
 def open_active_asset_cache(prefs=None) -> Optional[Any]:
@@ -458,7 +448,7 @@ def acquire_cache_lock(
 ) -> Optional[Any]:
     """Acquires an RAII reader/writer lock guard on the resolved cache directory."""
     mtk = get_libmtk()
-    if mtk is None or not hasattr(mtk, "acquire_cache_lock"):
+    if mtk is None:
         return None
     target_dir = Path(cache_dir).resolve() if cache_dir else get_cache_dir(prefs).resolve()
     return mtk.acquire_cache_lock(str(target_dir), exclusive=bool(exclusive), reason=str(reason or ""))
@@ -467,10 +457,30 @@ def acquire_cache_lock(
 def get_cache_lock_status(prefs=None, cache_dir: Optional[str] = None) -> Dict[str, Any]:
     """Returns native cache lock state for the resolved cache directory."""
     mtk = get_libmtk()
-    if mtk is None or not hasattr(mtk, "cache_lock_status"):
+    if mtk is None:
         return {"is_locked": False, "mode": "UNLOCKED", "reason": None, "reader_count": 0}
     target_dir = Path(cache_dir).resolve() if cache_dir else get_cache_dir(prefs).resolve()
     return dict(mtk.cache_lock_status(str(target_dir)))
+
+
+def get_cache_dir_stats(cache_dir: str | os.PathLike[str]) -> Dict[str, int]:
+    """Returns native cache directory byte size and file count (`cache_dir_stats`)."""
+    mtk = require_libmtk("cache_dir_stats")
+    stats = mtk.cache_dir_stats(str(cache_dir))
+    return {
+        "total_bytes": int(stats.get("total_bytes", 0)),
+        "file_count": int(stats.get("file_count", 0)),
+    }
+
+
+def clear_cache_directory(cache_dir: str | os.PathLike[str]) -> int:
+    """Clears all compiled caches in `cache_dir` via native `clear_cache_dir`, returning bytes freed."""
+    mtk = require_libmtk("clear_cache_dir")
+    path_str = str(cache_dir)
+    before = int(mtk.cache_dir_stats(path_str).get("total_bytes", 0))
+    mtk.clear_cache_dir(path_str)
+    after = int(mtk.cache_dir_stats(path_str).get("total_bytes", 0))
+    return max(0, before - after)
 
 
 def get_max_cache_size_mb(prefs=None) -> int:
@@ -516,8 +526,9 @@ __all__ = [
     "check_cache_dirty",
     "evaluate_stack_readiness",
     "get_cache_dir",
+    "get_cache_dir_stats",
+    "clear_cache_directory",
     "acquire_cache_lock",
     "get_cache_lock_status",
     "register_cache_invalidation_callback",
-    "unregister_cache_invalidation_callback",
 ]

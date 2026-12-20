@@ -45,46 +45,18 @@ def get_or_load_biome_resolver(
 ) -> Any:
     """
     Get a prebaked BiomeResolver instance.
-    Prioritizes instant loading from `biome_mapping.json` in the compiled cache directory (< 0.2ms).
-    Falls back to parsing the pack stack if cache is not yet compiled.
+    Prioritizes instant in-memory loading from the compiled `.mtkcache` package.
     """
     from ....bridge.material import BiomeResolver
-
-    if not has_libmtk():
-        return BiomeResolver()
 
     # 1. Prioritize instant in-memory loading from .mtkcache package
     from ....bridge.assets import load_biome_resolver_from_cache
 
-    if load_biome_resolver_from_cache is not None:
-        cached_resolver = load_biome_resolver_from_cache(prefs)
-        if cached_resolver is not None:
-            return cached_resolver
+    cached_resolver = load_biome_resolver_from_cache(prefs)
+    if cached_resolver is not None:
+        return cached_resolver
 
-    # Fallback: check loose biome_mapping.json if cache directory provided
-    target_cache = None
-    if cache_dir is not None:
-        target_cache = Path(cache_dir)
-    else:
-        try:
-            from ....bridge.assets import get_cache_dir
-            target_cache = get_cache_dir(prefs)
-        except Exception:
-            target_cache = None
-
-    if target_cache:
-        candidates = [
-            target_cache / "biome_mapping.json",
-            target_cache / "atlas" / "biome_mapping.json",
-        ]
-        for c in candidates:
-            if c.exists() and c.is_file():
-                try:
-                    return BiomeResolver.from_file(str(c.resolve()))
-                except Exception:
-                    pass
-
-    # 2. Return default BiomeResolver if cache mapping is missing (no runtime VFS fallback)
+    # 2. Return default BiomeResolver if cache mapping is missing
     return BiomeResolver()
 
 
@@ -258,25 +230,49 @@ def apply_biome_tint_attributes(
     clean_obsolete_mesh_attributes(mesh)
 
 
-# Canonical list of UI dropdown enum items generated from libmtk
-def _get_biome_enum_items():
-    items = [
+# Canonical list of UI dropdown enum items generated lazily from libmtk.
+# Index 2 is pinned to "PLAINS" so Blender EnumProperty(items=get_biome_enum_items, default=2)
+# always resolves to "PLAINS" without eagerly loading libmtk_py at import time.
+_BIOME_ENUM_CACHE: Optional[List[Tuple[str, str, str]]] = None
+_BIOME_ENUM_HAS_NATIVE: bool = False
+DEFAULT_BIOME_ENUM_INDEX: int = 2
+
+
+def _get_biome_enum_items() -> List[Tuple[str, str, str]]:
+    items: List[Tuple[str, str, str]] = [
         ("WORLD", "World Biome (3D)", "Use true 3D Minecraft world biomes with 5x5 smooth blending"),
         ("CUSTOM", "Custom", "Custom Biome (Temperature / Humidity & Color Overrides)"),
     ]
     if not has_libmtk():
-        # Preserve the default "PLAINS" enum identifier so Blender RNA registration
-        # (MOZI_AddonPreferences / MOZI_OT_set_object_biome) succeeds cleanly while
-        # the native engine is pending a Blender restart.
         items.append(("PLAINS", "Plains", "Plains Biome (requires native engine)"))
         return items
     biomes = get_all_biomes()
-    return items + [(b["id"].upper(), b["name"], f"{b['name']} Biome ({b['temperature']} / {b['humidity']})") for b in biomes]
+    plains_item: Optional[Tuple[str, str, str]] = None
+    rest: List[Tuple[str, str, str]] = []
+    for b in biomes:
+        entry = (b["id"].upper(), b["name"], f"{b['name']} Biome ({b['temperature']} / {b['humidity']})")
+        if entry[0] == "PLAINS" and plains_item is None:
+            plains_item = entry
+        else:
+            rest.append(entry)
+    items.append(plains_item or ("PLAINS", "Plains", "Plains Biome"))
+    items.extend(rest)
+    return items
 
-BIOME_ENUM_ITEMS = _get_biome_enum_items()
+
+def get_biome_enum_items(_self: Any = None, _context: Any = None) -> List[Tuple[str, str, str]]:
+    """Lazy, strongly-cached EnumProperty items callback for Minecraft biomes."""
+    global _BIOME_ENUM_CACHE, _BIOME_ENUM_HAS_NATIVE
+    native_ready = bool(has_libmtk())
+    if _BIOME_ENUM_CACHE is None or (native_ready and not _BIOME_ENUM_HAS_NATIVE):
+        _BIOME_ENUM_CACHE = _get_biome_enum_items()
+        _BIOME_ENUM_HAS_NATIVE = native_ready
+    return _BIOME_ENUM_CACHE
 
 
 def __getattr__(name: str) -> Any:
+    if name == "BIOME_ENUM_ITEMS":
+        return get_biome_enum_items()
     if name == "BiomeResolver":
         from ....bridge.material import BiomeResolver
 

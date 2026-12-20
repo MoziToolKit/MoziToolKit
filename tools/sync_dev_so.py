@@ -28,7 +28,7 @@ def main():
         print(f"📊 Engine Status: {status['mode']} (v{status['version']})")
     else:
         print("❌ Could not find native binary in target/release/ or dev/lib/.")
-        print("💡 Hint: run 'cargo build --release -p mtk-py --features extension-module' in libmozitoolkit first.")
+        print("💡 Hint: run '(cd ../libmozitoolkit && cargo build-all-py)' first.")
         sys.exit(1)
 
 

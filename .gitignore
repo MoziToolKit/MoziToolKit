@@ -213,8 +213,9 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
-# Ruff stuff:
+# Ruff & pytest caches:
 .ruff_cache/
+.pytest_cache/
 
 # PyPI configuration file
 .pypirc
@@ -247,5 +248,3 @@ Icon?
 *.blend*
 
 .VSCodeCounter
-
-MagicMock

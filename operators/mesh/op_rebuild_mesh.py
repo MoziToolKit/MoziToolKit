@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 import bpy
 
 from ...utils.system import get_prefs, register_menu_item
@@ -16,11 +16,8 @@ from ...utils.progress import BlenderProgressReporter
 from ...bridge.diagnostics import format_timing
 from ...bridge.point_cloud import extract_voxel_point_cloud
 from ...bridge.world import (
-    clear_world_sessions,
-    get_world_pipeline_assets,
     mesh_voxel_storage,
     prepare_world_mesh_context,
-    scan_unknown_blocks,
     get_world_session_dynamic_entity_atlases,
     get_world_session_dynamic_entity_slots,
     resolve_dynamic_entity_slots,
@@ -28,7 +25,6 @@ from ...bridge.world import (
 from ...utils.materials.builder.world_binding import ensure_world_materials
 from ...bridge.mesh import inject_mesh_data
 from ...bridge.sync import get_sync_bridge_session
-from ...bridge.assets import check_cache_dirty, invalidate_asset_cache_memory
 from ...utils.materials.builder.atlas_refresh import reload_atlas_images
 from ...utils.assets import (
     begin_cache_task,
@@ -45,7 +41,6 @@ from ...utils.mesh.ownership import (
     ORIGIN_EXTERNAL,
     ORIGIN_VOXEL,
     classify_origin,
-    stamp_geometry_origin,
 )
 from ...bridge.meshing_options import (
     parse_region_chunks,
@@ -62,7 +57,6 @@ from ...utils.world.regions import (
 )
 from ..common import CommonMeshingOptionsMixin
 from .rebuild_targets import (
-    _safe_set_custom_prop,
     _resolve_mesh_rebuild_targets_from_root,
     resolve_mesh_rebuild_targets,
     _live_session_matches_container,
@@ -829,26 +823,24 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
                 if inc_session_key:
                     expected_cfg = None
                     try:
-                        from ...bridge.engine import get_libmtk
-                        mtk = get_libmtk()
-                        if mtk is not None and hasattr(mtk, "MesherConfig"):
-                            unknown_strat = (
-                                getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
-                                if prefs is not None
-                                else "FALLBACK_CUBE"
-                            )
-                            expected_cfg = mtk.MesherConfig(
-                                coordinate_system="z_up",
-                                origin_centered=bool(flags["origin_centered"]),
-                                weld_mode=str(flags["weld_mode"]),
-                                enable_ao=bool(flags["enable_ao"]),
-                                mesh_fluids=bool(flags["mesh_fluids"]),
-                                enable_animated_textures=bool(flags["anim_tex_enabled"]),
-                                smooth_biome_blend=bool(flags["smooth_biome_blend"]),
-                                enable_greedy_meshing=bool(flags["enable_greedy_meshing"]),
-                                unknown_block_strategy=str(unknown_strat).lower(),
-                                ctm_solver=None if not flags.get("enable_ctm", True) else None,
-                            )
+                        from ...bridge.world import build_mesher_config
+
+                        unknown_strat = (
+                            getattr(prefs, "unknown_block_strategy", "FALLBACK_CUBE")
+                            if prefs is not None
+                            else "FALLBACK_CUBE"
+                        )
+                        expected_cfg = build_mesher_config(
+                            z_up=True,
+                            origin_centered=bool(flags["origin_centered"]),
+                            weld_mode=str(flags["weld_mode"]),
+                            enable_ao=bool(flags["enable_ao"]),
+                            mesh_fluids=bool(flags["mesh_fluids"]),
+                            enable_animated_textures=bool(flags["anim_tex_enabled"]),
+                            smooth_biome_blend=bool(flags["smooth_biome_blend"]),
+                            enable_greedy_meshing=bool(flags["enable_greedy_meshing"]),
+                            unknown_block_strategy=str(unknown_strat),
+                        )
                     except Exception:
                         expected_cfg = None
 

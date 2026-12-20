@@ -60,13 +60,6 @@ class ConfigManager:
                 cls._instance = cls()
             return cls._instance
 
-    @classmethod
-    def reset_instance(cls, backend: Optional[ConfigBackend] = None) -> ConfigManager:
-        """Reset the singleton instance (useful for unit tests and sandbox teardown)."""
-        with cls._singleton_lock:
-            cls._instance = cls(backend=backend)
-            return cls._instance
-
     # -------------------------------------------------------------------------
     # Backend Management
     # -------------------------------------------------------------------------
@@ -372,6 +365,8 @@ class ConfigManager:
                     prefs.mesh_fluids = data.material_settings.mesh_fluids
                 if hasattr(prefs, "weld_mode"):
                     prefs.weld_mode = data.material_settings.weld_mode
+                if hasattr(prefs, "region_chunks"):
+                    prefs.region_chunks = data.material_settings.region_chunks
                 if hasattr(prefs, "origin_centered"):
                     prefs.origin_centered = data.material_settings.origin_centered
                 if hasattr(prefs, "enable_ctm"):
@@ -398,6 +393,8 @@ class ConfigManager:
                     prefs.material_enable_vertex_ao = data.material_settings.enable_vertex_ao
                 if hasattr(prefs, "max_cache_size_mb"):
                     prefs.max_cache_size_mb = data.material_settings.max_cache_size_mb
+                if hasattr(prefs, "use_3d_selector_ui"):
+                    prefs.use_3d_selector_ui = data.material_settings.use_3d_selector_ui
 
                 # 3. Sync Views & Unadded items
                 # Late import menu helpers to avoid circular dependencies
@@ -520,6 +517,7 @@ class ConfigManager:
                     enable_ao=getattr(prefs, "enable_ao", True),
                     mesh_fluids=getattr(prefs, "mesh_fluids", True),
                     weld_mode=getattr(prefs, "weld_mode", "manifold"),
+                    region_chunks=getattr(prefs, "region_chunks", "4"),
                     origin_centered=getattr(prefs, "origin_centered", True),
                     enable_ctm=getattr(prefs, "enable_ctm", True),
                     enable_animated_textures=getattr(prefs, "enable_animated_textures", True),
@@ -533,6 +531,7 @@ class ConfigManager:
                     subsurface_method=getattr(prefs, "material_subsurface_method", "BURLEY"),
                     enable_vertex_ao=getattr(prefs, "material_enable_vertex_ao", True),
                     max_cache_size_mb=getattr(prefs, "max_cache_size_mb", 1024),
+                    use_3d_selector_ui=getattr(prefs, "use_3d_selector_ui", True),
                 )
 
                 # Update cache

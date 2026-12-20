@@ -39,11 +39,8 @@ def discover_local_sync_instances() -> list[dict]:
     mtk = get_libmtk()
     if mtk is None:
         return []
-    discover_fn = getattr(mtk, "discover_local_sync_instances", None)
-    if not callable(discover_fn):
-        return []
     try:
-        items = discover_fn()
+        items = mtk.discover_local_sync_instances()
         return list(items) if items else []
     except Exception as e:
         logger.debug("Failed discovering local sync instances: %s", e)
@@ -62,11 +59,12 @@ def get_sync_bridge_session() -> SyncBridgeSession:
     return _global_sync_session
 
 
-def reset_sync_bridge_session() -> SyncBridgeSession:
-    """Stops and resets the global singleton session, returning the cleaned instance."""
-    session = get_sync_bridge_session()
-    session.reset()
-    return session
+def reset_sync_bridge_session() -> Optional[SyncBridgeSession]:
+    """Stops and resets the global singleton session if one exists, returning it or None."""
+    if _global_sync_session is None:
+        return None
+    _global_sync_session.reset()
+    return _global_sync_session
 
 
 __all__ = [

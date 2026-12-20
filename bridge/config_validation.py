@@ -16,7 +16,6 @@ logger = logging.getLogger("MoziToolKit.Bridge.ConfigValidation")
 
 VALID_WELD_MODES: Tuple[str, ...] = ("manifold", "per_vertex", "none")
 VALID_DIMENSIONS: Tuple[str, ...] = ("overworld", "the_nether", "the_end")
-VALID_COORDINATE_SYSTEMS: Tuple[str, ...] = ("z_up", "y_up", "minecraft")
 VALID_UNKNOWN_BLOCK_STRATEGIES: Tuple[str, ...] = ("FALLBACK_CUBE", "IGNORE_AS_AIR")
 
 _DIMENSION_ALIASES: Dict[str, str] = {
@@ -120,23 +119,6 @@ def sanitize_unknown_block_strategy(
         default,
         uppercase=True,
         aliases=_UNKNOWN_BLOCK_ALIASES,
-        log=log,
-    )
-
-
-def sanitize_coordinate_system(
-    value: Any,
-    *,
-    name: str = "coordinate_system",
-    default: str = "z_up",
-    log: Optional[logging.Logger] = None,
-) -> str:
-    """Validates `coordinate_system` ('z_up' | 'y_up' | 'minecraft')."""
-    return sanitize_enum_property(
-        name,
-        value,
-        VALID_COORDINATE_SYSTEMS,
-        default,
         log=log,
     )
 

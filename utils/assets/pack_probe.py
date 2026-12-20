@@ -26,9 +26,23 @@ from ..pack_detect import (
     invalidate_pack_probe,
     resolve_pack_type,
 )
-from ...ui.preferences_utils import _safe_get_prefs, refresh_ui_and_menus
+from ..system.dependencies import get_prefs as _safe_get_prefs
 
 logger = logging.getLogger("MoziToolKit.Utils.PackProbe")
+
+
+def refresh_ui_and_menus(context: Any = None) -> None:
+    """Tag Blender Preferences / 3D Viewport areas for redraw."""
+    ctx = context or getattr(bpy, "context", None)
+    wm = getattr(ctx, "window_manager", None) if ctx is not None else None
+    if wm is None:
+        return
+    for window in getattr(wm, "windows", ()):
+        screen = getattr(window, "screen", None)
+        if screen is None:
+            continue
+        for area in getattr(screen, "areas", ()):
+            area.tag_redraw()
 
 #: Debounce before probing, so typing a path does not open the archive on every keystroke.
 PROBE_DEBOUNCE_SECONDS = 0.15
@@ -42,12 +56,8 @@ _probe_scheduled: Dict[str, float] = {}
 _probe_inflight: Dict[str, float] = {}
 _probe_results: "queue.Queue[Tuple[str, PackProbe]]" = queue.Queue()
 
-#: Fallback guard storage for hosts without ``bpy.types.WindowManager`` (headless tests).
-_GUARD_FALLBACK = {"reordering": False, "probing": False}
-
-
 def _guard_host():
-    return getattr(getattr(bpy, "types", None), "WindowManager", None)
+    return bpy.types.WindowManager
 
 
 def _get_probe_delegate(name: str, default: Any) -> Any:
@@ -62,33 +72,19 @@ def _get_probe_delegate(name: str, default: Any) -> Any:
 
 
 def _get_is_reordering() -> bool:
-    host = _guard_host()
-    if host is None:
-        return _GUARD_FALLBACK["reordering"]
-    return bool(getattr(host, "_mozi_is_reordering_packs", False))
+    return bool(getattr(_guard_host(), "_mozi_is_reordering_packs", False))
 
 
 def _set_is_reordering(val: bool) -> None:
-    host = _guard_host()
-    if host is None:
-        _GUARD_FALLBACK["reordering"] = bool(val)
-    else:
-        setattr(host, "_mozi_is_reordering_packs", bool(val))
+    setattr(_guard_host(), "_mozi_is_reordering_packs", bool(val))
 
 
 def _is_probing() -> bool:
-    host = _guard_host()
-    if host is None:
-        return _GUARD_FALLBACK["probing"]
-    return bool(getattr(host, "_mozi_is_probing_pack", False))
+    return bool(getattr(_guard_host(), "_mozi_is_probing_pack", False))
 
 
 def _set_is_probing(val: bool) -> None:
-    host = _guard_host()
-    if host is None:
-        _GUARD_FALLBACK["probing"] = bool(val)
-    else:
-        setattr(host, "_mozi_is_probing_pack", bool(val))
+    setattr(_guard_host(), "_mozi_is_probing_pack", bool(val))
 
 
 def _callbacks_suppressed() -> bool:

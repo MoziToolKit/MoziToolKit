@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import re
-import sys
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple
 
@@ -15,17 +14,6 @@ from .models import DiscoveredInstance
 from .aggregate import scan_all_instances
 
 logger = logging.getLogger("MoziToolKit.Utils.Launcher.Applier")
-
-
-def _get_launcher_delegate(name: str, default: Any) -> Any:
-    from ...bridge.prefs import resolve_extension_module
-
-    mod = resolve_extension_module("utils.launcher_scan")
-    if mod is not None:
-        val = getattr(mod, name, None)
-        if val is not None:
-            return val
-    return default
 
 
 def parse_minecraft_version(version_str: str) -> Tuple[int, ...]:
@@ -222,21 +210,16 @@ def auto_configure_initial_asset_stack(prefs=None) -> Optional[DiscoveredInstanc
     if has_any_existing_file and len(existing_packs) > 0:
         return None
 
-    scanner_fn = _get_launcher_delegate("scan_all_instances", scan_all_instances)
-    is_mocked = hasattr(scanner_fn, "mock") or type(scanner_fn).__module__.startswith("unittest.mock")
-
-    # Use memory cache if available to avoid duplicate scans (unless scanner is explicitly mocked)
     instances = None
-    if not is_mocked:
-        try:
-            from ..assets.instance_scan import _CACHED_DISCOVERED_INSTANCES
-            if _CACHED_DISCOVERED_INSTANCES:
-                instances = _CACHED_DISCOVERED_INSTANCES
-        except Exception:
-            pass
+    try:
+        from ..assets.instance_scan import _CACHED_DISCOVERED_INSTANCES
+        if _CACHED_DISCOVERED_INSTANCES:
+            instances = _CACHED_DISCOVERED_INSTANCES
+    except Exception:
+        pass
 
     if instances is None:
-        instances = scanner_fn()
+        instances = scan_all_instances()
 
     best = find_latest_vanilla_instance(instances)
     if best is None:

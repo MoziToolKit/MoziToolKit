@@ -1,7 +1,7 @@
 """
 MoziToolKit Yefira Selection Ingestion Helper.
 
-Thin Data-In / Data-Out facade backed by Rust `mtk-save` (`libmtk_py`).
+Thin Data-In / Data-Out facade backed by `bridge.save` (Rust `mtk-save`).
 """
 
 from __future__ import annotations
@@ -10,7 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
-from ...bridge.engine import require_libmtk
+from ...bridge.save import (
+    load_yefira_selection_raw,
+    normalize_dimension as _bridge_normalize_dimension,
+    resolve_world_directory as _bridge_resolve_world_directory,
+)
 
 YEFIRA_SELECTION_FILENAME = "yefira_selection.json"
 
@@ -30,28 +34,18 @@ class YefiraSelection:
 
 
 def normalize_dimension(raw_dim: Optional[str]) -> str:
-    """Normalizes a Minecraft dimension identifier via Rust `mtk-save`."""
-    mtk = require_libmtk("normalize_dimension")
-    if raw_dim is not None and not isinstance(raw_dim, str):
-        raw_dim = None
-    return mtk.normalize_dimension(raw_dim)
+    """Normalizes a Minecraft dimension identifier via `bridge.save`."""
+    return _bridge_normalize_dimension(raw_dim)
 
 
 def resolve_world_directory(path: str | Path | None) -> Optional[Path]:
-    """Resolves the root directory of a Minecraft save via Rust `mtk-save`."""
-    if not path:
-        return None
-    mtk = require_libmtk("resolve_world_directory")
-    resolved = mtk.resolve_world_directory(str(path))
-    return Path(resolved) if resolved else None
+    """Resolves the root directory of a Minecraft save via `bridge.save`."""
+    return _bridge_resolve_world_directory(path)
 
 
 def load_yefira_selection(path: str | Path | None) -> Optional[YefiraSelection]:
-    """Loads and normalizes Yefira selection data via Rust `mtk-save`."""
-    if not path:
-        return None
-    mtk = require_libmtk("load_yefira_selection")
-    raw = mtk.load_yefira_selection(str(path))
+    """Loads and normalizes Yefira selection data via `bridge.save`."""
+    raw = load_yefira_selection_raw(path)
     if not raw:
         return None
     return YefiraSelection(

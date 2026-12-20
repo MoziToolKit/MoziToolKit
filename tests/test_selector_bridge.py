@@ -219,3 +219,210 @@ def test_selector_apply_handler_syncs_per_container_meshing_options(tmp_path, mo
         assert obj.mozi_meshing.smooth_biome_blend is False
     finally:
         bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_selector_apply_cancelled_does_not_pollute_container(tmp_path, monkeypatch):
+    from MoziToolKit.operators.save import op_refresh_save
+    from MoziToolKit.operators.save.utils import build_save_selector_apply_handler
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_cancel"
+    world_dir.mkdir()
+    uid = "test-sel-cancel-uuid"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    obj = bpy.data.objects.new("Cancel_Target", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_dimension"] = "overworld"
+    obj["mtk_min_coord"] = [0, 60, 0]
+    obj["mtk_max_coord"] = [15, 75, 15]
+    obj["mtk_enable_ao"] = True
+    bpy.context.collection.objects.link(obj)
+
+    monkeypatch.setattr(
+        op_refresh_save.MOZI_OT_refresh_save_mesh,
+        "execute",
+        lambda _self, _ctx: {"CANCELLED"},
+    )
+
+    try:
+        handler = build_save_selector_apply_handler(world_dir=world_dir)
+        status = handler(
+            uid,
+            "the_end",
+            (-32, 0, -32),
+            (32, 64, 32),
+            {"enable_ao": False, "weld_mode": "none"},
+            False,
+        )
+        assert "cancelled" in status.lower()
+        assert obj["mtk_dimension"] == "overworld"
+        assert list(obj["mtk_min_coord"]) == [0, 60, 0]
+        assert list(obj["mtk_max_coord"]) == [15, 75, 15]
+        assert bool(obj["mtk_enable_ao"]) is True
+    finally:
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_collect_world_save_targets_deduplicates_cloned_uuids(tmp_path, monkeypatch):
+    from MoziToolKit.operators.save.utils import collect_world_save_targets
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_dup"
+    world_dir.mkdir()
+    uid = "shared-dup-uuid"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    orig = bpy.data.objects.new("Save_Dup", None)
+    clone = bpy.data.objects.new("Save_Dup.001", None)
+    for o in (orig, clone):
+        o["mtk:is_container"] = True
+        o["mtk:container_type"] = "SAVE"
+        o["mtk:container_id"] = uid
+        o["mozi_save_uuid"] = uid
+        o["mtk_dimension"] = "overworld"
+        o["mtk_min_coord"] = [0, 60, 0]
+        o["mtk_max_coord"] = [15, 75, 15]
+        bpy.context.collection.objects.link(o)
+
+    try:
+        targets = collect_world_save_targets(world_dir)
+        assert len(targets) == 2
+        ids = {t["id"] for t in targets}
+        assert len(ids) == 2
+        assert orig["mozi_save_uuid"] == uid
+        assert clone["mozi_save_uuid"] != uid
+        assert reg.get_world_dir(clone["mozi_save_uuid"]) == world_dir.resolve()
+    finally:
+        bpy.data.objects.remove(orig, do_unlink=True)
+        bpy.data.objects.remove(clone, do_unlink=True)
+
+
+def test_relink_rejects_invalid_folder_and_marks_dirty_on_valid(tmp_path, monkeypatch):
+    import types
+    from MoziToolKit.operators.save import op_relink_save
+    from MoziToolKit.operators.save.properties import get_save_properties
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    old_world = tmp_path / "OldWorld"
+    (old_world / "region").mkdir(parents=True)
+    new_world = tmp_path / "NewWorld"
+    (new_world / "region").mkdir(parents=True)
+    (new_world / "level.dat").write_bytes(b"")
+    bad_dir = tmp_path / "NotAWorld"
+    bad_dir.mkdir()
+
+    uid = "relink-test-uuid"
+    reg.register_save(old_world, save_uuid=uid, level_name="OldWorld")
+
+    obj = bpy.data.objects.new("Save_Relink_Obj", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_world_name"] = "OldWorld"
+    bpy.context.collection.objects.link(obj)
+
+    closed_worlds = []
+    monkeypatch.setattr(
+        op_relink_save,
+        "close_selector_sessions_for_world",
+        lambda p: closed_worlds.append(p) or 1,
+    )
+
+    try:
+        ctx = types.SimpleNamespace(active_object=obj)
+
+        # 1. Invalid folder must be rejected without touching registry
+        bad_op = types.SimpleNamespace(
+            directory=str(bad_dir),
+            filepath="",
+            target_uuid=uid,
+            report=lambda *a: None,
+        )
+        res_bad = op_relink_save.MOZI_OT_relink_save_folder.execute(bad_op, ctx)
+        assert res_bad == {"CANCELLED"}
+        assert reg.get_world_dir(uid) == old_world.resolve()
+
+        # 2. Selecting region/ subdir resolves to world root, updates metadata, marks dirty, closes old selector
+        good_op = types.SimpleNamespace(
+            directory=str(new_world / "region"),
+            filepath="",
+            target_uuid=uid,
+            report=lambda *a: None,
+        )
+        res_good = op_relink_save.MOZI_OT_relink_save_folder.execute(good_op, ctx)
+        assert res_good == {"FINISHED"}
+        assert reg.get_world_dir(uid) == new_world.resolve()
+        assert obj["mtk_world_name"] == "NewWorld"
+        assert get_save_properties(obj, ensure_synced=False).is_dirty is True
+        assert closed_worlds == [old_world.resolve()]
+    finally:
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_panel_save_draw_read_only_and_single_selector_button(tmp_path, monkeypatch):
+    import types
+    from MoziToolKit.ui.panel_save import _draw_save_container_ui
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_ui"
+    world_dir.mkdir()
+    uid = "panel-ro-uuid"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    obj = bpy.data.objects.new("Save_RO_Test", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_dimension"] = "overworld"
+    obj["mtk_min_coord"] = [0, 0, 0]
+    obj["mtk_max_coord"] = [15, 15, 15]
+    obj.mozi_save.use_selector_ui = True
+    obj.mozi_save.is_initialized = False
+    bpy.context.collection.objects.link(obj)
+
+    ops_drawn = []
+
+    class _Layout:
+        alert = False
+        scale_y = 1.0
+        def row(self, align=False): return self
+        def column(self, align=False): return self
+        def box(self): return self
+        def separator(self): pass
+        def label(self, text="", icon="NONE"): pass
+        def prop(self, *a, **k): pass
+        def operator(self, op_id, text="", icon="NONE"):
+            ops_drawn.append(op_id)
+            return types.SimpleNamespace()
+
+    try:
+        ctx = types.SimpleNamespace(active_object=obj)
+        _draw_save_container_ui(_Layout(), ctx)
+        # draw() must NOT have mutated is_initialized synchronously
+        assert obj.mozi_save.is_initialized is False
+        # Only one Open 3D Selector button should appear
+        assert ops_drawn.count("mozi.open_save_selector") == 1
+    finally:
+        bpy.data.objects.remove(obj, do_unlink=True)

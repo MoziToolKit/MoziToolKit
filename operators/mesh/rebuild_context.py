@@ -57,7 +57,7 @@ def resolve_rebuild_flags(
                 explicit[key] = getattr(operator, key)
     else:
         # Headless/test fallback when operator is a plain Python object without RNA is_property_set
-        for key in ("enable_ao", "mesh_fluids", "weld_mode", "origin_centered", "enable_ctm", "enable_animated_textures", "smooth_biome_blend", "enable_greedy_meshing"):
+        for key in MESHING_OPTION_KEYS:
             if hasattr(operator, key):
                 # Only treat as explicit if container doesn't carry an override, or let resolve handle priority
                 val = getattr(operator, key)

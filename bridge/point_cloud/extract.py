@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from ..dna import is_dna_available, is_dna_enabled, resolve_point_cloud_ptrs
+from ..dna import is_dna_enabled, resolve_point_cloud_ptrs
 from ..engine import get_libmtk_dna, require_libmtk
 from .constants import (
     ATTR_BIOME_IDX,

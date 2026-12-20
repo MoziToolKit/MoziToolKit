@@ -67,15 +67,12 @@ class TestSceneOptionsSSOTAndI18n(unittest.TestCase):
         self.assertEqual(scene_rna.properties["allow_host_fallback"].default, False)
         self.assertNotIn("material_mode", scene_rna.properties)
 
-    def test_04_export_scene_hides_ctm_option(self):
-        """Verifies that MOZI_OT_export_scene does not draw enable_ctm in the sidebar."""
+    def test_04_export_scene_does_not_expose_ctm_option(self):
+        """Verifies that MOZI_OT_export_scene does not expose or draw enable_ctm."""
         export_rna = bpy.ops.mozi.export_scene.get_rna_type()
-        self.assertIn("enable_ctm", export_rna.properties)
-        ctm_prop = export_rna.properties["enable_ctm"]
-        self.assertTrue(ctm_prop.default)
-        self.assertTrue(ctm_prop.is_hidden)
+        self.assertNotIn("enable_ctm", export_rna.properties)
 
-        # Verify layout draw does not call prop for enable_ctm
+        # Verify layout draw only draws max_atlas_size
         drawn_props = []
 
         class MockLayout:
@@ -92,7 +89,7 @@ class TestSceneOptionsSSOTAndI18n(unittest.TestCase):
         MOZI_OT_export_scene.draw(mock_op, None)
 
         self.assertIn("max_atlas_size", drawn_props)
-        self.assertNotIn("enable_ctm", drawn_props, "enable_ctm should be hidden from UI")
+        self.assertNotIn("enable_ctm", drawn_props, "enable_ctm should not be drawn in UI")
 
     def test_05_export_scene_always_includes_ctm(self):
         """Verifies that MOZI_OT_export_scene.execute always passes enable_ctm=True to export_scene_package."""

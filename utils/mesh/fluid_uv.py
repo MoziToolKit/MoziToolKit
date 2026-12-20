@@ -20,24 +20,6 @@ from mathutils import Vector
 from ...bridge.uv import repair_mesh_fluid_uv_inplace
 
 
-def is_fluid_texture_name(name: Optional[str]) -> bool:
-    """Check if a texture or material name represents water or lava."""
-    if not name:
-        return False
-    name_clean = name.strip().lower()
-    return "water" in name_clean or "lava" in name_clean
-
-
-def is_flowing_fluid_texture(name: Optional[str]) -> bool:
-    """Check if a texture or material name represents flowing fluid."""
-    if not name:
-        return False
-    name_clean = name.strip().lower()
-    is_fluid = "water" in name_clean or "lava" in name_clean
-    is_flow = "flow" in name_clean or "flowing" in name_clean
-    return is_fluid and is_flow
-
-
 def _process_bmesh_fluid_uv_repairs(
     bm,
     uv_layer,
@@ -174,44 +156,6 @@ def _process_raw_mesh_fluid_uv_repairs(
             mesh.update()
 
     return repaired_count
-
-
-def process_bmesh_fluid_uv_repairs(
-    bm,
-    uv_layer=None,
-    target_faces: Optional[Sequence] = None,
-    force: bool = False,
-    min_slope_threshold: float = 0.005,
-) -> int:
-    """Explicit BMesh batch fluid UV repair entry point."""
-    if bm is None:
-        return 0
-    if uv_layer is None:
-        uv_layer = bm.loops.layers.uv.verify()
-    return _process_bmesh_fluid_uv_repairs(
-        bm,
-        uv_layer=uv_layer,
-        target_faces=target_faces,
-        force=force,
-        min_slope_threshold=min_slope_threshold,
-    )
-
-
-def process_raw_mesh_fluid_uv_repairs(
-    mesh,
-    uv_layer=None,
-    target_faces: Optional[Sequence] = None,
-    force: bool = False,
-    min_slope_threshold: float = 0.005,
-) -> int:
-    """Explicit bpy.types.Mesh zero-copy batch fluid UV repair entry point."""
-    return _process_raw_mesh_fluid_uv_repairs(
-        mesh,
-        uv_layer=uv_layer,
-        target_faces=target_faces,
-        force=force,
-        min_slope_threshold=min_slope_threshold,
-    )
 
 
 def process_mesh_fluid_uv_repairs(

@@ -14,7 +14,12 @@ import bpy
 
 from ..i18n import tr
 
-from ..operators.save.properties import get_save_properties
+from ..operators.common import draw_meshing_options
+from ..operators.mesh.meshing_props import schedule_deferred_meshing_props_init
+from ..operators.save.properties import (
+    get_save_properties,
+    schedule_deferred_save_props_init,
+)
 from ..operators.save.utils import (
     is_save_child_object,
     is_save_root_container,
@@ -39,7 +44,7 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
         separator=True,
     )
 
-    active_obj = getattr(context, "active_object", None)
+    active_obj = getattr(context, "object", None) or getattr(context, "active_object", None)
     if not active_obj:
         layout.label(text=tr("No active object"), icon='INFO')
         return
@@ -62,7 +67,9 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
     min_coord = list(sanitize_int_vec3_property("mtk_min_coord", target.get("mtk_min_coord", (-64, -64, -64)), (-64, -64, -64)))
     max_coord = list(sanitize_int_vec3_property("mtk_max_coord", target.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64)))
     last_refreshed_ts = target.get("mtk_last_refreshed")
-    props = get_save_properties(target)
+    props = get_save_properties(target, ensure_synced=False)
+    if props is not None and not getattr(props, "is_initialized", False):
+        schedule_deferred_save_props_init(target)
 
     # 1. Container Hierarchy Card
     box_hier = layout.box()
@@ -144,35 +151,57 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
         )
         col_b.label(text=f"{tr('Geometry')}: {v_cnt:,} {tr('vertices')}, {p_cnt:,} {tr('faces')}")
 
-    # 3. Re-mesh & Selection Settings (Collapsible Subpanel)
+    # 3. Re-mesh & Selection Settings (aligned with File Browser import sidebar)
     reg = get_save_registry()
     is_valid = reg.is_path_valid(save_uuid)
     world_path = reg.get_world_dir(save_uuid)
 
+    meshing_props = getattr(target, "mozi_meshing", None)
+    if meshing_props is not None and not getattr(meshing_props, "is_initialized", False):
+        schedule_deferred_meshing_props_init(target)
+
+    save_dirty = bool(props and props.is_dirty)
+    meshing_dirty = bool(meshing_props and getattr(meshing_props, "is_dirty", False))
+    any_dirty = save_dirty or meshing_dirty
+
     if props is not None:
         box_edit = layout.box()
-        row_toggle = box_edit.row(align=True)
-        icon_fold = 'DISCLOSURE_TRI_DOWN' if props.show_rebuild_settings else 'DISCLOSURE_TRI_RIGHT'
-        row_toggle.prop(
-            props,
-            "show_rebuild_settings",
-            text=tr("Re-mesh & Selection Settings"),
-            icon=icon_fold,
-            toggle=True,
-        )
-        if props.is_dirty:
-            row_toggle.label(text=tr("Modified"), icon='COLOR')
+        row_head = box_edit.row(align=True)
+        row_head.label(text=tr("Re-mesh & Selection Settings"), icon='MOD_REMESH')
+        if any_dirty:
+            row_head.label(text=tr("Modified"), icon='COLOR')
 
-        if props.show_rebuild_settings:
+        box_edit.prop(props, "use_selector_ui", text=tr("Use 3D Selector UI"), icon='VIEW3D')
+
+        if props.use_selector_ui:
+            col_hint = box_edit.column(align=True)
+            col_hint.scale_y = 0.85
+            col_hint.label(text=tr("Selection bounds and meshing options are configured per container inside the 3D Selector."))
+            col_hint.label(text=tr("Uncheck to enter dimension, coordinates, and meshing options manually."))
+            try:
+                from ..bridge.selector import is_selector_available
+                if not is_selector_available():
+                    row_warn = box_edit.row(align=True)
+                    row_warn.alert = True
+                    row_warn.label(text=tr("mtk-selector binary not found; uncheck for manual input"), icon='ERROR')
+            except Exception:
+                pass
+            if is_valid and world_path:
+                row_selector = box_edit.row(align=True)
+                row_selector.scale_y = 1.2
+                row_selector.operator("mozi.open_save_selector", text=tr("Open 3D Selector"), icon='VIEW3D')
+        else:
             col_s = box_edit.column(align=True)
 
             # Dimension selection
-            row_dim = col_s.row(align=True)
-            row_dim.prop(props, "dimension", text="")
+            box_dim = col_s.box()
+            box_dim.label(text=tr("Dimension"), icon='WORLD')
+            box_dim.prop(props, "dimension", text="")
 
             # Bounds configuration
-            col_bounds = col_s.column(align=True)
-            col_bounds.label(text=tr("3D Selection Bounds (Blocks)"), icon='SNAP_INCREMENT')
+            box_coords = col_s.box()
+            box_coords.label(text=tr("3D Selection Bounds (Blocks)"), icon='SNAP_INCREMENT')
+            col_bounds = box_coords.column(align=True)
             col_bounds.prop(props, "min_coord", text=tr("Min Coordinate"))
             col_bounds.prop(props, "max_coord", text=tr("Max Coordinate"))
 
@@ -181,27 +210,35 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
             cur_dy = abs(props.max_coord[1] - props.min_coord[1]) + 1
             cur_dz = abs(props.max_coord[2] - props.min_coord[2]) + 1
             cur_vol = cur_dx * cur_dy * cur_dz
-            col_bounds.label(
+            box_coords.label(
                 text=f"{tr('Configured Size')}: {cur_dx} × {cur_dy} × {cur_dz} ({cur_vol:,} {tr('blocks')})",
                 icon='INFO',
             )
 
             # Yefira selection reload helper button
             if is_valid and world_path and (world_path / "yefira_selection.json").is_file():
-                row_yef = col_bounds.row(align=True)
+                row_yef = box_coords.row(align=True)
                 row_yef.operator("mozi.save_load_yefira_selection", text=tr("Load Yefira Selection"), icon='IMPORT')
 
-            if is_valid and world_path:
-                row_sel_ui = col_bounds.row(align=True)
-                row_sel_ui.operator("mozi.open_save_selector", text=tr("Open 3D Selector"), icon='VIEW3D')
+            # Meshing & Shading Options (SSOT bound to target.mozi_meshing)
+            if meshing_props is not None:
+                draw_meshing_options(
+                    col_s,
+                    meshing_props,
+                    compact=False,
+                    in_box=True,
+                    show_force=False,
+                    show_origin_centered=True,
+                )
 
             # Dirty notice and reset button
-            if props.is_dirty:
+            if any_dirty:
                 box_notice = col_s.box()
                 box_notice.alert = True
                 box_notice.label(text=tr("Settings modified. Refresh to rebuild mesh."), icon='INFO')
-                row_reset = box_notice.row(align=True)
-                row_reset.operator("mozi.save_reset_settings", text=tr("Reset to Current Model"), icon='LOOP_BACK')
+                if save_dirty:
+                    row_reset = box_notice.row(align=True)
+                    row_reset.operator("mozi.save_reset_settings", text=tr("Reset to Current Model"), icon='LOOP_BACK')
 
     # 4. Actions & Local Link Card
     box_act = layout.box()
@@ -220,16 +257,12 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
         # Action Buttons
         col_actions = box_act.column(align=True)
         col_actions.scale_y = 1.2
-        if props and props.is_dirty:
+        if any_dirty:
             col_actions.alert = True
             refresh_text = f"{tr('Apply & Refresh Model')} *"
         else:
             refresh_text = tr("Refresh Model")
-        op_refresh = col_actions.operator("mozi.refresh_save_mesh", text=refresh_text, icon='FILE_REFRESH')
-
-        row_selector = box_act.row(align=True)
-        row_selector.scale_y = 1.1
-        row_selector.operator("mozi.open_save_selector", text=tr("Open 3D Selector"), icon='VIEW3D')
+        col_actions.operator("mozi.refresh_save_mesh", text=refresh_text, icon='FILE_REFRESH')
 
         row_relink = box_act.row(align=True)
         op_relink = row_relink.operator("mozi.relink_save_folder", text=tr("Relink Save Folder..."), icon='FOLDER_REDIRECT')
@@ -258,7 +291,7 @@ class MOZI_PT_save_container_data(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        active = getattr(context, "active_object", None)
+        active = getattr(context, "object", None) or getattr(context, "active_object", None)
         return is_save_root_container(active)
 
     def draw(self, context):
@@ -266,7 +299,7 @@ class MOZI_PT_save_container_data(bpy.types.Panel):
 
 
 class MOZI_PT_save_container_object(bpy.types.Panel):
-    """Minecraft Save container panel in Object Properties tab (for Mesh child sections)."""
+    """Minecraft Save container panel in Object Properties tab (for Root container and child sections)."""
 
     bl_label = "Minecraft World Save"
     bl_idname = "MOZI_PT_save_container_object"
@@ -276,10 +309,10 @@ class MOZI_PT_save_container_object(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        active = getattr(context, "active_object", None)
-        if not active or is_save_root_container(active):
+        active = getattr(context, "object", None) or getattr(context, "active_object", None)
+        if not active:
             return False
-        return is_save_child_object(active)
+        return is_save_root_container(active) or is_save_child_object(active)
 
     def draw(self, context):
         _draw_save_container_ui(self.layout, context)

@@ -333,7 +333,6 @@ def clone_atlas_chunk_material(
             dithered=True,
             transparency_overlap=True,
             raytrace_refraction=False,
-            screen_refraction=False,
         )
 
         return cloned

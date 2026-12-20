@@ -70,28 +70,10 @@ def _normalize_views_data(views_data: dict) -> dict:
     return normalized
 
 
-def normalize_pack_entries_order(entries: list[dict]) -> list[dict]:
-    """Sort pack entries into strict tiers: RESOURCE_PACK (0), MOD_JAR (1), VANILLA (2)."""
-    if not entries:
-        return []
-
-    def tier_key(item):
-        pt = item.get("pack_type", "RESOURCE_PACK") if isinstance(item, dict) else "RESOURCE_PACK"
-        if pt == "RESOURCE_PACK":
-            return 0
-        elif pt == "MOD_JAR":
-            return 1
-        else:
-            return 2
-
-    return sorted(entries, key=tier_key)
-
-
 __all__ = [
     "normalize_operator_id",
     "is_valid_operator_id",
     "_normalize_views_data",
-    "normalize_pack_entries_order",
     "register_operator_menu_item",
     "register_menu_item",
     "get_all_operators",

@@ -82,7 +82,7 @@
   "status.focus": "焦点",
   "status.tiles": "已载入区块组",
   "status.near": "精细",
-  "status.shortcuts": "中键旋转 | Shift+中键平移 | 滚轮缩放 | X 清空 | C 16³预设 | V 聚焦 | T 顶视",
+  "status.shortcuts": "中键旋转 | Shift+中键平移 | 滚轮缩放 | X 清空 | C 预设 | V 聚焦 | T 顶视",
   "unknown.window_title": "未知方块列表",
   "unknown.description": "以下方块在当前资产缓存中未找到模型，已在选区视口中以棋盘格占位显示：",
   "unknown.more": "... 还有 {rem} 种"

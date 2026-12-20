@@ -19,8 +19,8 @@ from typing import Any, Deque, Dict, List, Optional
 
 import bpy
 
-from ..bridge.diagnostics import get_last_profile
-from ..bridge.engine import get_engine_info, get_libmtk
+from ..bridge.diagnostics import get_last_profile, get_native_threading_info
+from ..bridge.engine import get_engine_info
 from ..bridge.network import is_online_access_allowed
 from .assets import get_cache_lock_state, get_cache_stats
 from .system import get_prefs
@@ -185,16 +185,15 @@ def collect_diagnostics_report(context: Any = None, *, max_logs: int = 80) -> st
     render_engine = getattr(getattr(scene, "render", None), "engine", "UNKNOWN") if scene else "UNKNOWN"
     ui_lang = getattr(getattr(getattr(ctx, "preferences", None), "view", None), "language", "UNKNOWN") if ctx else "UNKNOWN"
 
-    mtk = get_libmtk()
     threading_summary = "unavailable"
-    if mtk is not None and hasattr(mtk, "threading_info"):
-        try:
-            tinfo = mtk.threading_info()
+    try:
+        tinfo = get_native_threading_info()
+        if tinfo is not None:
             threading_summary = (
                 f"workers={tinfo.get('workers')} override={tinfo.get('override')} available={tinfo.get('available')}"
             )
-        except Exception as exc:
-            threading_summary = f"error({exc})"
+    except Exception as exc:
+        threading_summary = f"error({exc})"
 
     try:
         cache_stats = get_cache_stats(prefs)

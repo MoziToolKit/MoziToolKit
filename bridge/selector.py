@@ -362,6 +362,19 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
     }
 
 
+class AsyncApplyPending:
+    """Sentinel returned by an `on_apply` handler that took ownership of async completion.
+
+    The handler (or the Blender modal / streaming task it launched) must call
+    `session.finish_apply(ok, message)` once work actually finishes or fails.
+    """
+
+    __slots__ = ("message",)
+
+    def __init__(self, message: str = "Syncing...") -> None:
+        self.message = message
+
+
 class SelectorSession:
     """Blender main-thread timer adapter around a `libmtk_selector.SelectorSession`."""
 
@@ -391,6 +404,8 @@ class SelectorSession:
         self._last_targets: list[Dict[str, Any]] = []
         self._awaiting_new_target_prev_ids: Optional[set[str]] = None
         self._poll_tick_count: int = 0
+        self._apply_in_flight: bool = False
+        self._close_after_apply: bool = False
         self._theme_snap = extract_blender_theme_snapshot(context)
         self._native: Optional[Any] = None
         self._closed = False
@@ -444,6 +459,20 @@ class SelectorSession:
         if self._native is not None:
             self._native.send_status(busy=busy, message=message)
 
+    def finish_apply(self, ok: bool, message: str) -> None:
+        """Completes an in-flight apply operation and unlocks the 3D Selector UI."""
+        self._apply_in_flight = False
+        close_after = self._close_after_apply
+        self._close_after_apply = False
+        if self._closed or self._native is None:
+            return
+        if not ok:
+            self._awaiting_new_target_prev_ids = None
+        self.send_status(busy=False, message=message)
+        self._sync_targets_to_selector()
+        if ok and close_after:
+            self.close()
+
     def _sync_targets_to_selector(self) -> None:
         if self._native is None:
             return
@@ -472,6 +501,9 @@ class SelectorSession:
         for event in self._native.poll_events():
             mtype = event.get("type")
             if mtype in ("apply", "apply_and_close"):
+                if self._apply_in_flight:
+                    self.send_status(busy=True, message="Syncing...")
+                    continue
                 did_apply = True
                 close_after = bool(event.get("close_after"))
                 target_id = event.get("target_id")
@@ -485,20 +517,21 @@ class SelectorSession:
                     self._awaiting_new_target_prev_ids = {item["id"] for item in current}
                 else:
                     self._awaiting_new_target_prev_ids = None
+                self._apply_in_flight = True
+                self._close_after_apply = close_after
                 self.send_status(busy=True, message="Syncing...")
                 try:
-                    status_msg = (
-                        self.on_apply(target_id, dim, min_t, max_t, meshing_opts, close_after)
-                        or "Synced"
-                    )
-                    self.send_status(busy=False, message=status_msg)
+                    result = self.on_apply(target_id, dim, min_t, max_t, meshing_opts, close_after)
+                    if isinstance(result, AsyncApplyPending):
+                        if result.message:
+                            self.send_status(busy=True, message=result.message)
+                    else:
+                        self.finish_apply(True, str(result) if result else "Synced")
+                        if self._closed:
+                            return None
                 except Exception as exc:
-                    self._awaiting_new_target_prev_ids = None
                     logger.exception("Selector apply callback failed")
-                    self.send_status(busy=False, message=f"Error: {exc}")
-                if close_after:
-                    self.close()
-                    return None
+                    self.finish_apply(False, f"Error: {exc}")
             elif mtype == "cancel":
                 self.close()
                 return None
@@ -521,6 +554,13 @@ class SelectorSession:
         if self._closed:
             return
         self._closed = True
+        try:
+            import bpy
+
+            if bpy.app.timers.is_registered(self._poll_timer):
+                bpy.app.timers.unregister(self._poll_timer)
+        except Exception:
+            pass
         if self._native is not None:
             self._native.close()
             self._native = None
@@ -566,6 +606,9 @@ def launch_3d_selector(
         context=context,
     )
     _ACTIVE_SESSIONS.add(session)
+    bind_fn = getattr(on_apply, "bind_session", None)
+    if callable(bind_fn):
+        bind_fn(session)
     try:
         session.start()
     except Exception:
@@ -574,18 +617,33 @@ def launch_3d_selector(
     return session
 
 
+def close_selector_sessions_for_world(world_dir: Path) -> int:
+    """Closes any active selector sessions bound to `world_dir`. Returns count closed."""
+    resolved_world = Path(world_dir).resolve()
+    closed = 0
+    for sess in list(_ACTIVE_SESSIONS):
+        if sess.world_dir == resolved_world:
+            sess.close()
+            closed += 1
+    return closed
+
+
 def close_all_selector_sessions() -> None:
     """Terminates any running selector windows (called on addon unregister)."""
     for sess in list(_ACTIVE_SESSIONS):
         sess.close()
-    sel = get_libmtk_selector()
+    from . import engine as _engine
+
+    sel = _engine._libmtk_selector
     if sel is not None:
         sel.close_all_sessions()
 
 
 __all__ = [
+    "AsyncApplyPending",
     "SelectorSession",
     "close_all_selector_sessions",
+    "close_selector_sessions_for_world",
     "extract_blender_theme_snapshot",
     "is_selector_available",
     "launch_3d_selector",

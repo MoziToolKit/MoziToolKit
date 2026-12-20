@@ -166,10 +166,10 @@ def test_ssot_assembler_region_stream_end_to_end(monkeypatch):
     if mtk is None:
         pytest.skip("libmtk_py unavailable")
 
-    import MoziToolKit.utils.world.streamer as streamer_mod
+    import MoziToolKit.utils.world.regions as regions_mod
     from MoziToolKit.utils.world.assembler import VoxelWorldAssemblyRequest, assemble_voxel_world
 
-    monkeypatch.setattr(streamer_mod, "ensure_world_materials", lambda *a, **kw: None)
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
 
     storage = mtk.VoxelStorage()
     storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)

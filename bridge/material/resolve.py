@@ -98,16 +98,13 @@ def resolve_chunk_texture_sources(
             if package_reader is not None:
                 try:
                     tex_id = f"atlas/textures/{file_name}"
-                    if hasattr(package_reader, "read_texture_f32"):
-                        w, h, buf = package_reader.read_texture_f32(tex_id, flip_v=True)
-                    else:
-                        w, h, buf = package_reader.read_texture_rgba(tex_id, flip_v=False)
+                    w, h, buf = package_reader.read_texture_f32(tex_id, flip_v=True)
                     source = (w, h, buf)
                 except Exception:
                     pass
             elif active_atlas is not None:
                 getter_name = memory_getter_map.get(role)
-                if getter_name and hasattr(active_atlas, getter_name):
+                if getter_name:
                     try:
                         getter = getattr(active_atlas, getter_name)
                         buf = getter(chunk_id, flip_v=True)

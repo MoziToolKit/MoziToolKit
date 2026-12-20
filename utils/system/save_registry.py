@@ -182,7 +182,12 @@ class SaveRegistryManager:
         world_dir = self.get_world_dir(save_uuid)
         return world_dir is not None and world_dir.exists() and world_dir.is_dir()
 
-    def relink_save(self, save_uuid: str, new_world_dir: str | Path) -> bool:
+    def relink_save(
+        self,
+        save_uuid: str,
+        new_world_dir: str | Path,
+        level_name: Optional[str] = None,
+    ) -> bool:
         """
         Updates the local path association for an existing UUID.
         Useful when an imported scene is opened on another machine or when
@@ -198,34 +203,19 @@ class SaveRegistryManager:
         if save_uuid in records:
             records[save_uuid]["world_dir"] = norm_path
             records[save_uuid]["last_refreshed"] = now
+            if level_name:
+                records[save_uuid]["level_name"] = str(level_name)
         else:
             records[save_uuid] = {
                 "world_dir": norm_path,
                 "dimension": "overworld",
-                "level_name": Path(norm_path).name,
+                "level_name": str(level_name) if level_name else Path(norm_path).name,
                 "created_at": now,
                 "last_refreshed": now,
             }
 
         self.save()
         return True
-
-    def update_refreshed_time(self, save_uuid: str) -> None:
-        """Updates last_refreshed timestamp for an existing UUID."""
-        info = self.get_save_info(save_uuid)
-        if info:
-            info["last_refreshed"] = time.time()
-            self.save()
-
-    def remove_save(self, save_uuid: str) -> bool:
-        """Removes a record by its UUID."""
-        data = self.load()
-        records = data.get("records", {})
-        if save_uuid in records:
-            del records[save_uuid]
-            self.save()
-            return True
-        return False
 
     def clear(self) -> None:
         """Clears all records."""

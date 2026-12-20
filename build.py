@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
 """
-MoziToolKit Multi-Platform Build & Dependency Coordinator Script.
+MoziToolKit Multi-Platform Build & Packaging Coordinator Script.
 
 Coordinated features:
 1. Locates Blender binary and queries its embedded Python environment.
-2. Uses Blender's built-in Python and pip to download cross-platform wheels for:
-   - Pillow (PIL)
-   - websockets
-   Targeting:
-   - Linux AMD64 (manylinux x86_64)
-   - Windows AMD64 (win_amd64)
-   - Windows ARM64 (win_arm64)
-   - macOS ARM64 (Apple Silicon)
-3. Synchronizes `blender_manifest.toml` wheels list.
+2. Version-isolates bundled native Rust wheels (`libmtk_py`, `libmtk_blender_dna`, `libmtk_selector`)
+   for lock-free in-place Windows/POSIX updates.
+3. Synchronizes `blender_manifest.toml` wheels list and writes `build_info.json`.
 4. Validates manifest via `blender --command extension validate`.
 5. Builds per-platform extension packages via `blender --command extension build --split-platforms`
    with pure-Python platform-splitting fallback.
@@ -47,44 +41,7 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 
-# External dependencies for MoziToolKit are provided entirely by the libmtk_py native wheel.
-# Optional third-party specs can still be specified explicitly via command-line arguments.
-PLATFORM_DEPENDENCY_SPECS = []
-PURE_PYTHON_DEPENDENCY_SPECS = []
-DEFAULT_DEPENDENCY_SPECS = []
-
-TARGET_PLATFORMS = [
-    {
-        "id": "macos-arm64",
-        "label": "macOS ARM64 (Apple Silicon)",
-        "pip_platforms": ["macosx_11_0_arm64", "macosx_12_0_arm64"],
-    },
-    {
-        "id": "macos-x64",
-        "label": "macOS AMD64 (x86_64)",
-        "pip_platforms": ["macosx_10_9_x86_64", "macosx_10_15_x86_64", "macosx_11_0_x86_64"],
-    },
-    {
-        "id": "windows-x64",
-        "label": "Windows AMD64 (x86_64)",
-        "pip_platforms": ["win_amd64"],
-    },
-    {
-        "id": "windows-arm64",
-        "label": "Windows ARM64",
-        "pip_platforms": ["win_arm64"],
-    },
-    {
-        "id": "linux-x64",
-        "label": "Linux AMD64 (x86_64)",
-        "pip_platforms": ["manylinux_2_28_x86_64", "manylinux2014_x86_64"],
-    },
-    {
-        "id": "linux-arm64",
-        "label": "Linux ARM64 (aarch64)",
-        "pip_platforms": ["manylinux_2_28_aarch64", "manylinux2014_aarch64"],
-    },
-]
+# External dependencies for MoziToolKit are provided entirely by the native Rust wheels.
 
 
 def extract_base_version(raw_version: str) -> str:
@@ -436,20 +393,6 @@ def parse_manifest(project_dir: str):
                 if version_match:
                     ext_version = version_match.group(1)
 
-    # Fallback to __init__.py if manifest is missing
-    if not ext_id or not ext_version:
-        init_path = os.path.join(project_dir, "__init__.py")
-        if os.path.exists(init_path):
-            with open(init_path, "r", encoding="utf-8") as f:
-                content = f.read()
-                if not ext_id:
-                    name_match = re.search(r'"name":\s*"([^"]+)"', content)
-                    ext_id = name_match.group(1).lower() if name_match else "mozitoolkit"
-                if not ext_version:
-                    ver_match = re.search(r'"version":\s*\(([^)]+)\)', content)
-                    if ver_match:
-                        ext_version = ".".join([v.strip() for v in ver_match.group(1).split(",")])
-
     platforms = platforms or [
         "windows-x64",
         "windows-arm64",
@@ -461,135 +404,6 @@ def parse_manifest(project_dir: str):
     return ext_id, ext_version, platforms, wheels, exclude_patterns
 
 
-def download_dependencies(
-    blender_py: str,
-    py_version_tag: str,
-    wheels_dir: Path,
-    clean_first: bool = False,
-    specs: list[str] | None = None,
-    py_ver_dotted: str = "3.13",
-) -> list[Path]:
-    """
-    Download cross-platform wheels for specified dependencies using Blender's Python and pip.
-    Returns list of downloaded wheel paths.
-    """
-    specs = specs or DEFAULT_DEPENDENCY_SPECS
-    wheels_dir.mkdir(parents=True, exist_ok=True)
-
-    if clean_first:
-        print(f"🧹 Cleaning existing wheels in: {wheels_dir}")
-        for whl in wheels_dir.glob("*.whl"):
-            whl.unlink()
-    else:
-        # Always remove any obsolete or accidental platform-specific websockets wheels
-        for whl in wheels_dir.glob("websockets*cp*.whl"):
-            print(f"🧹 Removing platform-specific websockets wheel: {whl.name}")
-            whl.unlink()
-
-    print(f"\n📦 Coordinating with Blender Python ({blender_py}) to download dependencies:")
-    print(f"   Target Python ABI: cp{py_version_tag} / Version Tag: {py_version_tag}")
-    print(f"   Packages: {', '.join(specs)}\n")
-
-    downloaded_files = set(wheels_dir.glob("*.whl"))
-
-    platform_specs = [s for s in specs if any(s.startswith(p.split("==")[0]) for p in PLATFORM_DEPENDENCY_SPECS)]
-    pure_specs = [s for s in specs if any(s.startswith(p.split("==")[0]) for p in PURE_PYTHON_DEPENDENCY_SPECS)]
-    # Any remaining specs without explicit categorization default to platform specs
-    unclassified = [s for s in specs if s not in platform_specs and s not in pure_specs]
-    platform_specs.extend(unclassified)
-
-    for target in TARGET_PLATFORMS:
-        plat_id = target["id"]
-        label = target["label"]
-        print(f"  ⬇️  Downloading wheels for platform [{plat_id}] ({label})...")
-
-        for pkg in platform_specs:
-            success = False
-            for plat_tag in target["pip_platforms"]:
-                cmd = [
-                    blender_py,
-                    "-m",
-                    "pip",
-                    "download",
-                    pkg,
-                    "--only-binary=:all:",
-                    "--platform",
-                    plat_tag,
-                    "--python-version",
-                    py_version_tag,
-                    "--implementation",
-                    "cp",
-                    "--abi",
-                    f"cp{py_version_tag}",
-                    "--no-deps",
-                    "-d",
-                    str(wheels_dir),
-                ]
-                res = subprocess.run(cmd, capture_output=True, text=True)
-                if res.returncode == 0:
-                    success = True
-                    break
-
-            if not success:
-                cmd_any = [
-                    blender_py,
-                    "-m",
-                    "pip",
-                    "download",
-                    pkg,
-                    "--no-deps",
-                    "-d",
-                    str(wheels_dir),
-                ]
-                res_any = subprocess.run(cmd_any, capture_output=True, text=True)
-                if res_any.returncode == 0:
-                    success = True
-
-            if success:
-                print(f"     ✓ {pkg} ready for {plat_id}")
-            else:
-                print(f"     ⚠️ Failed downloading {pkg} for {plat_id}")
-
-    if pure_specs:
-        print(f"  ⬇️  Downloading universal pure-Python wheels ({', '.join(pure_specs)})...")
-        for pkg in pure_specs:
-            cmd_any = [
-                blender_py,
-                "-m",
-                "pip",
-                "download",
-                pkg,
-                "--only-binary=:all:",
-                "--platform",
-                "any",
-                "--python-version",
-                py_ver_dotted,
-                "--implementation",
-                "py",
-                "--abi",
-                "none",
-                "--no-deps",
-                "-d",
-                str(wheels_dir),
-            ]
-            res_any = subprocess.run(cmd_any, capture_output=True, text=True)
-            if res_any.returncode == 0:
-                print(f"     ✓ {pkg} ready (universal pure Python py3-none-any)")
-            else:
-                print(f"     ⚠️ Failed downloading {pkg} pure Python wheel: {res_any.stderr.strip()}")
-
-    # Ensure no platform websockets wheels remain
-    for whl in wheels_dir.glob("websockets*cp*.whl"):
-        whl.unlink()
-
-    all_wheels = sorted(wheels_dir.glob("*.whl"))
-    new_wheels = set(all_wheels) - downloaded_files
-    if new_wheels:
-        print(f"\n✨ Added {len(new_wheels)} new wheel(s) to {wheels_dir}")
-    print(f"📁 Current wheels repository contains {len(all_wheels)} file(s).\n")
-    return all_wheels
-
-
 def sync_manifest_wheels(project_dir: Path, wheels_dir: Path) -> list[str]:
     """
     Ensure blender_manifest.toml has an up-to-date `wheels = [...]` array matching all wheels in `wheels/`.
@@ -599,11 +413,6 @@ def sync_manifest_wheels(project_dir: Path, wheels_dir: Path) -> list[str]:
     if not manifest_path.exists():
         return []
 
-    # Filter out any platform-specific websockets wheels
-    if wheels_dir.exists():
-        for whl in wheels_dir.glob("websockets*cp*.whl"):
-            whl.unlink()
-
     with open(manifest_path, "r", encoding="utf-8") as f:
         content = f.read()
 
@@ -611,8 +420,7 @@ def sync_manifest_wheels(project_dir: Path, wheels_dir: Path) -> list[str]:
     active_wheels = set()
     if wheels_dir.exists():
         for whl in wheels_dir.glob("*.whl"):
-            if not (whl.name.startswith("websockets") and "cp" in whl.name):
-                active_wheels.add(f"./wheels/{whl.name}")
+            active_wheels.add(f"./wheels/{whl.name}")
 
     relative_wheels = sorted(list(active_wheels))
     if not relative_wheels:
@@ -702,9 +510,9 @@ def is_wheel_for_platform(whl_name: str, platform_id: str) -> bool:
     elif platform_id == "windows-arm64":
         return "win_arm64" in name
     elif platform_id == "linux-x64":
-        return "manylinux" in name and "x86_64" in name
+        return ("manylinux" in name or "linux" in name) and "x86_64" in name
     elif platform_id == "linux-arm64":
-        return "manylinux" in name and ("aarch64" in name or "arm64" in name)
+        return ("manylinux" in name or "linux" in name) and ("aarch64" in name or "arm64" in name)
     return False
 
 
@@ -861,8 +669,7 @@ def main():
     parser.add_argument("-o", "--output-dir", default="dist", help="Output directory for build artifacts (default: dist)")
     parser.add_argument("--blender", default="", help="Path to custom Blender executable")
     parser.add_argument("--build-libmtk", action="store_true", help="Compile and copy native libmtk_py wheel from libmozitoolkit")
-    parser.add_argument("--download-deps", action="store_true", default=False, help="Download / verify third-party dependencies via pip (default: False)")
-    parser.add_argument("--clean-wheels", action="store_true", help="Clean wheels directory before downloading")
+    parser.add_argument("--clean-wheels", action="store_true", help="Clean wheels directory before fetching")
     parser.add_argument("--split-platforms", action="store_true", default=True, help="Build separate packages per platform (default: True)")
     parser.add_argument("--universal", action="store_true", help="Also build universal package containing all wheels")
     parser.add_argument("--validate-only", action="store_true", help="Validate manifest only without building")
@@ -970,17 +777,7 @@ def main():
                 print(f"⚠️ fetch_wheels script not found at: {fetch_script}")
                 sys.exit(1)
 
-        # Step 1: Optional third-party wheels download
-        if args.download_deps:
-            download_dependencies(
-                blender_py=blender_py,
-                py_version_tag=py_version_tag,
-                wheels_dir=wheels_dir,
-                clean_first=args.clean_wheels,
-                py_ver_dotted=py_ver_dotted,
-            )
-
-        # Step 2: Version-isolate native wheels, synchronize Manifest wheels list & resolve channel/version
+        # Step 1: Version-isolate native wheels, synchronize Manifest wheels list & resolve channel/version
         if not args.validate_only:
             isolate_native_wheels(wheels_dir)
         sync_manifest_wheels(project_dir, wheels_dir)

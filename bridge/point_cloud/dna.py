@@ -11,7 +11,6 @@ import logging
 from typing import Any, Optional
 
 from ..dna import (
-    is_dna_available,
     is_dna_enabled,
     resolve_attribute_ptr,
     resolve_point_cloud_ptrs,

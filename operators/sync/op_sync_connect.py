@@ -6,8 +6,7 @@ Supports multi-container isolation with single active session exclusivity and sw
 from __future__ import annotations
 
 import logging
-import time
-from typing import Any, Optional
+from typing import Optional
 import bpy
 
 from ...bridge.sync import (
@@ -32,7 +31,6 @@ from ...utils.world.sync_container import (
     _safe_set_custom_prop,
     get_or_create_world_container,
     get_or_create_world_mesh_object,
-    find_world_mesh_child,
     resolve_world_root_object,
     update_world_mesh,
 )

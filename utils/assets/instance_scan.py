@@ -165,7 +165,7 @@ def _apply_scan_results_to_preferences(
         ensure_preferences_initialized(prefs, schedule_probes=False)
 
     if prefs is not None and _CACHED_DISCOVERED_INSTANCES:
-        from ..launcher_scan import find_latest_vanilla_instance, matches_launcher_filter
+        from ..launcher import find_latest_vanilla_instance, matches_launcher_filter
 
         launcher_filter = getattr(prefs, "detected_instances_launcher_filter", "ALL")
         matching_instances = [
@@ -198,7 +198,7 @@ def _apply_scan_results_to_preferences(
 
         has_any_valid = bool(valid_pack_paths)
         if not has_any_valid and best is not None:
-            from ..launcher_scan import apply_instance_to_preferences
+            from ..launcher import apply_instance_to_preferences
 
             apply_instance_to_preferences(best, prefs)
             if hasattr(prefs, "initial_auto_setup_done"):
@@ -430,7 +430,7 @@ def schedule_background_instance_scan(
     if not _timers_available():
         # Headless testing mode / synchronous fallback
         try:
-            from ..launcher_scan import scan_all_instances
+            from ..launcher import scan_all_instances
             instances = scan_all_instances(dirs_to_scan)
             with _INSTANCE_SCAN_LOCK:
                 _CACHED_DISCOVERED_INSTANCES.clear()
@@ -448,7 +448,7 @@ def schedule_background_instance_scan(
     def _worker():
         global _CACHED_DISCOVERED_INSTANCES, _INSTANCE_SCAN_STATE
         try:
-            from ..launcher_scan import scan_all_instances
+            from ..launcher import scan_all_instances
             instances = scan_all_instances(dirs_to_scan)
             with _INSTANCE_SCAN_LOCK:
                 _CACHED_DISCOVERED_INSTANCES.clear()

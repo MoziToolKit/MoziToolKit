@@ -6,14 +6,15 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ...bridge.assets.cache import (
+    clear_cache_directory,
     get_cache_dir,
+    get_cache_dir_stats,
     get_max_cache_size_mb,
     invalidate_asset_cache_memory,
     prune_cache_dir,
@@ -70,23 +71,10 @@ def get_cache_stats(prefs=None, force_refresh: bool = False) -> Dict[str, Any]:
     total_size = 0
     file_count = 0
 
-    from ...bridge.engine import get_libmtk
-
-    mtk = get_libmtk()
     if cache_path.exists():
-        if mtk is not None and hasattr(mtk, "cache_dir_stats"):
-            stats = mtk.cache_dir_stats(path_str)
-            total_size = int(stats.get("total_bytes", 0))
-            file_count = int(stats.get("file_count", 0))
-        else:
-            for root, _, files in os.walk(cache_path):
-                for f in files:
-                    fp = Path(root) / f
-                    try:
-                        total_size += fp.stat().st_size
-                        file_count += 1
-                    except Exception:
-                        pass
+        stats = get_cache_dir_stats(cache_path)
+        total_size = stats["total_bytes"]
+        file_count = stats["file_count"]
 
     size_str = format_bytes(total_size)
     limit_str = format_bytes(limit_bytes) if limit_mb > 0 else "Unlimited"
@@ -126,24 +114,8 @@ def clear_cache(prefs=None, on_invalidate_callback=None) -> int:
 
     freed_bytes = 0
 
-    from ...bridge.engine import get_libmtk
-
-    mtk = get_libmtk()
     if cache_path.exists():
-        if mtk is not None and hasattr(mtk, "cache_dir_stats") and hasattr(mtk, "clear_cache_dir"):
-            before = int(mtk.cache_dir_stats(str(cache_path)).get("total_bytes", 0))
-            mtk.clear_cache_dir(str(cache_path))
-            after = int(mtk.cache_dir_stats(str(cache_path)).get("total_bytes", 0))
-            freed_bytes = max(0, before - after)
-        else:
-            for item in list(cache_path.iterdir()):
-                try:
-                    if item.is_dir():
-                        shutil.rmtree(item, ignore_errors=False)
-                    else:
-                        item.unlink()
-                except Exception as exc:
-                    logger.warning("Failed to remove cache entry %s: %s", item, exc)
+        freed_bytes = clear_cache_directory(cache_path)
 
     _cached_cache_stats = None
     _cached_cache_stats_path = None

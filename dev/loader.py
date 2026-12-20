@@ -146,11 +146,6 @@ def reload_dev_binary() -> bool:
             invalidate_asset_cache_memory()
         except Exception:
             pass
-        try:
-            from ..bridge.world import reset_shared_face_culler
-            reset_shared_face_culler()
-        except Exception:
-            pass
         for stale_hot in DEV_LIB_DIR.glob("libmtk_py_hot_*"):
             if stale_hot == dest:
                 continue

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import bpy
-from bpy.props import BoolProperty, IntProperty, StringProperty
+from bpy.props import IntProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from ...bridge.scene import export_scene_package
@@ -80,19 +80,6 @@ def _resolve_export_dynamic_entities(active_obj: Any, cloud_obj: Any) -> Optiona
     return extract_resident_dynamic_atlases()
 
 
-def _resolve_export_enable_ctm(active_obj: Any, cloud_obj: Any, prefs: Any) -> bool:
-    """Resolve CTM enablement from the imported container, then preferences."""
-    root_obj = _resolve_export_root(active_obj, cloud_obj)
-    for obj in (active_obj, cloud_obj, root_obj):
-        if obj is None or not hasattr(obj, "get"):
-            continue
-        raw = obj.get("mtk_enable_ctm")
-        if isinstance(raw, bool):
-            return raw
-    raw_pref = getattr(prefs, "enable_ctm", True) if prefs is not None else True
-    return bool(raw_pref) if isinstance(raw_pref, bool) else True
-
-
 def _resolve_export_dynamic_entity_slots(active_obj: Any, cloud_obj: Any) -> Optional[dict[str, tuple[int, int]]]:
     """Resolves dynamic entity slot mapping via session cache, live sync, or persisted object props."""
     root_obj = _resolve_export_root(active_obj, cloud_obj)
@@ -148,13 +135,6 @@ class MOZI_OT_export_scene(bpy.types.Operator, ExportHelper):
         default=2048,
         min=256,
         max=8192,
-    )
-
-    enable_ctm: BoolProperty(  # type: ignore
-        name="Connected Textures (CTM)",
-        description="Include connected-texture rules and sub-tiles in the exported scene package",
-        default=True,
-        options={"HIDDEN"},
     )
 
     def draw(self, context):

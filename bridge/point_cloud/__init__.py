@@ -8,11 +8,10 @@ and native Rust libmtk_py.VoxelPointCloud geometry streams.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
-
-import bpy
+from typing import Any, Optional, Sequence
 
 from ..dna import is_dna_enabled
+from ..engine import get_libmtk
 from .constants import (
     ATTR_BIOME,
     ATTR_BIOME_IDX,
@@ -160,6 +159,14 @@ def inject_voxel_point_cloud(
     return True
 
 
+def merge_voxel_point_clouds(clouds: Sequence[Any]) -> Optional[Any]:
+    """Merges multiple native `VoxelPointCloud` instances into a single cloud in Rust."""
+    mtk = get_libmtk()
+    if mtk is None:
+        return None
+    return mtk.VoxelPointCloud.merge(list(clouds))
+
+
 __all__ = [
     "ATTR_BIOME",
     "ATTR_BIOME_IDX",
@@ -178,5 +185,6 @@ __all__ = [
     "extract_voxel_point_cloud_dna",
     "extract_voxel_point_cloud_standard",
     "inject_voxel_point_cloud",
+    "merge_voxel_point_clouds",
     "storage_to_point_cloud",
 ]

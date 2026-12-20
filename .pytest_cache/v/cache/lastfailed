@@ -1,3 +1,0 @@
-{
-  "tests/test_selector_bridge.py::test_selector_apply_handler_syncs_per_container_meshing_options": true
-}

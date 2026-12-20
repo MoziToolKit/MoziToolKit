@@ -86,6 +86,22 @@ def _normalize_dist_name(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name.strip().lower())
 
 
+def isolated_package_name(dist_name: str, version: str) -> str:
+    """Return the version-isolated top-level Python package name for a native wheel.
+
+    Blender's ``wheel_manager.apply_action`` extracts updated wheels before staging
+    locked Windows DLLs as stale, causing ``PermissionError`` whenever an upgrade
+    reuses the same top-level directory as an in-memory ``.pyd`` or ``.exe``.
+    Packaging each wheel version under ``_<dist>_<sanitized_version>`` eliminates
+    in-place file-lock collisions across updates and enables immediate hot-loading.
+    """
+    norm_dist = _normalize_dist_name(dist_name)
+    ver_tag = re.sub(r"[^0-9A-Za-z]+", "_", str(version or "").strip()).strip("_")
+    if not ver_tag:
+        return norm_dist
+    return f"_{norm_dist}_{ver_tag}"
+
+
 def wheel_matches_current_platform(
     wheel_filename: str,
     *,
@@ -390,6 +406,7 @@ __all__ = [
     "evaluate_engine_lifecycle",
     "has_blender_stale_pending",
     "has_installed_native_artifact",
+    "isolated_package_name",
     "resolve_expected_native_version",
     "wheel_matches_current_platform",
 ]

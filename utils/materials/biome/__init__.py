@@ -9,7 +9,6 @@ from .biome import (
     TINT_TYPE_WATER,
     TINT_TYPE_HARDCODED,
     TINT_TYPE_DRY_FOLIAGE,
-    BiomeResolver,
     get_or_load_biome_resolver,
     get_biome_colors,
     compute_biome_tint_attributes_paletted,
@@ -27,6 +26,14 @@ from .updater import (
     invalidate_mesh_biome_cache,
     clear_biome_updater_cache,
 )
+
+def __getattr__(name: str):
+    if name == "BiomeResolver":
+        from ....bridge.material import BiomeResolver
+
+        return BiomeResolver
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 __all__ = [
     "TINT_TYPE_NONE",

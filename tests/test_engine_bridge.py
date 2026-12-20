@@ -636,3 +636,119 @@ class TestEngineLifecycleStateMachine:
         report = collect_diagnostics_report()
         assert "Engine State:" in report
         assert "Import Error:" in report
+
+    def test_version_isolated_wheel_packaging_and_hot_resolution(self, tmp_path, monkeypatch):
+        """Version-isolated wheels avoid Windows DLL locks and load ahead of stale sys.modules."""
+        import base64
+        import csv
+        import hashlib
+        import io
+        import sys
+        import types
+        import zipfile
+        from pathlib import Path
+
+        from MoziToolKit import build as mtk_build
+        from MoziToolKit.bridge import engine, engine_lifecycle
+
+        # 1. Naming parity between build.py and bridge.engine_lifecycle
+        for dist, ver, expected in (
+            ("libmtk_py", "2.0.0.dev1797699999", "_libmtk_py_2_0_0_dev1797699999"),
+            ("libmtk_blender_dna", "2.0.0b3", "_libmtk_blender_dna_2_0_0b3"),
+            ("libmtk_selector", "2.0.0", "_libmtk_selector_2_0_0"),
+        ):
+            assert engine_lifecycle.isolated_package_name(dist, ver) == expected
+            assert mtk_build.isolated_package_name(dist, ver) == expected
+
+        # 2. build.isolate_native_wheel rewrites top-level package + RECORD idempotently
+        whl_path = tmp_path / "libmtk_py-2.0.0b3-cp311-abi3-win_amd64.whl"
+        init_bytes = b"from .libmtk_py import *\n"
+        pyd_bytes = b"fake-pyd-payload"
+        meta_bytes = b"Metadata-Version: 2.1\nName: libmtk_py\nVersion: 2.0.0b3\n"
+        wheel_bytes = b"Wheel-Version: 1.0\nRoot-Is-Purelib: false\n"
+        with zipfile.ZipFile(whl_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("libmtk_py/__init__.py", init_bytes)
+            zf.writestr("libmtk_py/libmtk_py.pyd", pyd_bytes)
+            zf.writestr("libmtk_py-2.0.0b3.dist-info/METADATA", meta_bytes)
+            zf.writestr("libmtk_py-2.0.0b3.dist-info/WHEEL", wheel_bytes)
+            zf.writestr(
+                "libmtk_py-2.0.0b3.dist-info/RECORD",
+                "libmtk_py/__init__.py,,\nlibmtk_py/libmtk_py.pyd,,\nlibmtk_py-2.0.0b3.dist-info/RECORD,,\n",
+            )
+
+        assert mtk_build.isolate_native_wheel(whl_path, "libmtk_py") is True
+        # Idempotent on second call
+        assert mtk_build.isolate_native_wheel(whl_path, "libmtk_py") is False
+
+        with zipfile.ZipFile(whl_path, "r") as zf:
+            names = zf.namelist()
+            assert not any(n.startswith("libmtk_py/") for n in names)
+            assert "_libmtk_py_2_0_0b3/__init__.py" in names
+            assert "_libmtk_py_2_0_0b3/libmtk_py.pyd" in names
+            record_rows = list(csv.reader(io.StringIO(zf.read("libmtk_py-2.0.0b3.dist-info/RECORD").decode("utf-8"))))
+            record_map = {row[0]: (row[1], row[2]) for row in record_rows if row}
+            expected_digest = (
+                "sha256="
+                + base64.urlsafe_b64encode(hashlib.sha256(pyd_bytes).digest()).rstrip(b"=").decode("ascii")
+            )
+            assert record_map["_libmtk_py_2_0_0b3/libmtk_py.pyd"] == (expected_digest, str(len(pyd_bytes)))
+            assert record_map["libmtk_py-2.0.0b3.dist-info/RECORD"] == ("", "")
+
+        # 3. Packaged bridge.engine prefers version-isolated module ahead of stale sys.modules["libmtk_py"]
+        addon_root = tmp_path / "addon"
+        addon_root.mkdir()
+        self._make_packaged_root(
+            addon_root,
+            addon_ver="2.0.0-beta.3",
+            wheel_ver="2.0.0b3",
+            wheel_name="libmtk_py-2.0.0b3-cp311-abi3-win_amd64.whl",
+        )
+
+        stale_v2 = types.ModuleType("libmtk_py")
+        stale_v2.api_version = lambda: engine.REQUIRED_API_VERSION
+        stale_v2.version = lambda: "2.0.0b2"
+
+        fresh_v3 = types.ModuleType("_libmtk_py_2_0_0b3")
+        fresh_v3.api_version = lambda: engine.REQUIRED_API_VERSION
+        fresh_v3.version = lambda: "2.0.0b3"
+
+        fresh_dna = types.ModuleType("_libmtk_blender_dna_2_0_0b3")
+        fresh_dna.api_version = lambda: engine.REQUIRED_DNA_API_VERSION
+        fresh_dna.version = lambda: "2.0.0b3"
+
+        fresh_sel = types.ModuleType("_libmtk_selector_2_0_0b3")
+        fresh_sel.api_version = lambda: engine.REQUIRED_SELECTOR_API_VERSION
+        fresh_sel.version = lambda: "2.0.0b3"
+        fresh_sel.is_available = lambda: True
+
+        monkeypatch.setattr(engine, "_ADDON_ROOT", addon_root)
+        monkeypatch.setattr(engine, "_libmtk", None)
+        monkeypatch.setattr(engine, "_libmtk_dna", None)
+        monkeypatch.setattr(engine, "_libmtk_selector", None)
+        monkeypatch.setattr(engine, "_api_error", None)
+        monkeypatch.setattr(engine, "_import_error", None)
+        monkeypatch.setattr(engine, "_stale_in_memory", False)
+        monkeypatch.setitem(sys.modules, "libmtk_py", stale_v2)
+        monkeypatch.setitem(sys.modules, "_libmtk_py_2_0_0b3", fresh_v3)
+        monkeypatch.setitem(sys.modules, "_libmtk_blender_dna_2_0_0b3", fresh_dna)
+        monkeypatch.setitem(sys.modules, "_libmtk_selector_2_0_0b3", fresh_sel)
+
+        assert engine.get_libmtk() is fresh_v3
+        assert engine.get_libmtk_dna() is fresh_dna
+        assert engine.get_libmtk_selector() is fresh_sel
+        assert engine.get_engine_status()["state"] == engine.ENGINE_STATE_READY
+
+    def test_bridge_and_biome_do_not_eagerly_bind_native_classes(self):
+        """bridge/__init__.py and utils/materials/biome must resolve BakedAtlas/BiomeResolver lazily."""
+        import MoziToolKit.bridge as bridge_pkg
+        import MoziToolKit.utils.materials.biome as biome_pkg
+        import MoziToolKit.utils.materials.biome.biome as biome_mod
+
+        assert "BakedAtlas" not in bridge_pkg.__dict__
+        assert "BiomeResolver" not in bridge_pkg.__dict__
+        assert "BiomeResolver" not in biome_pkg.__dict__
+        assert "BiomeResolver" not in biome_mod.__dict__
+        assert bridge_pkg.BakedAtlas is not None
+        assert bridge_pkg.BiomeResolver is not None
+        assert biome_pkg.BiomeResolver is bridge_pkg.BiomeResolver
+        assert biome_mod.BiomeResolver is bridge_pkg.BiomeResolver

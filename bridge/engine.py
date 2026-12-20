@@ -24,6 +24,7 @@ from .engine_lifecycle import (
     ENGINE_STATE_RESTART_REQUIRED,
     evaluate_engine_lifecycle,
     has_installed_native_artifact,
+    isolated_package_name,
     resolve_expected_native_version,
 )
 
@@ -331,6 +332,36 @@ def _accept_native(module: Any) -> Optional[Any]:
     return None
 
 
+def _expected_isolated_module_name(dist_name: str, expected_key: str) -> Optional[str]:
+    """Return the expected version-isolated package name when running as a packaged build."""
+    build_info, info_err = _read_build_info(_ADDON_ROOT)
+    if info_err is not None or build_info is None:
+        return None
+    expected_ver = resolve_expected_native_version(build_info, expected_key)
+    if not expected_ver:
+        return None
+    return isolated_package_name(dist_name, expected_ver)
+
+
+def _import_module_with_cache_retry(
+    module_name: str,
+) -> tuple[Optional[Any], Optional[BaseException]]:
+    """Import a native module, retrying once after invalidating importlib caches."""
+    existing = sys.modules.get(module_name)
+    if existing is not None:
+        return existing, None
+    try:
+        return importlib.import_module(module_name), None
+    except (ImportError, OSError):
+        # Blender's `_extension_sync_wheels` appends site-packages without calling
+        # `importlib.invalidate_caches()`; retry once with fresh finder caches.
+        importlib.invalidate_caches()
+        try:
+            return importlib.import_module(module_name), None
+        except (ImportError, OSError) as retry_exc:
+            return None, retry_exc
+
+
 def _resolve_libmtk() -> Optional[Any]:
     """
     Dynamically resolves libmtk_py module with fallback to development bootstrap.
@@ -342,40 +373,45 @@ def _resolve_libmtk() -> Optional[Any]:
     if _libmtk is not None:
         return _libmtk
 
-    # 1. Check if already present in sys.modules
+    # 1. Packaged build: prefer the version-isolated wheel package (`_libmtk_py_<ver>`)
+    #    so in-place Windows/POSIX updates hot-load cleanly without colliding with a
+    #    previously loaded DLL in memory.
+    iso_exc: Optional[BaseException] = None
+    iso_name = _expected_isolated_module_name("libmtk_py", "libmtk_py_version")
+    if iso_name:
+        iso_mod, iso_exc = _import_module_with_cache_retry(iso_name)
+        if iso_mod is not None:
+            return _accept_native(iso_mod)
+
+    # 2. Fallback: standard unversioned `libmtk_py` (source-dev mode, legacy wheels, tests)
     if "libmtk_py" in sys.modules and sys.modules["libmtk_py"] is not None:
         return _accept_native(sys.modules["libmtk_py"])
 
-    # 2. Try standard import (works in release wheel, or if dev/lib already in sys.path)
-    load_exc: Optional[BaseException] = None
-    try:
-        import libmtk_py
-        accepted = _accept_native(libmtk_py)
+    std_mod, std_exc = _import_module_with_cache_retry("libmtk_py")
+    if std_mod is not None:
+        accepted = _accept_native(std_mod)
         if accepted is not None:
             return accepted
-    except (ImportError, OSError):
-        # Blender's `_extension_sync_wheels` appends site-packages without calling
-        # `importlib.invalidate_caches()`; retry once with fresh finder caches.
-        importlib.invalidate_caches()
-        try:
-            import libmtk_py
-            accepted = _accept_native(libmtk_py)
-            if accepted is not None:
-                return accepted
-        except (ImportError, OSError) as retry_exc:
-            load_exc = retry_exc
+        return None
 
     # 3. Try development environment bootstrap (dev/loader.py) if in dev mode
     try:
         from ..dev import loader
         if loader.setup_dev_environment():
             importlib.invalidate_caches()
-            import libmtk_py
-            accepted = _accept_native(libmtk_py)
+            dev_mod = importlib.import_module("libmtk_py")
+            accepted = _accept_native(dev_mod)
             if accepted is not None:
                 return accepted
     except (ImportError, OSError, ValueError, AttributeError):
         pass
+
+    if iso_exc is not None and not isinstance(iso_exc, ModuleNotFoundError):
+        load_exc: Optional[BaseException] = iso_exc
+    elif std_exc is not None and not isinstance(std_exc, ModuleNotFoundError):
+        load_exc = std_exc
+    else:
+        load_exc = iso_exc or std_exc
 
     if load_exc is not None:
         _import_error = f"{type(load_exc).__name__}: {load_exc}"
@@ -495,25 +531,27 @@ def get_libmtk_dna() -> Optional[Any]:
     if _libmtk_dna is not None:
         return _libmtk_dna
 
-    try:
-        import libmtk_blender_dna
-    except (ImportError, OSError):
-        importlib.invalidate_caches()
-        try:
-            import libmtk_blender_dna
-        except (ImportError, OSError):
-            try:
-                from ..dev import loader
-                loader.setup_dev_environment()
-                importlib.invalidate_caches()
-                import libmtk_blender_dna
-            except (ImportError, OSError, ValueError, AttributeError):
-                return None
+    dna_mod: Optional[Any] = None
+    iso_name = _expected_isolated_module_name("libmtk_blender_dna", "libmtk_blender_dna_version")
+    if iso_name:
+        dna_mod, _ = _import_module_with_cache_retry(iso_name)
 
-    if not _validate_dna_api(libmtk_blender_dna):
+    if dna_mod is None:
+        dna_mod, _ = _import_module_with_cache_retry("libmtk_blender_dna")
+
+    if dna_mod is None:
+        try:
+            from ..dev import loader
+            loader.setup_dev_environment()
+            importlib.invalidate_caches()
+            dna_mod = importlib.import_module("libmtk_blender_dna")
+        except (ImportError, OSError, ValueError, AttributeError):
+            return None
+
+    if not _validate_dna_api(dna_mod):
         logger.warning("Standalone Blender DNA adapter disabled: %s", _dna_api_error)
         return None
-    _libmtk_dna = libmtk_blender_dna
+    _libmtk_dna = dna_mod
     return _libmtk_dna
 
 
@@ -566,25 +604,27 @@ def get_libmtk_selector() -> Optional[Any]:
     if _libmtk_selector is not None:
         return _libmtk_selector
 
-    try:
-        import libmtk_selector
-    except (ImportError, OSError):
-        importlib.invalidate_caches()
-        try:
-            import libmtk_selector
-        except (ImportError, OSError):
-            try:
-                from ..dev import loader
-                loader.setup_dev_environment()
-                importlib.invalidate_caches()
-                import libmtk_selector
-            except (ImportError, OSError, ValueError, AttributeError):
-                return None
+    sel_mod: Optional[Any] = None
+    iso_name = _expected_isolated_module_name("libmtk_selector", "libmtk_selector_version")
+    if iso_name:
+        sel_mod, _ = _import_module_with_cache_retry(iso_name)
 
-    if not _validate_selector_api(libmtk_selector):
+    if sel_mod is None:
+        sel_mod, _ = _import_module_with_cache_retry("libmtk_selector")
+
+    if sel_mod is None:
+        try:
+            from ..dev import loader
+            loader.setup_dev_environment()
+            importlib.invalidate_caches()
+            sel_mod = importlib.import_module("libmtk_selector")
+        except (ImportError, OSError, ValueError, AttributeError):
+            return None
+
+    if not _validate_selector_api(sel_mod):
         logger.warning("Standalone 3D selector wheel disabled: %s", _selector_api_error)
         return None
-    _libmtk_selector = libmtk_selector
+    _libmtk_selector = sel_mod
     return _libmtk_selector
 
 
@@ -696,7 +736,8 @@ def get_engine_info() -> Dict[str, Any]:
         mod_file = getattr(mtk, "__file__", "") or ""
         info["path"] = mod_file
 
-        if "dev/lib" in mod_file or "target/release" in mod_file:
+        mod_file_norm = mod_file.replace("\\", "/")
+        if "dev/lib" in mod_file_norm or "target/release" in mod_file_norm:
             info["mode"] = "Dev Direct Shared Library (.so)"
             info["is_dev"] = True
         else:

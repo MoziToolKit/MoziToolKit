@@ -83,6 +83,30 @@ def unregister():
     except Exception:
         pass
 
+    try:
+        from .bridge.sync import reset_sync_bridge_session
+        reset_sync_bridge_session()
+    except Exception:
+        pass
+
+    try:
+        from .bridge.world import clear_world_sessions
+        clear_world_sessions()
+    except Exception:
+        pass
+
+    try:
+        from .bridge.assets import invalidate_asset_cache_memory
+        invalidate_asset_cache_memory()
+    except Exception:
+        pass
+
+    try:
+        from .utils.assets.instance_scan import wait_for_background_scan
+        wait_for_background_scan(timeout=0.5)
+    except Exception:
+        pass
+
     ui.unregister()
     operators.unregister()
     i18n.unregister()

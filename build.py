@@ -19,8 +19,12 @@ Coordinated features:
 """
 
 import argparse
+import base64
+import csv
 import fnmatch
 import glob
+import hashlib
+import io
 import json
 import os
 import re
@@ -108,6 +112,138 @@ def read_wheel_package_version(wheel_path: Path) -> str:
     if len(parts) >= 2:
         return parts[1]
     raise RuntimeError(f"Cannot determine wheel version for {wheel_path.name}")
+
+
+NATIVE_WHEEL_DISTRIBUTIONS = (
+    "libmtk_py",
+    "libmtk_blender_dna",
+    "libmtk_selector",
+)
+
+
+def isolated_package_name(dist_name: str, version: str) -> str:
+    """Return the version-isolated top-level package directory name for a native wheel.
+
+    Must stay 100% identical to ``bridge.engine_lifecycle.isolated_package_name``.
+    """
+    norm_dist = re.sub(r"[-_.]+", "_", dist_name.strip().lower())
+    ver_tag = re.sub(r"[^0-9A-Za-z]+", "_", str(version or "").strip()).strip("_")
+    if not ver_tag:
+        return norm_dist
+    return f"_{norm_dist}_{ver_tag}"
+
+
+def _copy_zipinfo(src: zipfile.ZipInfo, new_filename: str) -> zipfile.ZipInfo:
+    dst = zipfile.ZipInfo(new_filename, date_time=src.date_time)
+    dst.compress_type = src.compress_type
+    dst.create_system = src.create_system
+    dst.external_attr = src.external_attr
+    dst.internal_attr = src.internal_attr
+    dst.flag_bits = src.flag_bits & ~0x08  # clear data-descriptor bit when rewriting
+    dst.comment = src.comment
+    return dst
+
+
+def isolate_native_wheel(wheel_path: Path, dist_name: str) -> bool:
+    """Rewrite a native wheel in-place so its top-level package is version-isolated.
+
+    Renames ``<dist_name>/...`` -> ``_<dist_name>_<sanitized_version>/...`` and
+    regenerates ``*.dist-info/RECORD`` with valid PEP 427 SHA-256 digests.
+    Idempotent: returns False if the wheel is already isolated.
+    """
+    version = read_wheel_package_version(wheel_path)
+    target_pkg = isolated_package_name(dist_name, version)
+    src_prefix = f"{dist_name}/"
+    dst_prefix = f"{target_pkg}/"
+
+    with zipfile.ZipFile(wheel_path, "r") as zin:
+        infos = zin.infolist()
+        names = [info.filename for info in infos]
+        has_src = any(name.startswith(src_prefix) for name in names)
+        has_dst = any(name.startswith(dst_prefix) for name in names)
+        if has_dst and not has_src:
+            return False
+        if not has_src:
+            raise RuntimeError(
+                f"Cannot isolate {wheel_path.name}: expected top-level '{src_prefix}' "
+                f"or '{dst_prefix}', found {sorted({n.split('/', 1)[0] for n in names})}"
+            )
+
+        record_info_orig: zipfile.ZipInfo | None = None
+        for info in infos:
+            if info.filename.endswith(".dist-info/RECORD") and info.filename.count("/") == 1:
+                record_info_orig = info
+                break
+        if record_info_orig is None:
+            raise RuntimeError(f"Cannot isolate {wheel_path.name}: missing *.dist-info/RECORD")
+
+        tmp_path = wheel_path.with_suffix(".whl.tmp")
+        records: list[tuple[str, str, str]] = []
+        try:
+            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for info in infos:
+                    if info.filename == record_info_orig.filename:
+                        continue
+                    data = zin.read(info.filename)
+                    new_name = (
+                        dst_prefix + info.filename[len(src_prefix):]
+                        if info.filename.startswith(src_prefix)
+                        else info.filename
+                    )
+                    zout.writestr(_copy_zipinfo(info, new_name), data)
+                    if not new_name.endswith("/"):
+                        digest = (
+                            base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+                            .rstrip(b"=")
+                            .decode("ascii")
+                        )
+                        records.append((new_name, f"sha256={digest}", str(len(data))))
+
+                records.append((record_info_orig.filename, "", ""))
+                buf = io.StringIO()
+                writer = csv.writer(buf, delimiter=",", quotechar='"', lineterminator="\n")
+                writer.writerows(records)
+                zout.writestr(
+                    _copy_zipinfo(record_info_orig, record_info_orig.filename),
+                    buf.getvalue().encode("utf-8"),
+                )
+        except Exception:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            raise
+
+    # Replace after `zin` is closed so Windows never hits WinError 5 on the open wheel handle.
+    try:
+        os.replace(tmp_path, wheel_path)
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+    return True
+
+
+def isolate_native_wheels(wheels_dir: Path) -> int:
+    """Version-isolate all bundled MoziToolKit native wheels in ``wheels_dir``."""
+    if not wheels_dir.is_dir():
+        return 0
+    rewritten = 0
+    for whl in sorted(wheels_dir.glob("*.whl")):
+        lower = whl.name.lower()
+        for dist in NATIVE_WHEEL_DISTRIBUTIONS:
+            if lower.startswith(dist + "-"):
+                if isolate_native_wheel(whl, dist):
+                    rewritten += 1
+                break
+    if rewritten:
+        print(f"🔒 Version-isolated {rewritten} native wheel(s) for lock-free Windows updates.")
+    return rewritten
 
 
 def resolve_bundled_native_versions(wheels_dir: Path) -> dict[str, str]:
@@ -625,19 +761,47 @@ def verify_output_packages(
                                 f"{platform_id}: {zip_name} build_info.json mismatch "
                                 f"(got {packaged_info}, expected {expected_build_info})"
                             )
+                for distribution in NATIVE_WHEEL_DISTRIBUTIONS:
+                    matched_wheels = [
+                        n
+                        for n in names
+                        if n.startswith("wheels/")
+                        and n.endswith(".whl")
+                        and os.path.basename(n).lower().startswith(distribution + "-")
+                        and is_wheel_for_platform(os.path.basename(n), platform_id)
+                    ]
+                    if not matched_wheels:
+                        problems.append(
+                            f"{platform_id}: {zip_name} has no matching {distribution} wheel "
+                            f"(bundled={bundled or 'none'})"
+                        )
+                        continue
+                    for whl_member in matched_wheels:
+                        whl_bytes = zf.read(whl_member)
+                        with zipfile.ZipFile(io.BytesIO(whl_bytes), "r") as wzh:
+                            w_names = wzh.namelist()
+                            w_ver = ""
+                            for wn in w_names:
+                                if wn.endswith(".dist-info/METADATA") and wn.count("/") == 1:
+                                    for line in wzh.read(wn).decode("utf-8", errors="replace").splitlines():
+                                        if line.startswith("Version:"):
+                                            w_ver = line.split(":", 1)[1].strip()
+                                            break
+                                    break
+                            expected_pkg = isolated_package_name(distribution, w_ver)
+                            if any(wn.startswith(f"{distribution}/") for wn in w_names):
+                                problems.append(
+                                    f"{platform_id}: {os.path.basename(whl_member)} contains "
+                                    f"unisolated '{distribution}/' package (expected '{expected_pkg}/')"
+                                )
+                            elif not any(wn.startswith(f"{expected_pkg}/") for wn in w_names):
+                                problems.append(
+                                    f"{platform_id}: {os.path.basename(whl_member)} is missing "
+                                    f"version-isolated '{expected_pkg}/' package"
+                                )
         except Exception as e:
             problems.append(f"{platform_id}: cannot inspect {zip_name}: {e}")
             continue
-        for distribution in ("libmtk_py", "libmtk_blender_dna", "libmtk_selector"):
-            if not any(
-                name.lower().startswith(distribution)
-                and is_wheel_for_platform(name, platform_id)
-                for name in bundled
-            ):
-                problems.append(
-                    f"{platform_id}: {zip_name} has no matching {distribution} wheel "
-                    f"(bundled={bundled or 'none'})"
-                )
     return problems
 
 
@@ -816,7 +980,9 @@ def main():
                 py_ver_dotted=py_ver_dotted,
             )
 
-        # Step 2: Synchronize Manifest wheels list & resolve channel/version
+        # Step 2: Version-isolate native wheels, synchronize Manifest wheels list & resolve channel/version
+        if not args.validate_only:
+            isolate_native_wheels(wheels_dir)
         sync_manifest_wheels(project_dir, wheels_dir)
         native_versions = resolve_bundled_native_versions(wheels_dir) if not args.validate_only else {}
 

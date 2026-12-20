@@ -13,7 +13,6 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 
 from ....bridge.material import (
-    BiomeResolver,
     get_biome_meta,
     get_all_biomes,
     compute_biome_tint_attributes_paletted as bridge_compute_biome_tint_attributes_paletted,
@@ -49,6 +48,8 @@ def get_or_load_biome_resolver(
     Prioritizes instant loading from `biome_mapping.json` in the compiled cache directory (< 0.2ms).
     Falls back to parsing the pack stack if cache is not yet compiled.
     """
+    from ....bridge.material import BiomeResolver
+
     if not has_libmtk():
         return BiomeResolver()
 
@@ -273,3 +274,11 @@ def _get_biome_enum_items():
     return items + [(b["id"].upper(), b["name"], f"{b['name']} Biome ({b['temperature']} / {b['humidity']})") for b in biomes]
 
 BIOME_ENUM_ITEMS = _get_biome_enum_items()
+
+
+def __getattr__(name: str) -> Any:
+    if name == "BiomeResolver":
+        from ....bridge.material import BiomeResolver
+
+        return BiomeResolver
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")

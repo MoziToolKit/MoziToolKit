@@ -52,8 +52,6 @@ from .extrude import (
     process_flat_mesh_extrude_repair,
 )
 from .material import (
-    BakedAtlas,
-    BiomeResolver,
     compute_biome_tint_attributes_paletted,
     compute_mesh_biome_attributes_from_storage,
     get_all_biomes,
@@ -117,6 +115,14 @@ from .world import (
     mesh_voxel_storage,
     prepare_world_mesh_context,
 )
+
+def __getattr__(name: str):
+    if name in ("BakedAtlas", "BiomeResolver"):
+        from . import material
+
+        return getattr(material, name)
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 __all__ = [
     # Engine

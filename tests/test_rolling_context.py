@@ -381,3 +381,197 @@ def test_rolling_save_stream_drains_without_retaining_worker_storage():
     gc.collect()
     rss_after = _get_rss_mb()
     print(f"\n[Rolling Save Stream 36ch] total_verts={total_verts}, maxrss_before={rss_before:.1f} MiB, maxrss_after={rss_after:.1f} MiB")
+
+
+def test_save_refresh_region_hash_skip_preserves_untouched_regions_in_blender(monkeypatch):
+    """
+    End-to-end real-Blender test verifying Save Refresh hash-skip optimization:
+    1. Initial region import stamps `mtk:region_hash` on all region meshes & clouds.
+    2. Identical refresh skips 100% of regions (`ingest_single_region` called 0 times).
+    3. Expanding +X under locked anchor skips untouched interior regions and only injects
+       boundary + newly added regions.
+    4. Shrinking back prunes out-of-selection regions without re-injecting untouched interiors.
+    5. Unified single-mesh (`rc == 0`) refresh short-circuits with `meta["skipped"] == True`.
+    """
+    import bpy
+    from MoziToolKit.utils.save import apply_streamed_save_to_blender
+    from MoziToolKit.utils.world import regions as regions_mod
+    from MoziToolKit.utils.world import streamer as streamer_mod
+
+    world_dir = save_world()
+    if world_dir is None:
+        pytest.skip("No sample Minecraft save world configured")
+
+    anchor = (0.0, 0.0, 0.0)
+    min_init = (0, -64, 0)
+    max_init = (47, 64, 15)  # 3 regions: (0,0), (1,0), (2,0) at rc=1
+    max_exp = (63, 64, 15)   # 4 regions: (0,0), (1,0), (2,0), (3,0)
+
+    root = None
+    try:
+        # Phase 1: Initial import
+        task1, meta1, elapsed1 = start_save_region_stream(
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            region_chunks=1,
+            include_point_cloud=True,
+            origin_anchor=anchor,
+            force=True,
+        )
+        root, stats1 = apply_streamed_save_to_blender(
+            stream_task=task1,
+            meta=meta1,
+            elapsed_ms=elapsed1,
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            origin_anchor=anchor,
+            reuse_existing=False,
+            region_chunks=1,
+            stream_regions=False,
+        )
+        hashes1 = regions_mod.collect_existing_region_hashes(root, require_clouds=True)
+        assert set(hashes1.keys()) == {(0, 0), (1, 0), (2, 0)}
+        assert all(v.startswith("0x") and len(v) == 18 for v in hashes1.values())
+
+        # Spy on ingest_single_region inside streamer
+        ingested = []
+        real_ingest = streamer_mod.ingest_single_region
+
+        def _spy_ingest(root_arg, rx, rz, **kwargs):
+            ingested.append((int(rx), int(rz)))
+            return real_ingest(root_arg, rx, rz, **kwargs)
+
+        monkeypatch.setattr(streamer_mod, "ingest_single_region", _spy_ingest)
+
+        # Phase 2: Identical refresh -> 0 regions ingested, all 3 skipped & preserved
+        task2, meta2, elapsed2 = start_save_region_stream(
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            region_chunks=1,
+            include_point_cloud=True,
+            origin_anchor=anchor,
+            force=True,
+            existing_region_hashes=hashes1,
+        )
+        assert set(task2.skipped_regions) == {(0, 0), (1, 0), (2, 0)}
+        assert int(task2.total_regions) == 0
+        _, stats2 = apply_streamed_save_to_blender(
+            stream_task=task2,
+            meta=meta2,
+            elapsed_ms=elapsed2,
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            origin_anchor=anchor,
+            reuse_existing=True,
+            target_root=root,
+            region_chunks=1,
+            stream_regions=False,
+        )
+        assert ingested == [], f"no-op refresh must not re-inject any region: {ingested}"
+        assert stats2["skipped_region_count"] == 3
+        assert {regions_mod.get_region_coord(m) for m in regions_mod.iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0)}
+
+        # Phase 3: Expand +X under locked anchor -> only (2,0) & (3,0) rebuilt; (0,0) & (1,0) untouched
+        ingested.clear()
+        hashes_before_exp = regions_mod.collect_existing_region_hashes(root, require_clouds=True)
+        task3, meta3, elapsed3 = start_save_region_stream(
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_exp,
+            region_chunks=1,
+            include_point_cloud=True,
+            origin_anchor=anchor,
+            force=True,
+            existing_region_hashes=hashes_before_exp,
+        )
+        assert set(task3.skipped_regions) == {(0, 0), (1, 0)}
+        _, stats3 = apply_streamed_save_to_blender(
+            stream_task=task3,
+            meta=meta3,
+            elapsed_ms=elapsed3,
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_exp,
+            origin_anchor=anchor,
+            reuse_existing=True,
+            target_root=root,
+            region_chunks=1,
+            stream_regions=False,
+        )
+        assert set(ingested) == {(2, 0), (3, 0)}, f"untouched interior regions were re-injected: {ingested}"
+        assert stats3["skipped_region_count"] == 2
+        assert {regions_mod.get_region_coord(m) for m in regions_mod.iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0), (3, 0)}
+
+        # Phase 4: Shrink back to max_init -> (3,0) pruned, (0,0) & (1,0) still untouched
+        ingested.clear()
+        hashes_before_shrink = regions_mod.collect_existing_region_hashes(root, require_clouds=True)
+        task4, meta4, elapsed4 = start_save_region_stream(
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            region_chunks=1,
+            include_point_cloud=True,
+            origin_anchor=anchor,
+            force=True,
+            existing_region_hashes=hashes_before_shrink,
+        )
+        assert set(task4.skipped_regions) == {(0, 0), (1, 0)}
+        apply_streamed_save_to_blender(
+            stream_task=task4,
+            meta=meta4,
+            elapsed_ms=elapsed4,
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            origin_anchor=anchor,
+            reuse_existing=True,
+            target_root=root,
+            region_chunks=1,
+            stream_regions=False,
+        )
+        assert set(ingested) == {(2, 0)}, f"unexpected regions re-injected on shrink: {ingested}"
+        assert {regions_mod.get_region_coord(m) for m in regions_mod.iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0)}
+        assert {regions_mod.get_region_coord(c) for c in regions_mod.iter_world_cloud_children(root)} == {(0, 0), (1, 0), (2, 0)}
+
+        # Phase 5: Unified single-mesh (`rc == 0`) hash-skip
+        mesh_u1, meta_u1, storage_u1, _ = load_and_mesh_minecraft_save(
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            origin_anchor=anchor,
+            force=True,
+        )
+        assert mesh_u1 is not None and storage_u1 is not None
+        assert meta_u1["skipped"] is False
+        assert isinstance(meta_u1["content_hash"], str) and meta_u1["content_hash"].startswith("0x")
+
+        mesh_u2, meta_u2, storage_u2, _ = load_and_mesh_minecraft_save(
+            world_dir=world_dir,
+            dimension="overworld",
+            min_block=min_init,
+            max_block=max_init,
+            origin_anchor=anchor,
+            force=True,
+            expected_content_hash=meta_u1["content_hash"],
+        )
+        assert mesh_u2 is None and storage_u2 is None
+        assert meta_u2["skipped"] is True
+        assert meta_u2["content_hash"] == meta_u1["content_hash"]
+    finally:
+        if root is not None:
+            regions_mod.clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+            if root.name in bpy.data.objects:
+                bpy.data.objects.remove(root, do_unlink=True)

@@ -258,13 +258,32 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 sync_save_properties_to_custom_props(live_props, live_root, None)
 
         def _report_refresh_done(stats: Dict[str, Any]) -> str:
+            skipped_cnt = int(stats.get("skipped_region_count", 0))
+            skip_suffix = f" ({skipped_cnt} unchanged region(s) skipped)" if skipped_cnt > 0 else ""
             msg = (
                 f"Refreshed '{stats['level_name']}': "
-                f"{stats['polygon_count']:,} faces, {stats['voxel_count']:,} voxels "
+                f"{stats['polygon_count']:,} faces, {stats['voxel_count']:,} voxels"
+                f"{skip_suffix} "
                 f"in {format_timing_parts(stats.get('elapsed_ms', 0.0), stats.get('host_ms', 0.0))}"
             )
             self.report({"INFO"}, msg)
             return msg
+
+        from ...utils.world.regions import (
+            collect_existing_region_hashes,
+            read_existing_unified_hash,
+        )
+
+        existing_region_hashes = (
+            collect_existing_region_hashes(root, require_clouds=True)
+            if (rc >= 1 and root is not None)
+            else None
+        )
+        expected_content_hash = (
+            read_existing_unified_hash(root, require_cloud=True)
+            if (rc == 0 and root is not None)
+            else None
+        )
 
         # Synchronous mode (headless / tests)
         if not self.run_async:
@@ -297,6 +316,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                             enable_greedy_meshing=enable_greedy_meshing,
                             skin_cache_dir=mesh_context.get("skin_cache_dir"),
                             unknown_block_strategy=unknown_strat,
+                            existing_region_hashes=existing_region_hashes,
                         )
                         live_root, stats = apply_streamed_save_to_blender(
                             stream_task=stream_task,
@@ -325,24 +345,36 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                             stream_regions=False,
                         )
                     else:
-                        mesh_data, meta, storage, elapsed_ms = load_and_mesh_minecraft_save(
-                            world_dir=world_dir,
-                            dimension=dimension,
-                            min_block=min_block,
-                            max_block=max_block,
-                            prefs=prefs,
-                            enable_ao=enable_ao,
-                            mesh_fluids=mesh_fluids,
-                            weld_mode=weld_mode,
-                            origin_anchor=origin_anchor,
-                            enable_ctm=enable_ctm,
-                            enable_animated_textures=enable_animated_textures,
-                            smooth_biome_blend=smooth_biome_blend,
-                            enable_greedy_meshing=enable_greedy_meshing,
-                            skin_cache_dir=mesh_context.get("skin_cache_dir"),
-                            unknown_block_strategy=unknown_strat,
-                            progress_callback=reporter.on_progress,
-                        )
+                        load_kwargs: Dict[str, Any] = {
+                            "world_dir": world_dir,
+                            "dimension": dimension,
+                            "min_block": min_block,
+                            "max_block": max_block,
+                            "prefs": prefs,
+                            "enable_ao": enable_ao,
+                            "mesh_fluids": mesh_fluids,
+                            "weld_mode": weld_mode,
+                            "origin_anchor": origin_anchor,
+                            "enable_ctm": enable_ctm,
+                            "enable_animated_textures": enable_animated_textures,
+                            "smooth_biome_blend": smooth_biome_blend,
+                            "enable_greedy_meshing": enable_greedy_meshing,
+                            "skin_cache_dir": mesh_context.get("skin_cache_dir"),
+                            "unknown_block_strategy": unknown_strat,
+                            "progress_callback": reporter.on_progress,
+                        }
+                        if expected_content_hash:
+                            load_kwargs["expected_content_hash"] = expected_content_hash
+                        mesh_data, meta, storage, elapsed_ms = load_and_mesh_minecraft_save(**load_kwargs)
+                        if meta.get("skipped") or mesh_data is None:
+                            _commit_live_props(root)
+                            msg = (
+                                f"'{meta.get('level_name', level_name)}' is already up to date "
+                                f"(hash verified in {elapsed_ms:.1f} ms; skipped rebuild)"
+                            )
+                            self.report({"INFO"}, msg)
+                            notify_done(True, msg)
+                            return {"FINISHED"}
                         live_root, stats = apply_imported_save_to_blender(
                             mesh_data=mesh_data,
                             meta=meta,
@@ -421,8 +453,12 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
             target_func = start_save_region_stream
             target_kwargs["region_chunks"] = rc
             target_kwargs["include_point_cloud"] = True
+            if existing_region_hashes:
+                target_kwargs["existing_region_hashes"] = existing_region_hashes
         else:
             target_func = load_and_mesh_minecraft_save
+            if expected_content_hash:
+                target_kwargs["expected_content_hash"] = expected_content_hash
 
         task = AsyncTask(
             target=run_task_with_asset_guard,
@@ -457,10 +493,12 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                     else:
                         resolved_root = stream_stats.get("root") or root
                         _commit_live_props(resolved_root)
+                        skipped_cnt = int(stream_stats.get("skipped_region_count", 0))
+                        skip_suffix = f" ({skipped_cnt} unchanged skipped)" if skipped_cnt > 0 else ""
                         msg = (
                             f"Refreshed '{meta.get('level_name', level_name)}': "
                             f"{int(stream_stats.get('face_count', 0)):,} faces "
-                            f"across {int(stream_stats.get('region_count', 0))} regions"
+                            f"across {int(stream_stats.get('region_count', 0))} regions{skip_suffix}"
                         )
                         logger.info(msg)
                         notify_done(True, msg)
@@ -505,6 +543,15 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 return
 
             mesh_data, meta, storage, elapsed_ms = result
+            if meta.get("skipped") or mesh_data is None:
+                _commit_live_props(root)
+                msg = (
+                    f"'{meta.get('level_name', level_name)}' is already up to date "
+                    f"(hash verified in {elapsed_ms:.1f} ms; skipped rebuild)"
+                )
+                self.report({"INFO"}, msg)
+                notify_done(True, msg)
+                return
             live_root, stats = apply_imported_save_to_blender(
                 mesh_data=mesh_data,
                 meta=meta,

@@ -430,6 +430,8 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                 "cloud_ms": 0.0,
                 "host_ms": host_ms,
                 "region_count": stream_res.get("region_count", len(mesh_objs)),
+                "skipped_region_count": stream_res.get("skipped_region_count", 0),
+                "updated_region_count": stream_res.get("updated_region_count", len(mesh_objs)),
                 "vertex_count": stream_res.get("vertex_count", 0),
                 "face_count": stream_res.get("face_count", 0),
                 "streaming": bool(stream_res.get("streaming", False)),

@@ -18,8 +18,10 @@ from ...bridge.world import resolve_dynamic_entity_slots
 from ..progress import BlenderProgressReporter
 from .assembler import persist_dynamic_entity_slots
 from .regions import (
+    PROP_REGION_HASH,
     clear_flat_unified_children,
     ingest_single_region,
+    iter_world_cloud_children,
     iter_world_mesh_children,
     prune_stale_regions,
 )
@@ -83,7 +85,15 @@ class RegionStreamSession:
         self.frame_budget_ms = max(2.0, float(frame_budget_ms))
         self.title = title
 
-        self.seen_coords: Set[Tuple[int, int]] = set()
+        raw_skipped = getattr(stream_task, "skipped_regions", None) or ()
+        self.skipped_regions: Set[Tuple[int, int]] = {
+            (int(c[0]), int(c[1])) for c in raw_skipped
+        }
+        raw_hashes = getattr(stream_task, "region_hashes", None) or {}
+        self.region_hashes: Dict[Tuple[int, int], str] = {
+            (int(k[0]), int(k[1])): str(v) for k, v in raw_hashes.items() if v
+        }
+        self.seen_coords: Set[Tuple[int, int]] = set(self.skipped_regions)
         self.mesh_objects: List[Any] = []
         self.cloud_objects: List[Any] = []
         self.inject_ms: float = 0.0
@@ -122,9 +132,20 @@ class RegionStreamSession:
         )
         self.inject_ms += step["inject_ms"]
         self.materials_ms += step["materials_ms"]
+        region_hash = self.region_hashes.get((rx, rz))
         if step["mesh_obj"] is not None:
+            if region_hash:
+                try:
+                    step["mesh_obj"][PROP_REGION_HASH] = region_hash
+                except Exception:
+                    pass
             self.mesh_objects.append(step["mesh_obj"])
         if step["cloud_obj"] is not None:
+            if region_hash:
+                try:
+                    step["cloud_obj"][PROP_REGION_HASH] = region_hash
+                except Exception:
+                    pass
             self.cloud_objects.append(step["cloud_obj"])
 
         item_slots = resolve_dynamic_entity_slots(mesh_data)
@@ -173,12 +194,16 @@ class RegionStreamSession:
             )
 
         all_meshes = iter_world_mesh_children(self.root)
+        all_clouds = iter_world_cloud_children(self.root)
         total_verts = sum(len(m.data.vertices) for m in all_meshes if getattr(m, "data", None))
         total_faces = sum(len(m.data.polygons) for m in all_meshes if getattr(m, "data", None))
         stats = {
             "root": self.root,
-            "mesh_objects": self.mesh_objects,
-            "cloud_objects": self.cloud_objects,
+            "mesh_objects": all_meshes,
+            "cloud_objects": all_clouds,
+            "updated_mesh_objects": self.mesh_objects,
+            "updated_region_count": len(self.mesh_objects),
+            "skipped_region_count": len(self.skipped_regions),
             "region_count": len(all_meshes),
             "vertex_count": total_verts,
             "face_count": total_faces,

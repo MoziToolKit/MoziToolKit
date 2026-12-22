@@ -42,6 +42,7 @@ logger = logging.getLogger("MoziToolKit.World.Regions")
 
 PROP_ROLE = "mtk:role"
 PROP_REGION_COORD = "mtk:region_coord"
+PROP_REGION_HASH = "mtk:region_hash"
 PROP_ANCHOR_HELPER = "mtk:is_anchor_helper"
 PROP_ANCHOR_TARGET = "mtk:anchor_target"
 ROLE_MESH_GROUP = "MESH_GROUP"
@@ -723,15 +724,90 @@ def try_incremental_region_cloud_rebuild(
 
     for _, c_obj in dirty_clouds:
         mark_cloud_clean(c_obj)
+    for m_obj in res.get("updated_objects") or ():
+        if m_obj is not None and hasattr(m_obj, "__delitem__") and PROP_REGION_HASH in m_obj:
+            try:
+                del m_obj[PROP_REGION_HASH]
+            except Exception:
+                pass
     res["core_ms"] = core_ms
     res["dirty_clouds_count"] = len(dirty_clouds)
     res["rebalanced_clouds_count"] = len(rebalance_coords)
     return res
 
 
+def collect_existing_region_hashes(
+    root: Any,
+    *,
+    require_clouds: bool = True,
+) -> Dict[Tuple[int, int], str]:
+    """
+    Collects `(rx, rz) -> mtk:region_hash` from existing region mesh objects under `root`
+    eligible for zero-decompression Save Refresh skipping.
+
+    Excludes any region whose companion point cloud is missing (when `require_clouds=True`)
+    or marked locally dirty by user voxel editing so Save Refresh restores it from disk.
+    """
+    if root is None:
+        return {}
+    from ..point_cloud.dirty_tracker import is_cloud_dirty
+
+    valid_cloud_coords: Optional[Set[Tuple[int, int]]] = None
+    if require_clouds:
+        valid_cloud_coords = set()
+        for c_obj in iter_world_cloud_children(root):
+            coord = get_region_coord(c_obj)
+            if coord is not None and not is_cloud_dirty(c_obj):
+                valid_cloud_coords.add(coord)
+
+    hashes: Dict[Tuple[int, int], str] = {}
+    for m_obj in iter_world_mesh_children(root):
+        coord = get_region_coord(m_obj)
+        if coord is None:
+            continue
+        if valid_cloud_coords is not None and coord not in valid_cloud_coords:
+            continue
+        raw_hash = _safe_get(m_obj, PROP_REGION_HASH)
+        if isinstance(raw_hash, str) and raw_hash.strip():
+            hashes[coord] = raw_hash.strip()
+    return hashes
+
+
+def read_existing_unified_hash(
+    root: Any,
+    *,
+    require_cloud: bool = True,
+) -> Optional[str]:
+    """
+    Reads the persisted unified `mtk:region_hash` for a single-mesh (`region_chunks == 0`)
+    container, returning `None` if the mesh is missing, region-partitioned, or has a
+    missing/dirty companion point cloud.
+    """
+    if root is None:
+        return None
+    if find_group_empty(root, ROLE_MESH_GROUP) is not None:
+        return None
+
+    from ..point_cloud.dirty_tracker import is_cloud_dirty
+
+    meshes = [m for m in iter_world_mesh_children(root) if get_region_coord(m) is None]
+    if len(meshes) != 1:
+        return None
+    if require_cloud:
+        clouds = [c for c in iter_world_cloud_children(root) if get_region_coord(c) is None]
+        if len(clouds) != 1 or is_cloud_dirty(clouds[0]):
+            return None
+
+    raw_hash = _safe_get(meshes[0], PROP_REGION_HASH) or _safe_get(root, PROP_REGION_HASH)
+    if isinstance(raw_hash, str) and raw_hash.strip():
+        return raw_hash.strip()
+    return None
+
+
 __all__ = [
     "PROP_ROLE",
     "PROP_REGION_COORD",
+    "PROP_REGION_HASH",
     "PROP_ANCHOR_HELPER",
     "PROP_ANCHOR_TARGET",
     "ROLE_MESH_GROUP",
@@ -755,4 +831,6 @@ __all__ = [
     "ingest_single_region",
     "apply_region_meshes_delta",
     "try_incremental_region_cloud_rebuild",
+    "collect_existing_region_hashes",
+    "read_existing_unified_hash",
 ]

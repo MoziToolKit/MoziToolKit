@@ -190,6 +190,8 @@ def _apply_save_assembly(
         "mtk_enable_greedy_meshing": bool(enable_greedy_meshing),
         "mtk_last_refreshed": float(now_ts),
     }
+    if rc == 0 and meta.get("content_hash"):
+        metadata_props["mtk:region_hash"] = str(meta["content_hash"])
 
     if dynamic_entity_atlases is None and mesh_data is not None:
         dynamic_entity_atlases = resolve_dynamic_entity_atlases(mesh_data)
@@ -312,6 +314,8 @@ def _apply_save_assembly(
         "polygon_count": face_count,
         "voxel_count": cloud_count,
         "region_count": int(res.get("region_count", len(mesh_objects))),
+        "skipped_region_count": int(res.get("skipped_region_count", 0)),
+        "updated_region_count": int(res.get("updated_region_count", len(mesh_objects))),
         "elapsed_ms": round(elapsed_ms, 2),
         "host_ms": round(host_ms, 2),
         "total_ms": round(elapsed_ms + host_ms, 2),

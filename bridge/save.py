@@ -59,6 +59,8 @@ def _level_meta_to_dict(level_meta: Any) -> Dict[str, Any]:
         "game_type": level_meta.game_type,
         "dimensions": level_meta.dimensions,
         "is_pre_flattening": level_meta.is_pre_flattening,
+        "content_hash": getattr(level_meta, "content_hash", None),
+        "skipped": bool(getattr(level_meta, "skipped", False)),
     }
 
 
@@ -220,10 +222,13 @@ def load_and_mesh_minecraft_save(
     unknown_block_strategy: Optional[str] = None,
     smooth_biome_blend: Optional[bool] = None,
     enable_greedy_meshing: Optional[bool] = None,
+    expected_content_hash: Optional[str] = None,
 ) -> Tuple[Any, Dict[str, Any], Any, float]:
     """
     Directly streams and meshes a bounded 3D selection from an Anvil save.
     Returns (mesh_data, level_meta_dict, storage, elapsed_ms).
+    When `expected_content_hash` matches the zero-decompression selection fingerprint,
+    `mesh_data` and `storage` are `None` and `level_meta_dict["skipped"]` is `True`.
     """
     mtk = require_libmtk("load_and_mesh_minecraft_save")
     call_kwargs, _ = _resolve_save_call_kwargs(
@@ -260,12 +265,14 @@ def load_and_mesh_minecraft_save(
         from .progress import wrap_progress_callback
         wrapped_cb = wrap_progress_callback(progress_callback)
     call_kwargs["callback"] = wrapped_cb
+    if expected_content_hash:
+        call_kwargs["expected_content_hash"] = str(expected_content_hash)
 
     t0 = time.perf_counter()
     mesh_data, level_meta, storage = mtk.load_and_mesh_minecraft_save(**call_kwargs)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-    if mesh_data.profile is not None:
+    if mesh_data is not None and getattr(mesh_data, "profile", None) is not None:
         from .diagnostics import record_operation_profile
 
         record_operation_profile(f"Import Save ({dimension})", mesh_data.profile)
@@ -304,6 +311,7 @@ def start_save_region_stream(
     unknown_block_strategy: Optional[str] = None,
     smooth_biome_blend: Optional[bool] = None,
     enable_greedy_meshing: Optional[bool] = None,
+    existing_region_hashes: Optional[Dict[Tuple[int, int], str]] = None,
 ) -> Tuple[Any, Dict[str, Any], float]:
     """
     Starts a bounded rolling-context save region stream directly from Anvil `.mca` files
@@ -343,6 +351,12 @@ def start_save_region_stream(
     call_kwargs["center_chunk"] = center_chunk
     call_kwargs["include_point_cloud"] = bool(include_point_cloud)
     call_kwargs["buffer_capacity"] = int(buffer_capacity)
+    if existing_region_hashes:
+        call_kwargs["existing_region_hashes"] = {
+            (int(k[0]), int(k[1])): str(v)
+            for k, v in existing_region_hashes.items()
+            if v
+        }
 
     t0 = time.perf_counter()
     stream_task, level_meta = mtk.start_save_region_stream(**call_kwargs)

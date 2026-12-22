@@ -68,7 +68,10 @@ _cached_status_value: Optional[Dict[str, Any]] = None
 # v14: replaced `origin_centered` with explicit `origin_anchor` across `MesherConfig`,
 #      `VoxelWorld`, `LiveSyncSession`, `ScenePackageReader`, `load_and_mesh_scene_package`,
 #      `export_scene_package`, and `SceneMetadata`, plus inverse transform & anchor resolvers.
-REQUIRED_API_VERSION = 14
+# v15: added zero-decompression save source hash-skip (`existing_region_hashes` on
+#      `start_save_region_stream`, `expected_content_hash` on `load_and_mesh_minecraft_save`,
+#      `RegionStreamTask.{skipped_regions,region_hashes}`, and `LevelData.{content_hash,skipped}`).
+REQUIRED_API_VERSION = 15
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 # v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract

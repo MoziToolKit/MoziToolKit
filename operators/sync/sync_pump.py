@@ -148,6 +148,8 @@ class LiveRegionPumpState:
 
     mesh_queue: Dict[Any, Any] = field(default_factory=dict)
     cloud_queue: Deque[Tuple[int, int]] = field(default_factory=deque)
+    dirty_cloud_coords: Set[Tuple[int, int]] = field(default_factory=set)
+    full_cloud_sync_needed: bool = False
     region_chunks: int = 0
     generation: int = 0
     full_sync_seen: Optional[Set[Tuple[int, int]]] = None
@@ -157,10 +159,23 @@ class LiveRegionPumpState:
     def reset(self) -> None:
         self.mesh_queue.clear()
         self.cloud_queue.clear()
+        self.dirty_cloud_coords.clear()
+        self.full_cloud_sync_needed = False
         self.region_chunks = 0
         self.generation = 0
         self.full_sync_seen = None
         self.needs_prune = False
+
+    def mark_sections_dirty_for_cloud(self, section_coords: Any, rc: int) -> None:
+        if rc < 1 or not section_coords:
+            return
+        rc_i = int(rc)
+        for sec in section_coords:
+            try:
+                sx, _sy, sz = int(sec[0]), int(sec[1]), int(sec[2])
+                self.dirty_cloud_coords.add((sx // rc_i, sz // rc_i))
+            except (TypeError, ValueError, IndexError):
+                continue
 
     def enqueue_region_batch(
         self,
@@ -172,6 +187,8 @@ class LiveRegionPumpState:
     ) -> None:
         if is_full_sync:
             self.mesh_queue.clear()
+            self.dirty_cloud_coords.clear()
+            self.full_cloud_sync_needed = True
             self.full_sync_seen = {
                 (int(c[0]), int(c[1]))
                 for c, m in regions_dict.items()
@@ -180,26 +197,57 @@ class LiveRegionPumpState:
             self.needs_prune = False
             from ...utils.world.regions import clear_flat_unified_children
             clear_flat_unified_children(active_container, clear_meshes=True, clear_clouds=False)
-        elif self.full_sync_seen is not None:
-            for c, m in regions_dict.items():
-                coord_key = (int(c[0]), int(c[1]))
-                if m is not None and getattr(m, "vertex_count", 0) > 0:
-                    self.full_sync_seen.add(coord_key)
-                else:
-                    self.full_sync_seen.discard(coord_key)
+        else:
+            if self.full_sync_seen is not None:
+                for c, m in regions_dict.items():
+                    coord_key = (int(c[0]), int(c[1]))
+                    if m is not None and getattr(m, "vertex_count", 0) > 0:
+                        self.full_sync_seen.add(coord_key)
+                    else:
+                        self.full_sync_seen.discard(coord_key)
+            for c in regions_dict.keys():
+                self.dirty_cloud_coords.add((int(c[0]), int(c[1])))
         self.region_chunks = rc
         self.generation = generation
         for coord, mesh_opt in regions_dict.items():
             self.mesh_queue[coord] = mesh_opt
 
     def enqueue_cloud_sync(self, active_container: Any, session: Any, rc: int) -> None:
-        from ...utils.world.regions import clear_flat_unified_children, prune_stale_regions
+        from ...utils.world.regions import (
+            clear_flat_unified_children,
+            get_region_coord,
+            iter_world_cloud_children,
+            prune_stale_regions,
+        )
 
         clear_flat_unified_children(active_container, clear_meshes=False, clear_clouds=True)
         active_coords = [(int(c[0]), int(c[1])) for c in session.active_regions(int(rc))]
-        prune_stale_regions(active_container, active_coords, prune_meshes=False, prune_clouds=True)
-        self.cloud_queue.clear()
-        self.cloud_queue.extend(active_coords)
+        active_set = set(active_coords)
+        prune_stale_regions(active_container, active_set, prune_meshes=False, prune_clouds=True)
+
+        if self.full_cloud_sync_needed:
+            target_coords = active_coords
+            self.full_cloud_sync_needed = False
+            self.dirty_cloud_coords.clear()
+        else:
+            existing_cloud_coords = {
+                coord
+                for obj in iter_world_cloud_children(active_container)
+                if (coord := get_region_coord(obj)) is not None
+            }
+            missing_coords = active_set - existing_cloud_coords
+            needed = (self.dirty_cloud_coords & active_set) | missing_coords
+            target_coords = [c for c in active_coords if c in needed]
+            self.dirty_cloud_coords.clear()
+
+        # Keep still-queued active coords so rapid back-to-back updates never drop earlier dirty regions.
+        retained = [c for c in self.cloud_queue if c in active_set]
+        queued_set = set(retained)
+        for c in target_coords:
+            if c not in queued_set:
+                retained.append(c)
+                queued_set.add(c)
+        self.cloud_queue = deque(retained)
 
 
 _REGION_PUMP = LiveRegionPumpState()
@@ -355,6 +403,11 @@ def _sync_timer_tick() -> Optional[float]:
                 if len(props.delta_history) > 50:
                     props.delta_history.remove(0)
 
+            # Track affected regions for incremental debounced point cloud sync
+            rc_delta = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 0) or 0)
+            if rc_delta >= 1:
+                _REGION_PUMP.mark_sections_dirty_for_cloud(ev.get("affected_sections"), rc_delta)
+
             # Schedule debounced voxel point cloud synchronization (coalesce rapid block changes)
             _set_pending_cloud_sync_time(time.time() + 0.35)
 
@@ -474,6 +527,9 @@ def _sync_timer_tick() -> Optional[float]:
             if session_slots:
                 accumulated_slots.update(session_slots)
 
+            from ...bridge.meshing_options import read_container_anchor, write_container_anchor
+            locked_anchor = read_container_anchor(active_container)
+
             while _REGION_PUMP.mesh_queue:
                 coord = next(iter(_REGION_PUMP.mesh_queue))
                 mesh_opt = _REGION_PUMP.mesh_queue.pop(coord)
@@ -492,6 +548,8 @@ def _sync_timer_tick() -> Optional[float]:
                     clean_unused_slots=False,
                     expected_fingerprint=expected_fp,
                 )
+                if locked_anchor is not None and step.get("mesh_obj") is not None:
+                    write_container_anchor([step["mesh_obj"]], locked_anchor)
                 item_slots = resolve_dynamic_entity_slots(mesh_opt)
                 if item_slots:
                     accumulated_slots.update(item_slots)
@@ -728,6 +786,8 @@ def _sync_timer_tick() -> Optional[float]:
 
             rc_cloud = _REGION_PUMP.region_chunks or int(getattr(session, "region_chunks", 4) or 4)
             cloud_slots = resolve_dynamic_entity_slots(None, session) or read_persisted_dynamic_entity_slots(active_container)
+            from ...bridge.meshing_options import read_container_anchor, write_container_anchor
+            locked_anchor = read_container_anchor(active_container)
             t_cloud_budget = time.perf_counter()
             while _REGION_PUMP.cloud_queue:
                 rx, rz = _REGION_PUMP.cloud_queue.popleft()
@@ -744,6 +804,8 @@ def _sync_timer_tick() -> Optional[float]:
                 )
                 if cloud_slots and step.get("cloud_obj") is not None:
                     persist_dynamic_entity_slots([step["cloud_obj"]], cloud_slots)
+                if locked_anchor is not None and step.get("cloud_obj") is not None:
+                    write_container_anchor([step["cloud_obj"]], locked_anchor)
                 if (time.perf_counter() - t_cloud_budget) >= _REGION_PUMP.frame_budget_sec:
                     break
         except Exception as exc:

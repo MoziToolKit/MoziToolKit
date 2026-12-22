@@ -528,6 +528,211 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
             bpy.data.objects.remove(root, do_unlink=True)
 
 
+def test_live_sync_incremental_resize_preserves_untouched_region_meshes_and_clouds(monkeypatch):
+    """
+    Verifies that when Live Sync emits an incremental baseline update (`is_full_sync=False`)
+    followed by `STREAM_FINISHED`, Blender updates ONLY the changed/added regions and prunes
+    removed regions without re-injecting or re-extracting untouched interior region meshes
+    or companion point clouds.
+    """
+    mtk = get_libmtk()
+    if mtk is None:
+        pytest.skip("libmtk_py unavailable")
+
+    from MoziToolKit.operators.sync import sync_pump
+    from MoziToolKit.operators.sync.properties import set_active_sync_container
+    from MoziToolKit.utils.world import regions as regions_mod
+    from MoziToolKit.utils.world.regions import get_region_coord
+
+    monkeypatch.setattr(regions_mod, "ensure_world_materials", lambda *a, **kw: None)
+
+    def _build_world(blocks):
+        s = mtk.VoxelStorage()
+        for x, y, z, b in blocks:
+            s.set_block(x, y, z, b)
+        w = mtk.VoxelWorld.from_storage(s, config=mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0)))
+        w.rebuild_sections_only()
+        return s, w
+
+    s_init, w_init = _build_world([
+        (0, 0, 0, "minecraft:stone"),
+        (64, 0, 0, "minecraft:dirt"),
+        (128, 0, 0, "minecraft:oak_log"),
+    ])
+    s_exp, w_exp = _build_world([
+        (0, 0, 0, "minecraft:stone"),
+        (64, 0, 0, "minecraft:dirt"),
+        (128, 0, 0, "minecraft:oak_log"),
+        (192, 0, 0, "minecraft:cobblestone"),
+    ])
+    s_shrunk, w_shrunk = _build_world([
+        (0, 0, 0, "minecraft:stone"),
+        (64, 0, 0, "minecraft:dirt"),
+        (128, 0, 0, "minecraft:oak_log"),
+    ])
+
+    extracted_clouds = []
+
+    class _SpySyncSession:
+        def __init__(self, storage, world, events_per_tick, rc=4):
+            self.is_active = True
+            self.is_connected = True
+            self.connection_status = "CONNECTED"
+            self.current_url = "ipc://test-incremental"
+            self.atlas = None
+            self.manifest_fingerprint = None
+            self.region_chunks = rc
+            self.server_uuid = "0123456789abcdef0123456789abcdef"
+            self.state_hash = 0xCAFEBABE
+            self.current_epoch = 1
+            self.current_sequence = 1
+            self._storage = storage
+            self._world = world
+            self.events_per_tick = list(events_per_tick)
+
+        def poll_events(self):
+            return self.events_per_tick.pop(0) if self.events_per_tick else []
+
+        def active_regions(self, rc):
+            return self._world.active_regions(rc)
+
+        def extract_region_point_cloud(self, rx, rz, rc):
+            extracted_clouds.append((int(rx), int(rz)))
+            return self._world.extract_region_point_cloud(rx, rz, rc)
+
+        def get_storage(self):
+            return self._storage
+
+        def resolved_origin_anchor(self):
+            return (0.0, 0.0, 0.0)
+
+        @property
+        def origin_anchor(self):
+            return (0.0, 0.0, 0.0)
+
+    root = bpy.data.objects.new("Yefira_World_IncrementalTest", None)
+    root["mtk:is_container"] = True
+    root["mtk:container_type"] = "SYNC"
+    root["mtk:is_yefira_world"] = True
+    root["mtk:anchor_world"] = [0.0, 0.0, 0.0]
+    bpy.context.scene.collection.objects.link(root)
+    set_active_sync_container(bpy.context.scene, root)
+
+    active_session = [None]
+    monkeypatch.setattr(sync_pump, "get_sync_bridge_session", lambda: active_session[0])
+    monkeypatch.setattr(sync_pump, "get_active_sync_container", lambda scene=None: root)
+    monkeypatch.setattr(sync_pump, "_get_pump_delegate", lambda name, default: default)
+
+    ingested_calls = []
+    real_ingest = regions_mod.ingest_single_region
+
+    def _spy_ingest(root_arg, rx, rz, **kwargs):
+        ingested_calls.append((int(rx), int(rz), bool(kwargs.get("sync_mesh")), bool(kwargs.get("sync_point_cloud"))))
+        return real_ingest(root_arg, rx, rz, **kwargs)
+
+    monkeypatch.setattr(regions_mod, "ingest_single_region", _spy_ingest)
+
+    try:
+        sync_pump.stop_sync_timer()
+
+        def _drain():
+            pump = sync_pump._REGION_PUMP
+            for _ in range(64):
+                sync_pump._sync_timer_tick()
+                session = active_session[0]
+                if not pump.mesh_queue and not pump.cloud_queue and not getattr(session, "events_per_tick", None):
+                    return
+            raise AssertionError("Sync pump did not drain")
+
+        # Phase 1: Full initial baseline with 3 regions
+        init_regions = {c: w_init.assemble_region(c[0], c[1], 4) for c in w_init.active_regions(4)}
+        active_session[0] = _SpySyncSession(
+            s_init,
+            w_init,
+            [[
+                {
+                    "type": "REGION_MESHES_READY",
+                    "region_chunks": 4,
+                    "is_full_sync": True,
+                    "generation": 1,
+                    "regions": init_regions,
+                },
+                {"type": "STREAM_FINISHED", "built_sections": 3},
+            ]],
+        )
+        _drain()
+        assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0)}
+        assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0), (1, 0), (2, 0)}
+
+        # Phase 2: Incremental expansion — Rust only emits changed (2,0) & new (3,0) with is_full_sync=False
+        ingested_calls.clear()
+        extracted_clouds.clear()
+        exp_delta = {
+            (2, 0): w_exp.assemble_region(2, 0, 4),
+            (3, 0): w_exp.assemble_region(3, 0, 4),
+        }
+        active_session[0] = _SpySyncSession(
+            s_exp,
+            w_exp,
+            [[
+                {
+                    "type": "REGION_MESHES_READY",
+                    "region_chunks": 4,
+                    "is_full_sync": False,
+                    "generation": 2,
+                    "regions": exp_delta,
+                },
+                {"type": "STREAM_FINISHED", "built_sections": 4},
+            ]],
+        )
+        _drain()
+
+        assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0), (3, 0)}
+        assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0), (1, 0), (2, 0), (3, 0)}
+        touched_meshes = {(rx, rz) for (rx, rz, sm, _) in ingested_calls if sm}
+        touched_clouds = {(rx, rz) for (rx, rz, _, sc) in ingested_calls if sc}
+        assert touched_meshes == {(2, 0), (3, 0)}, f"untouched meshes were re-injected: {touched_meshes}"
+        assert touched_clouds == {(2, 0), (3, 0)}, f"untouched clouds were re-injected: {touched_clouds}"
+        assert set(extracted_clouds) == {(2, 0), (3, 0)}, f"untouched clouds were re-extracted: {extracted_clouds}"
+
+        # Phase 3: Incremental shrink — Rust emits (3,0): None and boundary (2,0) with is_full_sync=False
+        ingested_calls.clear()
+        extracted_clouds.clear()
+        shrink_delta = {
+            (2, 0): w_shrunk.assemble_region(2, 0, 4),
+            (3, 0): None,
+        }
+        active_session[0] = _SpySyncSession(
+            s_shrunk,
+            w_shrunk,
+            [[
+                {
+                    "type": "REGION_MESHES_READY",
+                    "region_chunks": 4,
+                    "is_full_sync": False,
+                    "generation": 3,
+                    "regions": shrink_delta,
+                },
+                {"type": "STREAM_FINISHED", "built_sections": 3},
+            ]],
+        )
+        _drain()
+
+        assert {get_region_coord(m) for m in iter_world_mesh_children(root)} == {(0, 0), (1, 0), (2, 0)}
+        assert {get_region_coord(c) for c in iter_world_cloud_children(root)} == {(0, 0), (1, 0), (2, 0)}
+        touched_meshes = {(rx, rz) for (rx, rz, sm, _) in ingested_calls if sm}
+        touched_clouds = {(rx, rz) for (rx, rz, _, sc) in ingested_calls if sc}
+        assert touched_meshes == {(2, 0), (3, 0)}, f"untouched meshes touched on shrink: {touched_meshes}"
+        assert touched_clouds == {(2, 0)}, f"untouched clouds touched on shrink: {touched_clouds}"
+        assert set(extracted_clouds) == {(2, 0)}, f"untouched clouds extracted on shrink: {extracted_clouds}"
+    finally:
+        sync_pump.stop_sync_timer()
+        set_active_sync_container(bpy.context.scene, None)
+        clear_region_groups(root, clear_meshes=True, clear_clouds=True)
+        if root.name in bpy.data.objects:
+            bpy.data.objects.remove(root, do_unlink=True)
+
+
 def test_standalone_meshing_options_ssot_across_save_scene_and_sync():
     """Verifies mozi_meshing SSOT and standalone panel work identically for SAVE, SCENE, and SYNC."""
     from MoziToolKit.operators.mesh.meshing_props import (

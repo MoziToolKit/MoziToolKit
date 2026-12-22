@@ -206,6 +206,13 @@ def apply_anchor_as_center(
     except Exception:
         pass
 
+    try:
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
+    except Exception:
+        pass
+
     return {
         "old_anchor": old_anchor,
         "new_anchor": new_anchor,

@@ -71,7 +71,9 @@ _cached_status_value: Optional[Dict[str, Any]] = None
 # v15: added zero-decompression save source hash-skip (`existing_region_hashes` on
 #      `start_save_region_stream`, `expected_content_hash` on `load_and_mesh_minecraft_save`,
 #      `RegionStreamTask.{skipped_regions,region_hashes}`, and `LevelData.{content_hash,skipped}`).
-REQUIRED_API_VERSION = 15
+# v16: added `LocalIpcServer` (OS local UDS / Windows Named Pipe framed byte-channel server)
+#      backed by shared `mtk-ipc` for zero-network sidecar control-plane IPC.
+REQUIRED_API_VERSION = 16
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 # v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract
@@ -80,7 +82,10 @@ REQUIRED_DNA_API_VERSION = 2
 # v4: bidirectional target-container binding (`targets`, `active_target_id`, `send_targets`)
 # v5: per-container `meshing_options` across `open_session`, `targets`, and `apply` events
 # v6: replaced `origin_centered` with `origin_mode` & `origin_anchor` in `meshing_options`
-REQUIRED_SELECTOR_API_VERSION = 6
+# v7: migrated transport to zero-network OS local IPC (`libmtk_py.LocalIpcServer`, `ipc_url`),
+#     replaced `send_targets` with revisioned `send_state_sync`, and added bidirectional
+#     real-time `draft_updated`, `target_selected`, and per-container `anchor` sync events.
+REQUIRED_SELECTOR_API_VERSION = 7
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent

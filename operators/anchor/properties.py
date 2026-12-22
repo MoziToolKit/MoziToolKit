@@ -43,6 +43,9 @@ def _on_preview_updated(_self: Any, context: Any) -> None:
 
     if not is_sync_guarded():
         sync_helper_from_preview(context)
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
     _tag_view3d_redraw(context)
 
 
@@ -56,6 +59,9 @@ def _on_snap_step_updated(_self: Any, context: Any) -> None:
         if not state.keep_user_snap:
             apply_anchor_snap_override(scene, state)
         sync_preview_from_helper(scene, snap_helper_location=True)
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
     _tag_view3d_redraw(ctx)
 
 

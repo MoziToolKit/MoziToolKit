@@ -97,6 +97,10 @@ def _on_meshing_option_updated(self, _context):
     opts = read_meshing_options_from_props(self, log=logger)
     write_meshing_options_to_object(owner, opts, log=logger)
 
+    from ...bridge.selector import notify_selector_host_state_changed
+
+    notify_selector_host_state_changed(immediate=True)
+
 
 class MOZI_PG_meshing_options(bpy.types.PropertyGroup):
     """Canonical per-object meshing & shading options (SSOT across Save, .mtkscene, Live Sync, Cloud)."""

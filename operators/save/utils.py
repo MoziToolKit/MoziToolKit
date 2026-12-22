@@ -195,8 +195,8 @@ def find_save_container_by_uuid(save_uuid: Optional[str]) -> Optional[Any]:
 def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
     """Collects all Blender root Save containers linked to `world_dir` as `TargetContainer` dicts.
 
-    Always reads committed container custom properties (`mtk_dimension`, `mtk_min_coord`,
-    `mtk_max_coord`) rather than uncommitted Blender panel draft edits, and deduplicates
+    Reads live Blender panel edits (`mozi_save` and `mozi_meshing` once initialized, falling back
+    to committed `mtk_*` custom properties), live `mozi_anchor_edit` helper state, and deduplicates
     any `Shift+D` cloned containers sharing a UUID.
     """
     targets: list[Dict[str, Any]] = []
@@ -204,7 +204,11 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
         import bpy
 
         from ...bridge.config_validation import sanitize_dimension, sanitize_int_vec3_property
-        from ...bridge.meshing_options import parse_region_chunks, resolve_meshing_options
+        from ...bridge.meshing_options import (
+            parse_region_chunks,
+            read_container_anchor,
+            resolve_meshing_options,
+        )
         from ...utils.system.dependencies import get_prefs
         from ...utils.system.save_registry import get_save_registry
 
@@ -212,7 +216,10 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
 
         resolved_world = Path(world_dir).resolve()
         registry = get_save_registry()
-        prefs = get_prefs(getattr(bpy, "context", None))
+        ctx = getattr(bpy, "context", None)
+        prefs = get_prefs(ctx)
+        scene = getattr(ctx, "scene", None) if ctx is not None else None
+        anchor_edit = getattr(scene, "mozi_anchor_edit", None) if scene is not None else None
 
         for obj in bpy.data.objects:
             if not is_save_root_container(obj):
@@ -229,35 +236,60 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
             except OSError:
                 continue
 
-            dim = sanitize_dimension(obj.get("mtk_dimension", "overworld"), name="mtk_dimension")
-            min_b = sanitize_int_vec3_property(
-                "mtk_min_coord", obj.get("mtk_min_coord", (-64, -64, -64)), (-64, -64, -64)
-            )
-            max_b = sanitize_int_vec3_property(
-                "mtk_max_coord", obj.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64)
-            )
+            save_props = getattr(obj, "mozi_save", None)
+            if save_props is not None and getattr(save_props, "is_initialized", False):
+                dim = sanitize_dimension(save_props.dimension, name="mozi_save.dimension")
+                min_b = sanitize_int_vec3_property(
+                    "mozi_save.min_coord", save_props.min_coord, (-64, -64, -64)
+                )
+                max_b = sanitize_int_vec3_property(
+                    "mozi_save.max_coord", save_props.max_coord, (64, 320, 64)
+                )
+            else:
+                dim = sanitize_dimension(obj.get("mtk_dimension", "overworld"), name="mtk_dimension")
+                min_b = sanitize_int_vec3_property(
+                    "mtk_min_coord", obj.get("mtk_min_coord", (-64, -64, -64)), (-64, -64, -64)
+                )
+                max_b = sanitize_int_vec3_property(
+                    "mtk_max_coord", obj.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64)
+                )
 
             meshing_props = getattr(obj, "mozi_meshing", None)
-            if meshing_props is not None and (
-                not getattr(meshing_props, "is_initialized", False)
-                or getattr(meshing_props, "is_dirty", False)
-            ):
+            if meshing_props is not None and not getattr(meshing_props, "is_initialized", False):
                 meshing_props = None
-            from ...bridge.meshing_options import read_container_anchor
 
             resolved_opts = resolve_meshing_options(props=meshing_props, obj=obj, prefs=prefs)
             selector_opts = dict(resolved_opts)
             selector_opts["region_chunks"] = parse_region_chunks(
                 resolved_opts.get("region_chunks", "4"), default=4
             )
+
             locked_anchor = read_container_anchor(obj)
-            if locked_anchor is not None:
+            editing_this = bool(
+                anchor_edit is not None
+                and getattr(anchor_edit, "is_editing", False)
+                and str(getattr(anchor_edit, "target_container", "")) == str(obj.name)
+            )
+            try:
+                snap_step = float(getattr(anchor_edit, "snap_step", "1.0") or "1.0") if anchor_edit is not None else 1.0
+            except (TypeError, ValueError):
+                snap_step = 1.0
+            preview_anchor = None
+            if editing_this and anchor_edit is not None:
+                p = anchor_edit.preview_anchor_mc
+                preview_anchor = [float(p[0]), float(p[1]), float(p[2])]
+
+            locked_list = (
+                [float(locked_anchor[0]), float(locked_anchor[1]), float(locked_anchor[2])]
+                if locked_anchor is not None
+                else None
+            )
+            if preview_anchor is not None:
                 selector_opts["origin_mode"] = "manual"
-                selector_opts["origin_anchor"] = [
-                    float(locked_anchor[0]),
-                    float(locked_anchor[1]),
-                    float(locked_anchor[2]),
-                ]
+                selector_opts["origin_anchor"] = list(preview_anchor)
+            elif locked_list is not None:
+                selector_opts["origin_mode"] = "manual"
+                selector_opts["origin_anchor"] = list(locked_list)
             elif isinstance(selector_opts.get("origin_anchor"), tuple):
                 selector_opts["origin_anchor"] = list(selector_opts["origin_anchor"])
 
@@ -269,6 +301,12 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
                     "min": [int(min_b[0]), int(min_b[1]), int(min_b[2])],
                     "max": [int(max_b[0]), int(max_b[1]), int(max_b[2])],
                     "meshing_options": selector_opts,
+                    "anchor": {
+                        "locked_anchor": locked_list,
+                        "editing": editing_this,
+                        "preview_anchor": preview_anchor,
+                        "snap_step": snap_step,
+                    },
                 }
             )
     except Exception as exc:
@@ -276,6 +314,152 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
 
     targets.sort(key=lambda item: (item["name"].lower(), item["id"]))
     return targets
+
+
+def _tag_blender_ui_redraw() -> None:
+    try:
+        import bpy
+
+        ctx = getattr(bpy, "context", None)
+        wm = getattr(ctx, "window_manager", None) if ctx is not None else None
+        if wm is None:
+            return
+        for win in getattr(wm, "windows", ()):
+            screen = getattr(win, "screen", None)
+            if screen is None:
+                continue
+            for area in getattr(screen, "areas", ()):
+                if area.type in ("VIEW_3D", "PROPERTIES"):
+                    area.tag_redraw()
+    except Exception:
+        pass
+
+
+def build_save_selector_draft_handler() -> Callable[
+    [
+        Optional[str],
+        str,
+        Optional[Tuple[int, int, int]],
+        Optional[Tuple[int, int, int]],
+        Dict[str, Any],
+        Dict[str, Any],
+    ],
+    None,
+]:
+    """Builds the real-time Selector -> Blender draft sync handler (zero remesh, echo-guarded)."""
+
+    def _on_draft_updated(
+        target_id: Optional[str],
+        sel_dim: str,
+        sel_min: Optional[Tuple[int, int, int]],
+        sel_max: Optional[Tuple[int, int, int]],
+        meshing_opts: Dict[str, Any],
+        anchor_state: Dict[str, Any],
+    ) -> None:
+        if not target_id:
+            return
+        target_obj = find_save_container_by_uuid(target_id)
+        if target_obj is None:
+            return
+
+        import bpy
+
+        from ...bridge.config_validation import sanitize_dimension, sanitize_int_vec3_property
+        from ...bridge.meshing_options import (
+            read_meshing_options_from_props,
+            resolve_meshing_options,
+            write_meshing_options_to_object,
+        )
+        from ...utils.system.dependencies import get_prefs
+        from ..mesh.meshing_props import (
+            ensure_object_meshing_props_initialized,
+            sync_object_meshing_props,
+        )
+        from .properties import get_save_properties
+
+        ctx = getattr(bpy, "context", None)
+        prefs = get_prefs(ctx)
+        changed_ui = False
+
+        # 1. Sync per-container meshing options into `obj.mozi_meshing` + `obj["mtk_*"]`
+        if meshing_opts:
+            m_props = ensure_object_meshing_props_initialized(target_obj, prefs=prefs)
+            if m_props is not None:
+                prev_opts = read_meshing_options_from_props(m_props, log=logger)
+                next_opts = resolve_meshing_options(
+                    explicit=meshing_opts, props=m_props, obj=target_obj, prefs=prefs, log=logger
+                )
+                if next_opts != prev_opts:
+                    write_meshing_options_to_object(target_obj, next_opts, log=logger)
+                    sync_object_meshing_props(target_obj, next_opts, clear_dirty=False)
+                    m_props.is_dirty = True
+                    changed_ui = True
+
+        # 2. Sync draft dimension & bounds into `obj.mozi_save` (keeping committed `mtk_*` intact until Apply)
+        c_props = get_save_properties(target_obj, ensure_synced=True)
+        if c_props is not None:
+            norm_dim = sanitize_dimension(sel_dim, name="dimension")
+            next_min = tuple(int(v) for v in sel_min) if sel_min is not None else tuple(c_props.min_coord)
+            next_max = tuple(int(v) for v in sel_max) if sel_max is not None else tuple(c_props.max_coord)
+
+            cur_dim = str(c_props.dimension)
+            cur_min = tuple(int(v) for v in c_props.min_coord)
+            cur_max = tuple(int(v) for v in c_props.max_coord)
+            if norm_dim != cur_dim or next_min != cur_min or next_max != cur_max:
+                c_props.suppress_dirty = True
+                try:
+                    c_props.dimension = norm_dim
+                    c_props.min_coord = next_min
+                    c_props.max_coord = next_max
+                finally:
+                    c_props.suppress_dirty = False
+                committed_dim = sanitize_dimension(
+                    target_obj.get("mtk_dimension", "overworld"), name="mtk_dimension"
+                )
+                committed_min = sanitize_int_vec3_property(
+                    "mtk_min_coord", target_obj.get("mtk_min_coord", (-64, -64, -64)), (-64, -64, -64)
+                )
+                committed_max = sanitize_int_vec3_property(
+                    "mtk_max_coord", target_obj.get("mtk_max_coord", (64, 320, 64)), (64, 320, 64)
+                )
+                c_props.is_dirty = (
+                    norm_dim != committed_dim
+                    or next_min != committed_min
+                    or next_max != committed_max
+                )
+                changed_ui = True
+
+        # 3. If Blender is currently in Edit Anchor mode for this container, sync live anchor preview
+        scene = getattr(ctx, "scene", None) if ctx is not None else None
+        a_state = getattr(scene, "mozi_anchor_edit", None) if scene is not None else None
+        if (
+            a_state is not None
+            and getattr(a_state, "is_editing", False)
+            and str(getattr(a_state, "target_container", "")) == str(target_obj.name)
+        ):
+            preview = anchor_state.get("preview_anchor") if isinstance(anchor_state, dict) else None
+            if preview is None and isinstance(meshing_opts, dict):
+                if meshing_opts.get("origin_mode") == "manual":
+                    preview = meshing_opts.get("origin_anchor")
+            if isinstance(preview, (list, tuple)) and len(preview) == 3:
+                target_mc = (float(preview[0]), float(preview[1]), float(preview[2]))
+                cur_mc = a_state.preview_anchor_mc
+                if (
+                    abs(float(cur_mc[0]) - target_mc[0]) > 1e-5
+                    or abs(float(cur_mc[1]) - target_mc[1]) > 1e-5
+                    or abs(float(cur_mc[2]) - target_mc[2]) > 1e-5
+                ):
+                    from ..anchor.helper import _sync_guard, sync_helper_from_preview
+
+                    with _sync_guard():
+                        a_state.preview_anchor_mc = target_mc
+                    sync_helper_from_preview(ctx, scene=scene)
+                    changed_ui = True
+
+        if changed_ui:
+            _tag_blender_ui_redraw()
+
+    return _on_draft_updated
 
 
 def commit_selector_target_properties(

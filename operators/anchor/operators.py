@@ -89,6 +89,9 @@ class MOZI_OT_anchor_begin_edit(bpy.types.Operator):
             state.is_editing = True
 
         _tag_view3d_redraw(context)
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
         self.report(
             {"INFO"},
             f"Editing World Anchor for '{root_obj.name}' at MC ({curr_anchor[0]:.2f}, {curr_anchor[1]:.2f}, {curr_anchor[2]:.2f})",

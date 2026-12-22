@@ -433,6 +433,10 @@ def cleanup_anchor_edit(
                 logger.debug("Failed restoring active selection after anchor edit: %s", exc)
 
     _tag_view3d_redraw(ctx)
+    if was_editing:
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
     return was_editing
 
 
@@ -463,7 +467,10 @@ def _on_depsgraph_update(scene: bpy.types.Scene, _depsgraph: Any = None) -> None
         )
         return
 
-    sync_preview_from_helper(scene, snap_helper_location=False)
+    if sync_preview_from_helper(scene, snap_helper_location=False):
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
 
 
 @persistent

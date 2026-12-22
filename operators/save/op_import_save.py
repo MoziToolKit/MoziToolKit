@@ -453,7 +453,11 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             from ...bridge.assets import get_active_cache_package_path
             from ...bridge.meshing_options import read_meshing_options_from_prefs
             from ...bridge.selector import launch_3d_selector
-            from .utils import build_save_selector_apply_handler, collect_world_save_targets
+            from .utils import (
+                build_save_selector_apply_handler,
+                build_save_selector_draft_handler,
+                collect_world_save_targets,
+            )
 
             cache_path = get_active_cache_package_path(prefs)
             default_opts = read_meshing_options_from_prefs(prefs)
@@ -461,6 +465,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 world_dir=path,
                 import_opts=default_opts,
             )
+            on_draft_updated = build_save_selector_draft_handler()
 
             try:
                 launch_3d_selector(
@@ -468,6 +473,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     cache_path=cache_path,
                     meshing_options=default_opts,
                     on_apply=on_apply,
+                    on_draft_updated=on_draft_updated,
                     targets_provider=lambda: collect_world_save_targets(path),
                     context=context,
                 )

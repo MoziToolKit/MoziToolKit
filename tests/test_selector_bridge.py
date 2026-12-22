@@ -427,3 +427,128 @@ def test_panel_save_draw_read_only_and_single_selector_button(tmp_path, monkeypa
         assert ops_drawn.count("mozi.open_save_selector") == 1
     finally:
         bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_collect_world_save_targets_includes_live_dirty_edits_and_anchor_preview(tmp_path, monkeypatch):
+    from MoziToolKit.operators.mesh.meshing_props import ensure_object_meshing_props_initialized
+    from MoziToolKit.operators.save.properties import get_save_properties
+    from MoziToolKit.operators.save.utils import collect_world_save_targets
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_live_sync"
+    world_dir.mkdir()
+    uid = "live-sync-uuid-1"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    obj = bpy.data.objects.new("LiveSync_Castle", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_dimension"] = "overworld"
+    obj["mtk_min_coord"] = [0, 60, 0]
+    obj["mtk_max_coord"] = [15, 75, 15]
+    obj["mtk:anchor_world"] = [8.0, 60.0, 8.0]
+    bpy.context.collection.objects.link(obj)
+
+    anchor_state = getattr(bpy.context.scene, "mozi_anchor_edit", None)
+    try:
+        m_props = ensure_object_meshing_props_initialized(obj)
+        assert m_props is not None
+        m_props.weld_mode = "per_vertex"
+        m_props.region_chunks = "8"
+        m_props.enable_ao = False
+        assert m_props.is_dirty is True
+
+        s_props = get_save_properties(obj, ensure_synced=True)
+        assert s_props is not None
+        s_props.min_coord = (-10, 50, -10)
+        s_props.max_coord = (20, 90, 20)
+        assert s_props.is_dirty is True
+
+        if anchor_state is not None:
+            anchor_state.is_editing = True
+            anchor_state.target_container = obj.name
+            anchor_state.preview_anchor_mc = (12.5, 64.0, -4.5)
+            anchor_state.snap_step = "0.5"
+
+        targets = collect_world_save_targets(world_dir)
+        assert len(targets) == 1
+        t = targets[0]
+        assert t["min"] == [-10, 50, -10]
+        assert t["max"] == [20, 90, 20]
+        assert t["meshing_options"]["weld_mode"] == "per_vertex"
+        assert t["meshing_options"]["region_chunks"] == 8
+        assert t["meshing_options"]["enable_ao"] is False
+        assert t["anchor"]["locked_anchor"] == [8.0, 60.0, 8.0]
+        if anchor_state is not None:
+            assert t["anchor"]["editing"] is True
+            assert t["anchor"]["preview_anchor"] == [12.5, 64.0, -4.5]
+            assert abs(t["anchor"]["snap_step"] - 0.5) < 1e-6
+    finally:
+        if anchor_state is not None:
+            anchor_state.is_editing = False
+            anchor_state.target_container = ""
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_selector_draft_handler_syncs_settings_and_bounds_without_mutating_committed_bounds(tmp_path, monkeypatch):
+    from MoziToolKit.operators.save.utils import build_save_selector_draft_handler
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_draft"
+    world_dir.mkdir()
+    uid = "draft-sync-uuid-1"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    obj = bpy.data.objects.new("Draft_Castle", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_dimension"] = "overworld"
+    obj["mtk_min_coord"] = [0, 60, 0]
+    obj["mtk_max_coord"] = [15, 75, 15]
+    bpy.context.collection.objects.link(obj)
+
+    try:
+        on_draft = build_save_selector_draft_handler()
+        on_draft(
+            uid,
+            "the_nether",
+            (-16, 32, -16),
+            (32, 96, 32),
+            {
+                "weld_mode": "none",
+                "region_chunks": 2,
+                "enable_ao": False,
+                "enable_ctm": False,
+                "origin_mode": "manual",
+                "origin_anchor": [5.0, 64.0, -5.0],
+            },
+            {},
+        )
+        # Meshing options synced live and marked dirty
+        assert obj.mozi_meshing.weld_mode == "none"
+        assert obj.mozi_meshing.region_chunks == "2"
+        assert obj.mozi_meshing.enable_ao is False
+        assert obj.mozi_meshing.enable_ctm is False
+        assert obj.mozi_meshing.is_dirty is True
+        # Draft bounds synced to mozi_save and marked dirty, while committed mtk_* custom props remain untouched
+        assert obj.mozi_save.dimension == "the_nether"
+        assert tuple(obj.mozi_save.min_coord) == (-16, 32, -16)
+        assert tuple(obj.mozi_save.max_coord) == (32, 96, 32)
+        assert obj.mozi_save.is_dirty is True
+        assert obj["mtk_dimension"] == "overworld"
+        assert list(obj["mtk_min_coord"]) == [0, 60, 0]
+        assert list(obj["mtk_max_coord"]) == [15, 75, 15]
+    finally:
+        bpy.data.objects.remove(obj, do_unlink=True)

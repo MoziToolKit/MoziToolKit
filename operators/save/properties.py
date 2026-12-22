@@ -99,6 +99,9 @@ def _on_save_property_changed(self, context):
         self.is_dirty = True
     except Exception:
         pass
+    from ...bridge.selector import notify_selector_host_state_changed
+
+    notify_selector_host_state_changed(immediate=True)
 
 
 class MoziSaveProperties(bpy.types.PropertyGroup):

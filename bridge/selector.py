@@ -1,21 +1,43 @@
 """
 MoziToolKit 3D Selector Blender Bridge.
 
-Thin Blender host adapter over the standalone `libmtk_selector` wheel:
+Thin Blender host adapter over the standalone `libmtk_selector` wheel and `libmtk_py.LocalIpcServer`:
 1. Extracts the active Blender theme (`preferences.themes[0]`), UI scale, and language.
-2. Delegates OS process launch, binary discovery, and loopback JSONL IPC to `libmtk_selector`.
-3. Pumps `apply` / `apply_and_close` / `cancel` events on Blender's main thread via `bpy.app.timers`.
+2. Delegates OS process launch, binary discovery, and zero-network local IPC (`ipc://`) to `libmtk_selector` + `libmtk_py`.
+3. Pumps bidirectional control-plane events (`draft_updated` / `target_selected` / `apply` / `apply_and_close` / `cancel`)
+   on Blender's main thread via `bpy.app.timers` and pushes live Blender edits back immediately.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+import time
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
-from .engine import get_libmtk_selector, get_selector_api_error
+from .engine import get_libmtk, get_libmtk_selector, get_selector_api_error
 
 logger = logging.getLogger("MoziToolKit.Bridge.Selector")
+
+_SELECTOR_SYNC_GUARD_DEPTH: int = 0
+
+
+def is_selector_sync_guarded() -> bool:
+    """Returns True while Blender is applying an inbound 3D Selector draft update (suppresses echo)."""
+    return _SELECTOR_SYNC_GUARD_DEPTH > 0
+
+
+@contextmanager
+def selector_sync_guard() -> Iterator[None]:
+    """Prevents Blender property callbacks from echoing inbound Selector updates back over IPC."""
+    global _SELECTOR_SYNC_GUARD_DEPTH
+    _SELECTOR_SYNC_GUARD_DEPTH += 1
+    try:
+        yield
+    finally:
+        _SELECTOR_SYNC_GUARD_DEPTH = max(0, _SELECTOR_SYNC_GUARD_DEPTH - 1)
+
 
 ApplyCallback = Callable[
     [
@@ -28,6 +50,18 @@ ApplyCallback = Callable[
     ],
     Optional[str],
 ]
+DraftUpdatedCallback = Callable[
+    [
+        Optional[str],
+        str,
+        Optional[Tuple[int, int, int]],
+        Optional[Tuple[int, int, int]],
+        Dict[str, Any],
+        Dict[str, Any],
+    ],
+    None,
+]
+TargetSelectedCallback = Callable[[Optional[str]], None]
 TargetsProvider = Callable[[], list[Dict[str, Any]]]
 
 
@@ -378,12 +412,18 @@ class AsyncApplyPending:
 class SelectorSession:
     """Blender main-thread timer adapter around a `libmtk_selector.SelectorSession`."""
 
+    _POLL_INTERVAL_S = 0.033
+    _TOPOLOGY_SYNC_EVERY_TICKS = 12  # ~400ms fallback scan for add/delete/rename/Shift+D
+    _MIN_PUSH_INTERVAL_S = 0.030
+
     def __init__(
         self,
         *,
         world_dir: Path,
         cache_path: Optional[Path],
         on_apply: ApplyCallback,
+        on_draft_updated: Optional[DraftUpdatedCallback] = None,
+        on_target_selected: Optional[TargetSelectedCallback] = None,
         dimension: Optional[str] = None,
         initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
         window_title: Optional[str] = None,
@@ -395,6 +435,8 @@ class SelectorSession:
         self.world_dir = Path(world_dir).resolve()
         self.cache_path = Path(cache_path).resolve() if cache_path else None
         self.on_apply = on_apply
+        self.on_draft_updated = on_draft_updated
+        self.on_target_selected = on_target_selected
         self.dimension = dimension
         self.initial_selection = initial_selection
         self.window_title = window_title
@@ -404,6 +446,10 @@ class SelectorSession:
         self._last_targets: list[Dict[str, Any]] = []
         self._awaiting_new_target_prev_ids: Optional[set[str]] = None
         self._poll_tick_count: int = 0
+        self._host_revision: int = 0
+        self._last_draft_revision: int = 0
+        self._host_state_dirty: bool = False
+        self._last_host_push_ts: float = 0.0
         self._apply_in_flight: bool = False
         self._close_after_apply: bool = False
         self._theme_snap = extract_blender_theme_snapshot(context)
@@ -423,6 +469,12 @@ class SelectorSession:
                 msg = f"{detail}\n{msg}"
             raise FileNotFoundError(msg)
 
+        mtk = get_libmtk()
+        if mtk is None:
+            raise RuntimeError(
+                "libmtk_py is required to host the OS local IPC channel for the 3D Selector."
+            )
+
         skin_cache_dir: Optional[Path] = None
         try:
             from .assets import get_cache_dir
@@ -435,29 +487,46 @@ class SelectorSession:
 
         self._last_targets = self._targets_provider()
         translation_file = resolve_selector_translation_file(self._theme_snap["language"])
-        native: sel.SelectorSession = sel.open_session(
-            world_dir=self.world_dir,
-            cache_path=self.cache_path,
-            skin_cache_dir=skin_cache_dir,
-            dimension=self.dimension,
-            initial_selection=self.initial_selection,
-            window_title=self.window_title,
-            translation_file=translation_file,
-            ui_scale=self._theme_snap["ui_scale"],
-            theme=self._theme_snap["theme"],
-            meshing_options=self.meshing_options,
-            targets=self._last_targets,
-            active_target_id=self.active_target_id,
-        )
+        ipc_server = mtk.LocalIpcServer(prefix="mtk-selector")
+        try:
+            native: sel.SelectorSession = sel.open_session(
+                world_dir=self.world_dir,
+                cache_path=self.cache_path,
+                skin_cache_dir=skin_cache_dir,
+                dimension=self.dimension,
+                initial_selection=self.initial_selection,
+                window_title=self.window_title,
+                translation_file=translation_file,
+                ui_scale=self._theme_snap["ui_scale"],
+                theme=self._theme_snap["theme"],
+                meshing_options=self.meshing_options,
+                targets=self._last_targets,
+                active_target_id=self.active_target_id,
+                ipc_server=ipc_server,
+            )
+        except Exception:
+            try:
+                ipc_server.close()
+            except Exception:
+                pass
+            raise
         self._native = native
 
         import bpy
 
-        bpy.app.timers.register(self._poll_timer, first_interval=0.1)
+        bpy.app.timers.register(self._poll_timer, first_interval=self._POLL_INTERVAL_S)
 
     def send_status(self, *, busy: bool, message: str) -> None:
         if self._native is not None:
             self._native.send_status(busy=busy, message=message)
+
+    def notify_host_state_changed(self, *, immediate: bool = True) -> None:
+        """Marks Blender host state dirty and flushes a `state_sync` frame immediately when unthrottled."""
+        if self._closed or self._native is None or is_selector_sync_guarded():
+            return
+        self._host_state_dirty = True
+        if immediate and (time.monotonic() - self._last_host_push_ts) >= self._MIN_PUSH_INTERVAL_S:
+            self._sync_targets_to_selector()
 
     def finish_apply(self, ok: bool, message: str) -> None:
         """Completes an in-flight apply operation and unlocks the 3D Selector UI."""
@@ -469,13 +538,14 @@ class SelectorSession:
         if not ok:
             self._awaiting_new_target_prev_ids = None
         self.send_status(busy=False, message=message)
-        self._sync_targets_to_selector()
+        self._sync_targets_to_selector(force=True)
         if ok and close_after:
             self.close()
 
-    def _sync_targets_to_selector(self) -> None:
-        if self._native is None:
+    def _sync_targets_to_selector(self, *, force: bool = False) -> None:
+        if self._native is None or self._closed:
             return
+        self._host_state_dirty = False
         fresh = self._targets_provider()
         if self._awaiting_new_target_prev_ids is not None:
             new_ids = [
@@ -486,21 +556,43 @@ class SelectorSession:
             if new_ids:
                 self._awaiting_new_target_prev_ids = None
                 self._last_targets = fresh
-                self._native.send_targets(fresh, active_target_id=new_ids[-1])
+                self._host_revision += 1
+                self._last_host_push_ts = time.monotonic()
+                self._native.send_state_sync(
+                    fresh,
+                    revision=self._host_revision,
+                    active_target_id=new_ids[-1],
+                )
                 return
 
-        if fresh != self._last_targets:
+        if force or fresh != self._last_targets:
             self._last_targets = fresh
-            self._native.send_targets(fresh)
+            self._host_revision += 1
+            self._last_host_push_ts = time.monotonic()
+            self._native.send_state_sync(fresh, revision=self._host_revision)
 
     def _poll_timer(self) -> Optional[float]:
         if self._closed or self._native is None:
             return None
 
         did_apply = False
+        latest_draft: Optional[Dict[str, Any]] = None
         for event in self._native.poll_events():
             mtype = event.get("type")
-            if mtype in ("apply", "apply_and_close"):
+            if mtype == "draft_updated":
+                rev = int(event.get("revision") or 0)
+                if rev == 0 or rev > self._last_draft_revision:
+                    if rev > self._last_draft_revision:
+                        self._last_draft_revision = rev
+                    latest_draft = event
+            elif mtype == "target_selected":
+                if self.on_target_selected is not None:
+                    try:
+                        with selector_sync_guard():
+                            self.on_target_selected(event.get("target_id"))
+                    except Exception:
+                        logger.exception("Selector target_selected callback failed")
+            elif mtype in ("apply", "apply_and_close"):
                 if self._apply_in_flight:
                     self.send_status(busy=True, message="Syncing...")
                     continue
@@ -536,8 +628,36 @@ class SelectorSession:
                 self.close()
                 return None
 
+        # Coalesce rapid drag/slider draft updates and apply only the newest frame without echo.
+        if latest_draft is not None and not did_apply and not self._apply_in_flight:
+            if self.on_draft_updated is not None:
+                try:
+                    with selector_sync_guard():
+                        self.on_draft_updated(
+                            latest_draft.get("target_id"),
+                            str(latest_draft.get("dimension") or "overworld"),
+                            latest_draft.get("min"),
+                            latest_draft.get("max"),
+                            dict(latest_draft.get("meshing_options") or {}),
+                            dict(latest_draft.get("anchor") or {}),
+                        )
+                    # Snapshot the updated Blender state so the next topology check does not bounce it back.
+                    self._last_targets = self._targets_provider()
+                    self._host_state_dirty = False
+                except Exception:
+                    logger.exception("Selector draft_updated callback failed")
+
         self._poll_tick_count += 1
-        if did_apply or self._awaiting_new_target_prev_ids is not None or (self._poll_tick_count % 4 == 0):
+        should_push_dirty = (
+            self._host_state_dirty
+            and (time.monotonic() - self._last_host_push_ts) >= self._MIN_PUSH_INTERVAL_S
+        )
+        if (
+            did_apply
+            or should_push_dirty
+            or self._awaiting_new_target_prev_ids is not None
+            or (self._poll_tick_count % self._TOPOLOGY_SYNC_EVERY_TICKS == 0)
+        ):
             self._sync_targets_to_selector()
 
         if not self._native.is_running():
@@ -548,7 +668,7 @@ class SelectorSession:
             self.close()
             return None
 
-        return 0.1
+        return self._POLL_INTERVAL_S
 
     def close(self) -> None:
         if self._closed:
@@ -562,6 +682,10 @@ class SelectorSession:
         except Exception:
             pass
         if self._native is not None:
+            try:
+                self._native.send_close()
+            except Exception:
+                pass
             self._native.close()
             self._native = None
         _ACTIVE_SESSIONS.discard(self)
@@ -570,11 +694,24 @@ class SelectorSession:
 _ACTIVE_SESSIONS: set[SelectorSession] = set()
 
 
+def notify_selector_host_state_changed(*, immediate: bool = True) -> None:
+    """Notifies all open 3D Selector sessions that Blender container settings/bounds/anchor changed."""
+    if not _ACTIVE_SESSIONS or is_selector_sync_guarded():
+        return
+    for sess in list(_ACTIVE_SESSIONS):
+        try:
+            sess.notify_host_state_changed(immediate=immediate)
+        except Exception as exc:
+            logger.debug("Selector host sync notification failed: %s", exc)
+
+
 def launch_3d_selector(
     *,
     world_dir: Path,
     cache_path: Optional[Path],
     on_apply: ApplyCallback,
+    on_draft_updated: Optional[DraftUpdatedCallback] = None,
+    on_target_selected: Optional[TargetSelectedCallback] = None,
     dimension: Optional[str] = None,
     initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
     window_title: Optional[str] = None,
@@ -597,6 +734,8 @@ def launch_3d_selector(
         world_dir=resolved_world,
         cache_path=cache_path,
         on_apply=on_apply,
+        on_draft_updated=on_draft_updated,
+        on_target_selected=on_target_selected,
         dimension=dimension,
         initial_selection=initial_selection,
         window_title=window_title,
@@ -646,7 +785,10 @@ __all__ = [
     "close_selector_sessions_for_world",
     "extract_blender_theme_snapshot",
     "is_selector_available",
+    "is_selector_sync_guarded",
     "launch_3d_selector",
+    "notify_selector_host_state_changed",
     "resolve_selector_binary",
     "resolve_selector_translation_file",
+    "selector_sync_guard",
 ]

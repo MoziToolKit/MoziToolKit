@@ -85,7 +85,8 @@ REQUIRED_DNA_API_VERSION = 2
 # v7: migrated transport to zero-network OS local IPC (`libmtk_py.LocalIpcServer`, `ipc_url`),
 #     replaced `send_targets` with revisioned `send_state_sync`, and added bidirectional
 #     real-time `draft_updated`, `target_selected`, and per-container `anchor` sync events.
-REQUIRED_SELECTOR_API_VERSION = 7
+# v8: added `commit_anchor` event for lightweight in-place world-anchor recentering from 3D Selector.
+REQUIRED_SELECTOR_API_VERSION = 8
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent

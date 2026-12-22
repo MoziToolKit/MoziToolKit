@@ -416,3 +416,58 @@ class TestWorldAnchorAndGizmo(unittest.TestCase):
         self.assertNotIn(helper2_name, bpy.data.objects)
         self.assertFalse(ts.use_snap)
         self.assertEqual(set(ts.snap_elements), {"EDGE"})
+
+    def test_bottom_center_preset_resolves_across_sync_zeroed_and_mesh_fallback_containers(self):
+        # 1. Live Sync container using `mtk_sync_bounds` only
+        sync_root = self._link(bpy.data.objects.new("Sync_BoundsTest", None))
+        sync_root["mtk:is_container"] = True
+        sync_root["mtk:container_type"] = "SYNC"
+        sync_root["mtk_sync_bounds"] = [-10, 50, 20, 20, 30, 40]
+        write_container_anchor([sync_root], (0.0, 0.0, 0.0))
+
+        bpy.context.view_layer.objects.active = sync_root
+        bpy.ops.mozi.anchor_begin_edit(target_container=sync_root.name)
+        ret = bpy.ops.mozi.anchor_snap_preset(preset="BOTTOM_CENTER")
+        self.assertEqual(ret, {"FINISHED"})
+        state = get_anchor_edit_state(bpy.context)
+        self.assertEqual(tuple(round(v, 3) for v in state.preview_anchor_mc), (0.0, 50.0, 40.0))
+        bpy.ops.mozi.anchor_cancel_edit()
+
+        # 2. Save container with zeroed `mtk_bounds=[0,0,0,0,0,0]` falls through cleanly to `mtk_min_coord`/`mtk_max_coord`
+        save_root = self._link(bpy.data.objects.new("Save_ZeroBoundsFallback", None))
+        save_root["mtk:is_container"] = True
+        save_root["mtk:container_type"] = "SAVE"
+        save_root["mtk_bounds"] = [0, 0, 0, 0, 0, 0]
+        save_root["mtk_min_coord"] = [10, 60, -20]
+        save_root["mtk_max_coord"] = [29, 80, -1]
+        write_container_anchor([save_root], (0.0, 0.0, 0.0))
+
+        bpy.context.view_layer.objects.active = save_root
+        bpy.ops.mozi.anchor_begin_edit(target_container=save_root.name)
+        ret2 = bpy.ops.mozi.anchor_snap_preset(preset="BOTTOM_CENTER")
+        self.assertEqual(ret2, {"FINISHED"})
+        self.assertEqual(tuple(round(v, 3) for v in state.preview_anchor_mc), (20.0, 60.0, -10.0))
+        bpy.ops.mozi.anchor_cancel_edit()
+
+        # 3. Container with NO bounds metadata falls back to geometric child mesh AABB bottom-center
+        bare_root = self._link(bpy.data.objects.new("Bare_MeshFallback", None))
+        bare_root["mtk:is_container"] = True
+        bare_root["mtk:container_type"] = "SCENE"
+        write_container_anchor([bare_root], (100.0, 64.0, 200.0))
+        b_mesh = bpy.data.meshes.new("Bare_Mesh_Data")
+        self._created_meshes.append(b_mesh)
+        # Local Blender box X in [0..4], Y in [-6..0], Z in [2..10] -> local bottom-center (2, -3, 2)
+        # -> MC (100 + 2, 64 + 2, 200 - (-3)) = (102, 66, 203)
+        b_mesh.from_pydata([(0.0, -6.0, 2.0), (4.0, 0.0, 10.0)], [], [])
+        b_mesh.update()
+        mesh_obj = self._link(bpy.data.objects.new("Bare_Mesh_Child", b_mesh))
+        mesh_obj.parent = bare_root
+        mesh_obj["mtk:is_scene_mesh"] = True
+        bpy.context.view_layer.update()
+
+        bpy.context.view_layer.objects.active = bare_root
+        bpy.ops.mozi.anchor_begin_edit(target_container=bare_root.name)
+        ret3 = bpy.ops.mozi.anchor_snap_preset(preset="BOTTOM_CENTER")
+        self.assertEqual(ret3, {"FINISHED"})
+        self.assertEqual(tuple(round(v, 3) for v in state.preview_anchor_mc), (102.0, 66.0, 203.0))
+        bpy.ops.mozi.anchor_cancel_edit()

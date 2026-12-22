@@ -26,6 +26,7 @@ from ...utils.system.save_registry import get_save_registry
 from .properties import get_save_properties
 from .utils import (
     build_save_selector_apply_handler,
+    build_save_selector_commit_anchor_handler,
     build_save_selector_draft_handler,
     collect_world_save_targets,
     ensure_unique_save_uuid,
@@ -118,6 +119,7 @@ class MOZI_OT_open_save_selector(bpy.types.Operator):
             import_opts=default_opts,
         )
         on_draft_updated = build_save_selector_draft_handler()
+        on_commit_anchor = build_save_selector_commit_anchor_handler()
 
         try:
             launch_3d_selector(
@@ -130,6 +132,7 @@ class MOZI_OT_open_save_selector(bpy.types.Operator):
                 active_target_id=save_uuid,
                 on_apply=on_apply,
                 on_draft_updated=on_draft_updated,
+                on_commit_anchor=on_commit_anchor,
                 targets_provider=lambda: collect_world_save_targets(world_dir),
                 context=context,
             )

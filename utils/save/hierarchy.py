@@ -208,13 +208,23 @@ def _apply_save_assembly(
             material_indices_are_slots=getattr(mesh_data, "materials_are_slots", False) if mesh_data is not None else False,
         )
 
+    norm_min = (
+        min(int(min_block[0]), int(max_block[0])),
+        min(int(min_block[1]), int(max_block[1])),
+        min(int(min_block[2]), int(max_block[2])),
+    )
+    norm_max = (
+        max(int(min_block[0]), int(max_block[0])),
+        max(int(min_block[1]), int(max_block[1])),
+        max(int(min_block[2]), int(max_block[2])),
+    )
     save_bounds = (
-        min_block[0],
-        min_block[1],
-        min_block[2],
-        max_block[0] - min_block[0] + 1,
-        max_block[1] - min_block[1] + 1,
-        max_block[2] - min_block[2] + 1,
+        norm_min[0],
+        norm_min[1],
+        norm_min[2],
+        norm_max[0] - norm_min[0] + 1,
+        norm_max[1] - norm_min[1] + 1,
+        norm_max[2] - norm_min[2] + 1,
     )
 
     def _sync_save_props_on_targets(targets: List[Any]) -> None:

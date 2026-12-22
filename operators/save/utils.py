@@ -429,37 +429,121 @@ def build_save_selector_draft_handler() -> Callable[
                 )
                 changed_ui = True
 
-        # 3. If Blender is currently in Edit Anchor mode for this container, sync live anchor preview
+        # 3. Bidirectional World Anchor preview sync with Blender's temporary `[MTK Anchor]` Helper Empty
         scene = getattr(ctx, "scene", None) if ctx is not None else None
         a_state = getattr(scene, "mozi_anchor_edit", None) if scene is not None else None
-        if (
-            a_state is not None
-            and getattr(a_state, "is_editing", False)
-            and str(getattr(a_state, "target_container", "")) == str(target_obj.name)
-        ):
-            preview = anchor_state.get("preview_anchor") if isinstance(anchor_state, dict) else None
-            if preview is None and isinstance(meshing_opts, dict):
-                if meshing_opts.get("origin_mode") == "manual":
-                    preview = meshing_opts.get("origin_anchor")
-            if isinstance(preview, (list, tuple)) and len(preview) == 3:
-                target_mc = (float(preview[0]), float(preview[1]), float(preview[2]))
-                cur_mc = a_state.preview_anchor_mc
-                if (
-                    abs(float(cur_mc[0]) - target_mc[0]) > 1e-5
-                    or abs(float(cur_mc[1]) - target_mc[1]) > 1e-5
-                    or abs(float(cur_mc[2]) - target_mc[2]) > 1e-5
-                ):
-                    from ..anchor.helper import _sync_guard, sync_helper_from_preview
+        if a_state is not None and isinstance(anchor_state, dict) and "editing" in anchor_state:
+            from ..anchor.helper import (
+                _sync_guard,
+                apply_anchor_snap_override,
+                cleanup_anchor_edit,
+                spawn_anchor_helper,
+                sync_helper_from_preview,
+            )
 
-                    with _sync_guard():
-                        a_state.preview_anchor_mc = target_mc
-                    sync_helper_from_preview(ctx, scene=scene)
-                    changed_ui = True
+            editing_this = bool(
+                getattr(a_state, "is_editing", False)
+                and str(getattr(a_state, "target_container", "")) == str(target_obj.name)
+            )
+            req_editing = bool(anchor_state.get("editing", False))
+
+            # Sync snap_step enum cleanly ("0.0" | "0.5" | "1.0")
+            raw_step = anchor_state.get("snap_step")
+            if raw_step is not None:
+                try:
+                    step_f = float(raw_step)
+                    step_id = "0.0" if step_f <= 0.01 else ("0.5" if abs(step_f - 0.5) < 0.25 else "1.0")
+                    if str(getattr(a_state, "snap_step", "1.0")) != step_id:
+                        with _sync_guard():
+                            a_state.snap_step = step_id
+                        changed_ui = True
+                except (TypeError, ValueError):
+                    pass
+
+            if req_editing:
+                preview = anchor_state.get("preview_anchor")
+                if preview is None and isinstance(meshing_opts, dict):
+                    preview = meshing_opts.get("origin_anchor")
+                if isinstance(preview, (list, tuple)) and len(preview) == 3:
+                    target_mc = (float(preview[0]), float(preview[1]), float(preview[2]))
+                    if not editing_this:
+                        if getattr(a_state, "is_editing", False) or getattr(a_state, "helper_object", ""):
+                            cleanup_anchor_edit(context=ctx, scene=scene, restore_selection=False)
+                        prev_active = getattr(ctx, "active_object", None) if ctx is not None else None
+                        with _sync_guard():
+                            a_state.prev_active_object = (
+                                prev_active.name if prev_active is not None else target_obj.name
+                            )
+                            a_state.target_container = target_obj.name
+                            a_state.preview_anchor_mc = target_mc
+                            if scene is not None and not getattr(a_state, "keep_user_snap", False):
+                                apply_anchor_snap_override(scene, a_state)
+                            helper = spawn_anchor_helper(ctx, target_obj, target_mc)
+                            a_state.helper_object = helper.name
+                            a_state.is_editing = True
+                        changed_ui = True
+                    else:
+                        cur_mc = a_state.preview_anchor_mc
+                        if (
+                            abs(float(cur_mc[0]) - target_mc[0]) > 1e-5
+                            or abs(float(cur_mc[1]) - target_mc[1]) > 1e-5
+                            or abs(float(cur_mc[2]) - target_mc[2]) > 1e-5
+                        ):
+                            with _sync_guard():
+                                a_state.preview_anchor_mc = target_mc
+                            sync_helper_from_preview(ctx, scene=scene)
+                            changed_ui = True
+            elif editing_this:
+                cleanup_anchor_edit(context=ctx, scene=scene, restore_selection=True)
+                changed_ui = True
 
         if changed_ui:
             _tag_blender_ui_redraw()
 
     return _on_draft_updated
+
+
+def build_save_selector_commit_anchor_handler() -> Callable[
+    [str, Tuple[float, float, float], bool],
+    Optional[str],
+]:
+    """Builds the lightweight `CommitAnchor` handler (instant in-place recentering, zero `.mca` remesh)."""
+
+    def _on_commit_anchor(
+        target_id: str,
+        anchor_mc: Tuple[float, float, float],
+        compensate_in_place: bool,
+    ) -> Optional[str]:
+        import bpy
+
+        from ..anchor.helper import cleanup_anchor_edit
+        from ..anchor.properties import get_anchor_edit_state
+        from ..anchor.recenter import apply_anchor_as_center
+
+        target_obj = find_save_container_by_uuid(target_id)
+        if target_obj is None:
+            raise RuntimeError(f"Save container '{target_id}' not found in Blender.")
+
+        ctx = getattr(bpy, "context", None)
+        state = get_anchor_edit_state(ctx)
+        if (
+            state is not None
+            and getattr(state, "is_editing", False)
+            and str(getattr(state, "target_container", "")) == str(target_obj.name)
+        ):
+            cleanup_anchor_edit(context=ctx, restore_selection=True)
+
+        res = apply_anchor_as_center(
+            target_obj,
+            (float(anchor_mc[0]), float(anchor_mc[1]), float(anchor_mc[2])),
+            compensate_in_place=bool(compensate_in_place),
+            context=ctx,
+        )
+        _tag_blender_ui_redraw()
+        na = res["new_anchor"]
+        return f"Anchor ({na[0]:.2f}, {na[1]:.2f}, {na[2]:.2f}) applied to '{target_obj.name}'"
+
+    return _on_commit_anchor
 
 
 def commit_selector_target_properties(

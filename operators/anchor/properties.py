@@ -11,6 +11,8 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerProperty, StringProperty
 
 from ...bridge.meshing_options import (
+    blender_local_to_mc,
+    normalize_bounds_6,
     read_container_anchor,
     resolve_bounds_bottom_center,
     sanitize_origin_anchor,
@@ -99,23 +101,109 @@ def snap_mc_anchor(
     )
 
 
-def resolve_effective_container_anchor(root_obj: Any) -> Tuple[float, float, float]:
-    """Returns the locked `mtk:anchor_world` for `root_obj`, falling back to bounds bottom-center or origin."""
-    locked = read_container_anchor(root_obj)
-    if locked is not None:
-        return locked
-    if root_obj is not None and hasattr(root_obj, "get"):
-        bounds = root_obj.get("mtk_bounds") or root_obj.get("mtk:bounds")
-        if bounds is not None:
-            bc = resolve_bounds_bottom_center(bounds)
-            if bc is not None:
-                return bc
+def resolve_container_bounds_bottom_center(root_obj: Any) -> Optional[Tuple[float, float, float]]:
+    """
+    Computes the authoritative selection/world Bottom Center Minecraft coordinate for `root_obj`.
+
+    Resolves across every MTK container source with clean fallthrough (never short-circuiting on
+    zeroed `[0,0,0,0,0,0]` placeholders):
+      1. Live `mozi_save` selection (`min_coord`, `max_coord`) when initialized (Save containers).
+      2. Committed `mtk_min_coord` / `mtk_max_coord` on `root_obj`.
+      3. `mtk_sync_bounds` on `root_obj` (Live Sync containers).
+      4. `mtk_bounds` / `mtk:bounds` on `root_obj` (Save / Scene / Unified containers).
+      5. Union of valid `mtk_bounds` across companion voxel point cloud children.
+      6. Geometric local-space AABB bottom-center of MTK child meshes converted to MC world coords.
+    """
+    if root_obj is None:
+        return None
+
+    # 1. Live `mozi_save` selection bounds (matches active 3D Selector / panel selection)
+    save_props = getattr(root_obj, "mozi_save", None)
+    if save_props is not None and getattr(save_props, "is_initialized", False):
+        bc = resolve_bounds_bottom_center((save_props.min_coord, save_props.max_coord))
+        if bc is not None:
+            return bc
+
+    # 2-4. Container custom-property bounds (strict fallthrough if any prop is missing or zeroed)
+    if hasattr(root_obj, "get"):
         min_c = root_obj.get("mtk_min_coord")
         max_c = root_obj.get("mtk_max_coord")
         if min_c is not None and max_c is not None:
             bc = resolve_bounds_bottom_center((min_c, max_c))
             if bc is not None:
                 return bc
+
+        for key in ("mtk_sync_bounds", "mtk_bounds", "mtk:bounds"):
+            raw = root_obj.get(key)
+            if raw is not None:
+                bc = resolve_bounds_bottom_center(raw)
+                if bc is not None:
+                    return bc
+
+    # 5. Union of valid `mtk_bounds` across companion point cloud children
+    try:
+        from ...utils.world.regions import iter_world_cloud_children, iter_world_mesh_children
+
+        cloud_b6_list = []
+        for c_obj in iter_world_cloud_children(root_obj):
+            if hasattr(c_obj, "get"):
+                b6 = normalize_bounds_6(c_obj.get("mtk_bounds") or c_obj.get("mtk:bounds"))
+                if b6 is not None:
+                    cloud_b6_list.append(b6)
+        if cloud_b6_list:
+            min_x = min(b[0] for b in cloud_b6_list)
+            min_y = min(b[1] for b in cloud_b6_list)
+            min_z = min(b[2] for b in cloud_b6_list)
+            max_x = max(b[0] + b[3] - 1 for b in cloud_b6_list)
+            max_y = max(b[1] + b[4] - 1 for b in cloud_b6_list)
+            max_z = max(b[2] + b[5] - 1 for b in cloud_b6_list)
+            bc = resolve_bounds_bottom_center(((min_x, min_y, min_z), (max_x, max_y, max_z)))
+            if bc is not None:
+                return bc
+
+        # 6. Geometric fallback from MTK child mesh bounding boxes in container local space
+        lo_x = lo_y = lo_z = float("inf")
+        hi_x = hi_y = hi_z = float("-inf")
+        root_inv = root_obj.matrix_world.inverted() if hasattr(root_obj, "matrix_world") else None
+        from mathutils import Vector
+
+        for m_obj in iter_world_mesh_children(root_obj):
+            data = getattr(m_obj, "data", None)
+            if data is None or not getattr(data, "vertices", None):
+                continue
+            bbox = getattr(m_obj, "bound_box", None)
+            if not bbox:
+                continue
+            mat = (root_inv @ m_obj.matrix_world) if (root_inv is not None and hasattr(m_obj, "matrix_world")) else None
+            for corner in bbox:
+                pt = Vector((float(corner[0]), float(corner[1]), float(corner[2])))
+                if mat is not None:
+                    pt = mat @ pt
+                lo_x = min(lo_x, pt.x)
+                lo_y = min(lo_y, pt.y)
+                lo_z = min(lo_z, pt.z)
+                hi_x = max(hi_x, pt.x)
+                hi_y = max(hi_y, pt.y)
+                hi_z = max(hi_z, pt.z)
+
+        if lo_x <= hi_x and lo_y <= hi_y and lo_z <= hi_z:
+            local_bc = ((lo_x + hi_x) * 0.5, (lo_y + hi_y) * 0.5, lo_z)
+            locked = read_container_anchor(root_obj) or (0.0, 0.0, 0.0)
+            return blender_local_to_mc(local_bc, locked)
+    except Exception as exc:
+        logger.debug("Fallback container bottom-center resolution failed: %s", exc)
+
+    return None
+
+
+def resolve_effective_container_anchor(root_obj: Any) -> Tuple[float, float, float]:
+    """Returns the locked `mtk:anchor_world` for `root_obj`, falling back to bounds bottom-center or origin."""
+    locked = read_container_anchor(root_obj)
+    if locked is not None:
+        return locked
+    bc = resolve_container_bounds_bottom_center(root_obj)
+    if bc is not None:
+        return bc
     return (0.0, 0.0, 0.0)
 
 

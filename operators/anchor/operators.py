@@ -11,7 +11,7 @@ from typing import Optional
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringProperty
 
-from ...bridge.meshing_options import blender_local_to_mc, resolve_bounds_bottom_center
+from ...bridge.meshing_options import blender_local_to_mc
 from ...utils.world.hierarchy import resolve_hierarchy
 from .helper import (
     _sync_guard,
@@ -24,6 +24,7 @@ from .helper import (
 from .properties import (
     _tag_view3d_redraw,
     get_anchor_edit_state,
+    resolve_container_bounds_bottom_center,
     resolve_effective_container_anchor,
     resolve_editing_container,
 )
@@ -140,10 +141,7 @@ class MOZI_OT_anchor_snap_preset(bpy.types.Operator):
         if self.preset == "WORLD_ORIGIN":
             state.preview_anchor_mc = (0.0, 0.0, 0.0)
         elif self.preset == "BOTTOM_CENTER":
-            bounds = root_obj.get("mtk_bounds") or root_obj.get("mtk:bounds")
-            if bounds is None and root_obj.get("mtk_min_coord") is not None and root_obj.get("mtk_max_coord") is not None:
-                bounds = (root_obj.get("mtk_min_coord"), root_obj.get("mtk_max_coord"))
-            bc = resolve_bounds_bottom_center(bounds)
+            bc = resolve_container_bounds_bottom_center(root_obj)
             if bc is None:
                 self.report({"WARNING"}, "Container has no recorded bounds for Bottom Center.")
                 return {"CANCELLED"}
@@ -156,6 +154,9 @@ class MOZI_OT_anchor_snap_preset(bpy.types.Operator):
 
         sync_helper_from_preview(context)
         _tag_view3d_redraw(context)
+        from ...bridge.selector import notify_selector_host_state_changed
+
+        notify_selector_host_state_changed(immediate=True)
         return {"FINISHED"}
 
 

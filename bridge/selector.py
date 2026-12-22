@@ -62,6 +62,7 @@ DraftUpdatedCallback = Callable[
     None,
 ]
 TargetSelectedCallback = Callable[[Optional[str]], None]
+CommitAnchorCallback = Callable[[str, Tuple[float, float, float], bool], Optional[str]]
 TargetsProvider = Callable[[], list[Dict[str, Any]]]
 
 
@@ -424,6 +425,7 @@ class SelectorSession:
         on_apply: ApplyCallback,
         on_draft_updated: Optional[DraftUpdatedCallback] = None,
         on_target_selected: Optional[TargetSelectedCallback] = None,
+        on_commit_anchor: Optional[CommitAnchorCallback] = None,
         dimension: Optional[str] = None,
         initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
         window_title: Optional[str] = None,
@@ -437,6 +439,7 @@ class SelectorSession:
         self.on_apply = on_apply
         self.on_draft_updated = on_draft_updated
         self.on_target_selected = on_target_selected
+        self.on_commit_anchor = on_commit_anchor
         self.dimension = dimension
         self.initial_selection = initial_selection
         self.window_title = window_title
@@ -592,6 +595,21 @@ class SelectorSession:
                             self.on_target_selected(event.get("target_id"))
                     except Exception:
                         logger.exception("Selector target_selected callback failed")
+            elif mtype == "commit_anchor":
+                if self.on_commit_anchor is not None:
+                    target_id = str(event.get("target_id") or "")
+                    anchor_mc = tuple(event["anchor_mc"])
+                    compensate = bool(event.get("compensate_in_place", True))
+                    if target_id:
+                        try:
+                            with selector_sync_guard():
+                                msg = self.on_commit_anchor(target_id, anchor_mc, compensate)
+                            self.send_status(busy=False, message=str(msg) if msg else "Anchor updated")
+                            self._sync_targets_to_selector(force=True)
+                        except Exception as exc:
+                            logger.exception("Selector commit_anchor callback failed")
+                            self.send_status(busy=False, message=f"Anchor error: {exc}")
+                            self._sync_targets_to_selector(force=True)
             elif mtype in ("apply", "apply_and_close"):
                 if self._apply_in_flight:
                     self.send_status(busy=True, message="Syncing...")
@@ -712,6 +730,7 @@ def launch_3d_selector(
     on_apply: ApplyCallback,
     on_draft_updated: Optional[DraftUpdatedCallback] = None,
     on_target_selected: Optional[TargetSelectedCallback] = None,
+    on_commit_anchor: Optional[CommitAnchorCallback] = None,
     dimension: Optional[str] = None,
     initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
     window_title: Optional[str] = None,
@@ -736,6 +755,7 @@ def launch_3d_selector(
         on_apply=on_apply,
         on_draft_updated=on_draft_updated,
         on_target_selected=on_target_selected,
+        on_commit_anchor=on_commit_anchor,
         dimension=dimension,
         initial_selection=initial_selection,
         window_title=window_title,

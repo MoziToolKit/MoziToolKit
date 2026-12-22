@@ -552,3 +552,93 @@ def test_selector_draft_handler_syncs_settings_and_bounds_without_mutating_commi
         assert list(obj["mtk_max_coord"]) == [15, 75, 15]
     finally:
         bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_selector_anchor_preview_spawns_helper_and_commit_anchor_recenters(tmp_path, monkeypatch):
+    from MoziToolKit.bridge.meshing_options import read_container_anchor, write_container_anchor
+    from MoziToolKit.operators.anchor import (
+        cleanup_anchor_edit,
+        get_anchor_edit_state,
+        get_anchor_helper,
+        remove_all_anchor_helpers,
+    )
+    from MoziToolKit.operators.save.utils import (
+        build_save_selector_commit_anchor_handler,
+        build_save_selector_draft_handler,
+    )
+    from MoziToolKit.utils.system import save_registry as sr_mod
+
+    monkeypatch.setenv("MOZI_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(sr_mod, "_GLOBAL_REGISTRY", None)
+    reg = sr_mod.get_save_registry()
+
+    world_dir = tmp_path / "world_anchor_sync"
+    world_dir.mkdir()
+    uid = "anchor-sync-uuid-1"
+    reg.register_save(world_dir, save_uuid=uid)
+
+    obj = bpy.data.objects.new("AnchorSync_Castle", None)
+    obj["mtk:is_container"] = True
+    obj["mtk:container_type"] = "SAVE"
+    obj["mtk:container_id"] = uid
+    obj["mozi_save_uuid"] = uid
+    obj["mtk_dimension"] = "overworld"
+    obj["mtk_min_coord"] = [0, 60, 0]
+    obj["mtk_max_coord"] = [15, 75, 15]
+    write_container_anchor([obj], (8.0, 60.0, 8.0))
+    bpy.context.collection.objects.link(obj)
+
+    try:
+        on_draft = build_save_selector_draft_handler()
+        on_commit = build_save_selector_commit_anchor_handler()
+        state = get_anchor_edit_state(bpy.context)
+        assert state is not None
+
+        # 1. Dragging anchor in 3D Selector auto-spawns Blender `[MTK Anchor]` Helper Empty
+        on_draft(
+            uid,
+            "overworld",
+            (0, 60, 0),
+            (15, 75, 15),
+            {"origin_mode": "manual", "origin_anchor": [12.0, 62.0, 6.0]},
+            {
+                "locked_anchor": [8.0, 60.0, 8.0],
+                "editing": True,
+                "preview_anchor": [12.0, 62.0, 6.0],
+                "snap_step": 0.5,
+            },
+        )
+        assert state.is_editing is True
+        assert state.target_container == obj.name
+        assert state.snap_step == "0.5"
+        assert tuple(round(v, 3) for v in state.preview_anchor_mc) == (12.0, 62.0, 6.0)
+        helper = get_anchor_helper(bpy.context)
+        assert helper is not None
+        assert helper.parent is obj
+
+        # 2. Cancelling anchor edit in 3D Selector cleans up Blender's Helper Empty
+        on_draft(
+            uid,
+            "overworld",
+            (0, 60, 0),
+            (15, 75, 15),
+            {"origin_mode": "manual", "origin_anchor": [8.0, 60.0, 8.0]},
+            {
+                "locked_anchor": [8.0, 60.0, 8.0],
+                "editing": False,
+                "preview_anchor": None,
+                "snap_step": 0.5,
+            },
+        )
+        assert state.is_editing is False
+        assert get_anchor_helper(bpy.context) is None
+
+        # 3. CommitAnchor from 3D Selector applies new anchor in-place cleanly
+        msg = on_commit(uid, (14.0, 64.0, 4.0), True)
+        assert "AnchorSync_Castle" in (msg or "")
+        assert read_container_anchor(obj) == (14.0, 64.0, 4.0)
+        assert state.is_editing is False
+    finally:
+        cleanup_anchor_edit(context=bpy.context, restore_selection=False)
+        remove_all_anchor_helpers()
+        bpy.data.objects.remove(obj, do_unlink=True)

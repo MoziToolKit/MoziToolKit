@@ -272,7 +272,7 @@ def load_and_mesh_minecraft_save(
     mesh_data, level_meta, storage = mtk.load_and_mesh_minecraft_save(**call_kwargs)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-    if mesh_data is not None and getattr(mesh_data, "profile", None) is not None:
+    if mesh_data is not None and mesh_data.profile is not None:
         from .diagnostics import record_operation_profile
 
         record_operation_profile(f"Import Save ({dimension})", mesh_data.profile)

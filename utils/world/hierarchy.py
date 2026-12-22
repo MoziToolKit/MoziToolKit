@@ -35,6 +35,8 @@ from ..mesh.ownership import (
 )
 
 from .regions import (
+    PROP_ANCHOR_TARGET,
+    is_anchor_helper,
     is_sub_container,
     iter_world_cloud_children,
     iter_world_mesh_children,
@@ -77,7 +79,7 @@ def is_mtk_container(obj: Optional[Any]) -> bool:
         return False
     if getattr(obj, "type", "") != "EMPTY":
         return False
-    if is_sub_container(obj):
+    if is_sub_container(obj) or is_anchor_helper(obj):
         return False
 
     name = getattr(obj, "name", "")
@@ -156,8 +158,13 @@ def resolve_root_container(obj: Optional[Any]) -> Optional[bpy.types.Object]:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if getattr(cur, "type", "") == "EMPTY":
-            if is_sub_container(cur):
-                cur = getattr(cur, "parent", None)
+            if is_sub_container(cur) or is_anchor_helper(cur):
+                parent = getattr(cur, "parent", None)
+                if parent is None and is_anchor_helper(cur):
+                    target_name = _safe_get(cur, PROP_ANCHOR_TARGET)
+                    if isinstance(target_name, str) and target_name and hasattr(bpy, "data"):
+                        parent = bpy.data.objects.get(target_name)
+                cur = parent
                 continue
             if is_mtk_container(cur):
                 return cur
@@ -178,6 +185,7 @@ class HierarchyContext:
     origin: str = ORIGIN_EXTERNAL
     is_container: bool = False
     is_sub_container: bool = False
+    is_anchor_helper: bool = False
     is_mtk: bool = False
 
     @property
@@ -212,9 +220,10 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
 
     obj_type = getattr(obj, "type", "")
     was_sub_container = obj_type == "EMPTY" and is_sub_container(obj)
+    was_anchor_helper = obj_type == "EMPTY" and is_anchor_helper(obj)
 
-    # 2. Case A: Active object is an Empty Root Container (or MESH_GROUP/CLOUD_GROUP sub-container)
-    if was_sub_container:
+    # 2. Case A: Active object is an Empty Root Container, sub-container, or Anchor Helper Empty
+    if was_sub_container or was_anchor_helper:
         resolved_root = resolve_root_container(obj)
         if resolved_root is not None and resolved_root is not obj:
             obj = resolved_root
@@ -258,8 +267,9 @@ def resolve_hierarchy(target: Optional[Any]) -> HierarchyContext:
             point_clouds=clouds,
             container_type=c_type,
             origin=origin,
-            is_container=not was_sub_container,
+            is_container=not was_sub_container and not was_anchor_helper,
             is_sub_container=was_sub_container,
+            is_anchor_helper=was_anchor_helper,
             is_mtk=True,
         )
 

@@ -46,7 +46,9 @@ def _resolve_meshing_target(context):
 
 def _draw_meshing_panel_content(layout: bpy.types.UILayout, context) -> None:
     """Strictly read-only UI draw routine (never mutates ID datablocks inside `Panel.draw()`)."""
+    hctx = resolve_hierarchy(context)
     target, source_label, container_type = _resolve_meshing_target(context)
+    is_anchor_selected = bool(hctx.is_anchor_helper)
     if target is None:
         layout.label(text=tr("No MoziToolKit voxel object selected."), icon="INFO")
         return
@@ -60,6 +62,17 @@ def _draw_meshing_panel_content(layout: bpy.types.UILayout, context) -> None:
     # if this object was loaded from an older .blend or hasn't been initialized yet.
     if not getattr(props, "is_initialized", False):
         schedule_deferred_meshing_props_init(target)
+
+    # 0. Prominent banner when the temporary Anchor Helper Empty itself is selected
+    if is_anchor_selected:
+        box_banner = layout.box()
+        row_b = box_banner.row(align=True)
+        row_b.alert = True
+        row_b.label(text=tr("Selected: World Anchor Helper"), icon="EMPTY_SINGLE_ARROW")
+        box_banner.label(
+            text=f"{tr('Target Container')}: {target.name}",
+            icon="EMPTY_AXIS",
+        )
 
     # 1. Target container header
     box_head = layout.box()
@@ -82,7 +95,7 @@ def _draw_meshing_panel_content(layout: bpy.types.UILayout, context) -> None:
         show_origin_mode=False,
     )
 
-    # 2.5 World Anchor (`mtk:anchor_world`) & Interactive 3D Gizmo section
+    # 2.5 World Anchor (`mtk:anchor_world`) & Temporary Helper Empty section
     if target.type == "EMPTY":
         from ..operators.anchor import get_anchor_edit_state, resolve_effective_container_anchor
 
@@ -103,13 +116,21 @@ def _draw_meshing_panel_content(layout: bpy.types.UILayout, context) -> None:
             row_edit = box_anchor.row(align=True)
             op_ed = row_edit.operator("mozi.anchor_begin_edit", text=tr("Edit Anchor"), icon="GIZMO")
             op_ed.target_container = target.name
+            if anchor_state is not None:
+                box_anchor.prop(anchor_state, "keep_user_snap", text=tr("Keep User Snap Settings"))
         else:
             col_ed = box_anchor.column(align=True)
             col_ed.use_property_split = True
             col_ed.use_property_decorate = False
             col_ed.prop(anchor_state, "preview_anchor_mc", text=tr("Preview Anchor (MC)"))
-            col_ed.prop(anchor_state, "snap_step", text=tr("Grid Snap"))
-            col_ed.prop(anchor_state, "axis_constraint", text=tr("Axis Constraint"))
+
+            row_snap = col_ed.row(align=True)
+            row_snap.enabled = not anchor_state.keep_user_snap
+            row_snap.prop(anchor_state, "snap_step", text=tr("Grid Snap"))
+
+            col_opts = box_anchor.column(align=True)
+            col_opts.prop(anchor_state, "keep_user_snap", text=tr("Keep User Snap Settings"))
+            col_opts.prop(anchor_state, "show_overlay", text=tr("Show Guide Overlay"))
 
             row_pre = box_anchor.row(align=True)
             op_bc = row_pre.operator("mozi.anchor_snap_preset", text=tr("Bottom Center"))

@@ -16,6 +16,7 @@ from ...utils.mesh.ownership import (
     stamp_geometry_origin,
 )
 from ...utils.world.regions import (
+    is_anchor_helper,
     is_sub_container,
     iter_world_cloud_children,
     iter_world_mesh_children,
@@ -108,9 +109,9 @@ def resolve_mesh_rebuild_targets(
     if not active:
         return None, None, None, "NONE"
 
-    # 1. Target is an Empty container root (or MESH_GROUP / CLOUD_GROUP sub-container)
+    # 1. Target is an Empty container root (or sub-container / anchor helper Empty)
     if getattr(active, "type", "") == 'EMPTY':
-        true_root = resolve_root_from_object(active) if is_sub_container(active) else active
+        true_root = resolve_root_from_object(active) if (is_sub_container(active) or is_anchor_helper(active)) else active
         if true_root is not None:
             return _resolve_mesh_rebuild_targets_from_root(true_root)
         return None, None, None, "NONE"

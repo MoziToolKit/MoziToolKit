@@ -1,5 +1,5 @@
 """
-Ephemeral scene-level state for interactive 3D Viewport World Anchor editing.
+Ephemeral scene-level state for interactive World Anchor editing via a temporary Helper Empty.
 """
 
 from __future__ import annotations
@@ -19,16 +19,9 @@ from ...bridge.meshing_options import (
 logger = logging.getLogger("MoziToolKit.Operators.Anchor.Properties")
 
 ANCHOR_SNAP_ITEMS = (
-    ("0.0", "Free", "Move anchor freely without grid snapping"),
+    ("0.0", "Free", "Do not snap coordinates to Minecraft block increments"),
     ("1.0", "1.0 m (Block)", "Snap anchor to 1.0 m Minecraft block grid corners"),
     ("0.5", "0.5 m (Half Block)", "Snap anchor to 0.5 m half-block increments"),
-)
-
-ANCHOR_AXIS_ITEMS = (
-    ("FREE", "Free (3D)", "Drag freely on the viewport plane"),
-    ("X", "X (East/West)", "Constrain dragging to Minecraft X axis"),
-    ("Y", "Y (Height)", "Constrain dragging to Minecraft Y (vertical) axis"),
-    ("Z", "Z (North/South)", "Constrain dragging to Minecraft Z axis"),
 )
 
 
@@ -46,6 +39,42 @@ def _tag_view3d_redraw(context: Any) -> None:
 
 
 def _on_preview_updated(_self: Any, context: Any) -> None:
+    from .helper import is_sync_guarded, sync_helper_from_preview
+
+    if not is_sync_guarded():
+        sync_helper_from_preview(context)
+    _tag_view3d_redraw(context)
+
+
+def _on_snap_step_updated(_self: Any, context: Any) -> None:
+    from .helper import apply_anchor_snap_override, sync_preview_from_helper
+
+    ctx = context or getattr(bpy, "context", None)
+    scene = getattr(ctx, "scene", None) if ctx is not None else None
+    state = get_anchor_edit_state(ctx)
+    if scene is not None and state is not None and state.is_editing:
+        if not state.keep_user_snap:
+            apply_anchor_snap_override(scene, state)
+        sync_preview_from_helper(scene, snap_helper_location=True)
+    _tag_view3d_redraw(ctx)
+
+
+def _on_keep_user_snap_updated(_self: Any, context: Any) -> None:
+    from .helper import apply_anchor_snap_override, restore_user_snap, sync_preview_from_helper
+
+    ctx = context or getattr(bpy, "context", None)
+    scene = getattr(ctx, "scene", None) if ctx is not None else None
+    state = get_anchor_edit_state(ctx)
+    if scene is not None and state is not None and state.is_editing:
+        if state.keep_user_snap:
+            restore_user_snap(scene, state)
+        else:
+            apply_anchor_snap_override(scene, state)
+        sync_preview_from_helper(scene, snap_helper_location=False)
+    _tag_view3d_redraw(ctx)
+
+
+def _on_overlay_updated(_self: Any, context: Any) -> None:
     _tag_view3d_redraw(context)
 
 
@@ -89,10 +118,10 @@ class MOZI_PG_anchor_edit_state(bpy.types.PropertyGroup):
 
     is_editing: BoolProperty(  # type: ignore
         name="Edit Anchor",
-        description="Enable interactive 3D Viewport Anchor Gizmo editing mode",
+        description="Enable interactive World Anchor editing using a temporary helper Empty",
         default=False,
         options={"SKIP_SAVE"},
-        update=_on_preview_updated,
+        update=_on_overlay_updated,
     )
 
     target_container: StringProperty(  # type: ignore
@@ -102,9 +131,16 @@ class MOZI_PG_anchor_edit_state(bpy.types.PropertyGroup):
         options={"SKIP_SAVE"},
     )
 
+    helper_object: StringProperty(  # type: ignore
+        name="Anchor Helper Object",
+        description="Name of the temporary Empty object representing the editable anchor",
+        default="",
+        options={"SKIP_SAVE", "HIDDEN"},
+    )
+
     preview_anchor_mc: FloatVectorProperty(  # type: ignore
         name="Preview Anchor (MC)",
-        description="Temporary Minecraft world coordinate [X, Y, Z] previewed in the 3D Viewport",
+        description="Temporary Minecraft world coordinate [X, Y, Z] previewed by the anchor helper",
         size=3,
         subtype="XYZ",
         precision=3,
@@ -115,18 +151,30 @@ class MOZI_PG_anchor_edit_state(bpy.types.PropertyGroup):
 
     snap_step: EnumProperty(  # type: ignore
         name="Grid Snap",
-        description="Grid snap increment when dragging the 3D anchor Gizmo",
+        description="Minecraft block grid snap increment applied when overriding viewport snap",
         items=list(ANCHOR_SNAP_ITEMS),
         default="1.0",
         options={"SKIP_SAVE"},
+        update=_on_snap_step_updated,
     )
 
-    axis_constraint: EnumProperty(  # type: ignore
-        name="Axis Constraint",
-        description="Optional Minecraft axis constraint while dragging the 3D anchor Gizmo",
-        items=list(ANCHOR_AXIS_ITEMS),
-        default="FREE",
+    keep_user_snap: BoolProperty(  # type: ignore
+        name="Keep User Snap Settings",
+        description=(
+            "Do not override Blender's current snap settings while editing the anchor "
+            "(allows free float movement or your own vertex/face snapping)"
+        ),
+        default=False,
         options={"SKIP_SAVE"},
+        update=_on_keep_user_snap_updated,
+    )
+
+    show_overlay: BoolProperty(  # type: ignore
+        name="Show Guide Overlay",
+        description="Draw a lightweight viewport dot and tether line between current origin and anchor helper",
+        default=True,
+        options={"SKIP_SAVE"},
+        update=_on_overlay_updated,
     )
 
     compensate_in_place: BoolProperty(  # type: ignore
@@ -137,6 +185,22 @@ class MOZI_PG_anchor_edit_state(bpy.types.PropertyGroup):
         ),
         default=True,
         options={"SKIP_SAVE"},
+    )
+
+    # Hidden internal backup fields for lossless snap & selection restoration
+    saved_snap_json: StringProperty(  # type: ignore
+        default="",
+        options={"SKIP_SAVE", "HIDDEN"},
+    )
+
+    has_saved_snap: BoolProperty(  # type: ignore
+        default=False,
+        options={"SKIP_SAVE", "HIDDEN"},
+    )
+
+    prev_active_object: StringProperty(  # type: ignore
+        default="",
+        options={"SKIP_SAVE", "HIDDEN"},
     )
 
 

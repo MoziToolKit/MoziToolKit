@@ -28,6 +28,7 @@ from ...bridge.meshing_options import (
     write_container_anchor,
 )
 from ...utils.world.regions import (
+    is_anchor_helper,
     is_sub_container,
     iter_world_cloud_children,
     iter_world_mesh_children,
@@ -72,7 +73,7 @@ def collect_mtk_and_external_children(
 
     non_mtk_children: List[bpy.types.Object] = []
     for child in list(getattr(root_obj, "children", ())):
-        if id(child) in mtk_ids or is_sub_container(child):
+        if id(child) in mtk_ids or is_sub_container(child) or is_anchor_helper(child):
             continue
         non_mtk_children.append(child)
 

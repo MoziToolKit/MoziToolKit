@@ -42,6 +42,8 @@ logger = logging.getLogger("MoziToolKit.World.Regions")
 
 PROP_ROLE = "mtk:role"
 PROP_REGION_COORD = "mtk:region_coord"
+PROP_ANCHOR_HELPER = "mtk:is_anchor_helper"
+PROP_ANCHOR_TARGET = "mtk:anchor_target"
 ROLE_MESH_GROUP = "MESH_GROUP"
 ROLE_CLOUD_GROUP = "CLOUD_GROUP"
 
@@ -74,8 +76,22 @@ def is_sub_container(obj: Optional[Any]) -> bool:
     return _safe_get(obj, PROP_ROLE) in (ROLE_MESH_GROUP, ROLE_CLOUD_GROUP)
 
 
+def is_anchor_helper(obj: Optional[Any]) -> bool:
+    """Returns True if `obj` is a temporary World Anchor Helper Empty."""
+    if obj is None or getattr(obj, "type", "") != "EMPTY":
+        return False
+    val = _safe_get(obj, PROP_ANCHOR_HELPER)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        return val.strip().lower() in {"1", "true", "yes", "on"}
+    return False
+
+
 def resolve_root_from_object(obj: Optional[Any]) -> Optional[Any]:
-    """Walks up from any child mesh, point cloud, or MESH_GROUP/CLOUD_GROUP sub-container
+    """Walks up from any child mesh, point cloud, sub-container, or anchor helper Empty
     to the owning Root Container Empty.
 
     Returns the Root Container Empty if found, or `obj` itself when `obj` is already a
@@ -86,8 +102,13 @@ def resolve_root_from_object(obj: Optional[Any]) -> Optional[Any]:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         if getattr(cur, "type", "") == "EMPTY":
-            if is_sub_container(cur):
-                cur = getattr(cur, "parent", None)
+            if is_sub_container(cur) or is_anchor_helper(cur):
+                parent = getattr(cur, "parent", None)
+                if parent is None and is_anchor_helper(cur):
+                    target_name = _safe_get(cur, PROP_ANCHOR_TARGET)
+                    if isinstance(target_name, str) and target_name and hasattr(bpy, "data"):
+                        parent = bpy.data.objects.get(target_name)
+                cur = parent
                 continue
             return cur
         cur = getattr(cur, "parent", None)
@@ -711,9 +732,12 @@ def try_incremental_region_cloud_rebuild(
 __all__ = [
     "PROP_ROLE",
     "PROP_REGION_COORD",
+    "PROP_ANCHOR_HELPER",
+    "PROP_ANCHOR_TARGET",
     "ROLE_MESH_GROUP",
     "ROLE_CLOUD_GROUP",
     "is_sub_container",
+    "is_anchor_helper",
     "resolve_root_from_object",
     "find_group_empty",
     "iter_world_mesh_children",

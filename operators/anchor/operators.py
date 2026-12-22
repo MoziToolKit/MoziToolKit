@@ -1,5 +1,6 @@
 """
-Blender operators for interactive World Anchor editing and dual-mode "Apply as Center" commit.
+Blender operators for interactive World Anchor editing (via temporary Helper Empty)
+and dual-mode "Apply as Center" commit.
 """
 
 from __future__ import annotations
@@ -12,6 +13,14 @@ from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, StringPro
 
 from ...bridge.meshing_options import blender_local_to_mc, resolve_bounds_bottom_center
 from ...utils.world.hierarchy import resolve_hierarchy
+from .helper import (
+    _sync_guard,
+    apply_anchor_snap_override,
+    cleanup_anchor_edit,
+    spawn_anchor_helper,
+    sync_helper_from_preview,
+    sync_preview_from_helper,
+)
 from .properties import (
     _tag_view3d_redraw,
     get_anchor_edit_state,
@@ -35,11 +44,14 @@ def _resolve_target_root(context: bpy.types.Context, explicit_name: str = "") ->
 
 
 class MOZI_OT_anchor_begin_edit(bpy.types.Operator):
-    """Enter 3D Viewport Anchor Edit mode for the active MoziToolKit container"""
+    """Enter World Anchor Edit mode by spawning and selecting a temporary Anchor Helper Empty"""
 
     bl_idname = "mozi.anchor_begin_edit"
     bl_label = "Edit World Anchor"
-    bl_description = "Show the interactive 3D Viewport Anchor Gizmo to reposition this container's Minecraft world anchor"
+    bl_description = (
+        "Spawn a temporary Anchor Helper Empty so you can move the container's Minecraft world "
+        "anchor using native Blender controls (G, Move Gizmo, Snap)"
+    )
     bl_options = {"REGISTER"}
 
     target_container: StringProperty(default="")  # type: ignore
@@ -55,10 +67,27 @@ class MOZI_OT_anchor_begin_edit(bpy.types.Operator):
             self.report({"WARNING"}, "Select a MoziToolKit world container first.")
             return {"CANCELLED"}
 
+        # Clean up any active edit session before spawning a new helper
+        if state.is_editing or state.helper_object:
+            cleanup_anchor_edit(context=context, restore_selection=False)
+
+        prev_active = getattr(context, "active_object", None)
         curr_anchor = resolve_effective_container_anchor(root_obj)
-        state.target_container = root_obj.name
-        state.preview_anchor_mc = curr_anchor
-        state.is_editing = True
+
+        with _sync_guard():
+            state.prev_active_object = prev_active.name if prev_active is not None else root_obj.name
+            state.target_container = root_obj.name
+            state.preview_anchor_mc = curr_anchor
+
+            # Snapshot and optionally override Blender's viewport snap settings
+            if not state.keep_user_snap:
+                apply_anchor_snap_override(context.scene, state)
+
+            # Spawn and select temporary helper Empty under the container before activating edit state
+            helper = spawn_anchor_helper(context, root_obj, curr_anchor)
+            state.helper_object = helper.name
+            state.is_editing = True
+
         _tag_view3d_redraw(context)
         self.report(
             {"INFO"},
@@ -68,28 +97,24 @@ class MOZI_OT_anchor_begin_edit(bpy.types.Operator):
 
 
 class MOZI_OT_anchor_cancel_edit(bpy.types.Operator):
-    """Cancel 3D Viewport Anchor Edit mode and discard temporary preview"""
+    """Cancel World Anchor Edit mode, remove the temporary helper Empty, and restore snap settings"""
 
     bl_idname = "mozi.anchor_cancel_edit"
     bl_label = "Cancel Anchor Edit"
-    bl_description = "Exit Anchor Edit mode without modifying the container"
+    bl_description = "Exit Anchor Edit mode without modifying the container and restore user snap settings"
     bl_options = {"REGISTER"}
 
     def execute(self, context):
-        state = get_anchor_edit_state(context)
-        if state is not None:
-            state.is_editing = False
-            state.target_container = ""
-        _tag_view3d_redraw(context)
+        cleanup_anchor_edit(context=context, restore_selection=True)
         return {"FINISHED"}
 
 
 class MOZI_OT_anchor_snap_preset(bpy.types.Operator):
-    """Snap the temporary preview anchor to Bottom Center, MC World Origin, or Blender 3D Cursor"""
+    """Snap the temporary preview anchor & helper Empty to Bottom Center, MC Origin, or 3D Cursor"""
 
     bl_idname = "mozi.anchor_snap_preset"
     bl_label = "Snap Anchor Preset"
-    bl_description = "Move the temporary preview anchor to a preset Minecraft world position"
+    bl_description = "Move the temporary anchor helper to a preset Minecraft world position"
     bl_options = {"REGISTER"}
 
     preset: EnumProperty(  # type: ignore
@@ -126,6 +151,7 @@ class MOZI_OT_anchor_snap_preset(bpy.types.Operator):
             locked = resolve_effective_container_anchor(root_obj)
             state.preview_anchor_mc = blender_local_to_mc((local_pt.x, local_pt.y, local_pt.z), locked)
 
+        sync_helper_from_preview(context)
         _tag_view3d_redraw(context)
         return {"FINISHED"}
 
@@ -175,9 +201,17 @@ class MOZI_OT_anchor_apply(bpy.types.Operator):
             self.report({"WARNING"}, "No target MoziToolKit container found.")
             return {"CANCELLED"}
 
+        editing_this = bool(
+            state is not None
+            and state.is_editing
+            and state.target_container == root_obj.name
+        )
+
         if self.use_explicit_anchor:
             new_mc = (float(self.anchor_mc[0]), float(self.anchor_mc[1]), float(self.anchor_mc[2]))
-        elif state is not None and state.is_editing and state.target_container == root_obj.name:
+        elif editing_this:
+            # Flush any direct helper Empty translation into preview_anchor_mc before reading
+            sync_preview_from_helper(context.scene, snap_helper_location=False)
             new_mc = (
                 float(state.preview_anchor_mc[0]),
                 float(state.preview_anchor_mc[1]),
@@ -193,6 +227,10 @@ class MOZI_OT_anchor_apply(bpy.types.Operator):
         else:
             compensate = bool(self.compensate_in_place)
 
+        # Clean up temporary helper Empty & restore user snap settings BEFORE shifting container
+        if editing_this:
+            cleanup_anchor_edit(context=context, restore_selection=True)
+
         res = apply_anchor_as_center(
             root_obj,
             new_mc,
@@ -200,9 +238,6 @@ class MOZI_OT_anchor_apply(bpy.types.Operator):
             context=context,
         )
 
-        if state is not None and state.target_container == root_obj.name:
-            state.is_editing = False
-            state.target_container = ""
         _tag_view3d_redraw(context)
 
         na = res["new_anchor"]

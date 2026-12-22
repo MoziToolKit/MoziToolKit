@@ -1,19 +1,18 @@
 """
 Real-Blender tests for the World Coordinate Anchor system (`mtk:anchor_world`),
-3-mode creation origin resolution, interactive 3D Anchor Gizmo editing state,
-and dual-mode "Apply as Center" recentering (in-place compensation & re-centering).
+3-mode creation origin resolution, temporary Helper Empty workflow (transform locks,
+hierarchy/panel inheritance, bidirectional sync, lossless Blender Snap backup/restore,
+Keep User Snap toggle, orphan/save_pre safety cleanup), and dual-mode "Apply as Center".
 """
 
 from __future__ import annotations
 
-import math
 import unittest
 
 import bpy
-from mathutils import Euler, Matrix, Vector
+from mathutils import Euler, Vector
 
 from MoziToolKit.bridge.meshing_options import (
-    CONTAINER_ANCHOR_PROP,
     blender_local_to_mc,
     mc_to_blender_local,
     read_container_anchor,
@@ -22,36 +21,67 @@ from MoziToolKit.bridge.meshing_options import (
     write_container_anchor,
 )
 from MoziToolKit.operators.anchor import (
-    MOZI_GGT_world_anchor,
-    MOZI_GT_world_anchor,
     MOZI_OT_anchor_apply,
     MOZI_OT_anchor_begin_edit,
     MOZI_OT_anchor_cancel_edit,
     MOZI_OT_anchor_snap_preset,
     apply_anchor_as_center,
+    cleanup_anchor_edit,
+    collect_mtk_and_external_children,
     get_anchor_edit_state,
+    get_anchor_helper,
+    is_overlay_registered,
     register as register_anchor,
+    remove_all_anchor_helpers,
     snap_mc_anchor,
+    sync_preview_from_helper,
 )
-from MoziToolKit.utils.world.regions import PROP_ROLE, ROLE_MESH_GROUP
+from MoziToolKit.operators.anchor.helper import _on_depsgraph_update, _on_save_pre
+from MoziToolKit.ui.panel_meshing import (
+    MOZI_PT_container_meshing_options_data,
+    MOZI_PT_object_meshing_options,
+    MOZI_PT_view3d_meshing_options,
+    register as register_meshing_panels,
+)
+from MoziToolKit.utils.world.hierarchy import is_mtk_container, resolve_hierarchy
+from MoziToolKit.utils.world.regions import PROP_ROLE, ROLE_MESH_GROUP, is_anchor_helper
 
 
 class TestWorldAnchorAndGizmo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         register_anchor()
+        register_meshing_panels()
 
     def setUp(self):
         self._created_objects = []
         self._created_meshes = []
         self._created_lights = []
         self._created_cameras = []
+        ts = bpy.context.scene.tool_settings
+        self._orig_snap = (
+            bool(ts.use_snap),
+            set(ts.snap_elements),
+            str(ts.snap_target),
+            bool(ts.use_snap_translate),
+            bool(ts.use_snap_grid_absolute),
+        )
 
     def tearDown(self):
+        cleanup_anchor_edit(context=bpy.context, restore_selection=False)
+        remove_all_anchor_helpers()
         state = get_anchor_edit_state(bpy.context)
         if state is not None:
-            state.is_editing = False
-            state.target_container = ""
+            state.keep_user_snap = False
+            state.snap_step = "1.0"
+            state.show_overlay = True
+            state.compensate_in_place = True
+
+        ts = bpy.context.scene.tool_settings
+        ts.use_snap, ts.snap_elements, ts.snap_target, ts.use_snap_translate, ts.use_snap_grid_absolute = (
+            self._orig_snap
+        )
+
         for obj in reversed(self._created_objects):
             if obj and obj.name in bpy.data.objects:
                 bpy.data.objects.remove(obj, do_unlink=True)
@@ -167,7 +197,6 @@ class TestWorldAnchorAndGizmo(unittest.TestCase):
     def test_apply_anchor_compensate_in_place_preserves_world_positions_and_children(self):
         root, mesh_obj, cloud_obj, light_obj, cam_obj = self._build_test_container(initial_anchor=(10.0, 64.0, 20.0))
 
-        # Snapshot exact world-space positions of every MTK vertex, cloud point, and non-MTK child BEFORE
         mesh_world_before = [mesh_obj.matrix_world @ v.co.copy() for v in mesh_obj.data.vertices]
         cloud_world_before = [cloud_obj.matrix_world @ v.co.copy() for v in cloud_obj.data.vertices]
         light_world_before = light_obj.matrix_world.copy()
@@ -184,10 +213,8 @@ class TestWorldAnchorAndGizmo(unittest.TestCase):
         self.assertEqual(report["shifted_clouds"], 1)
         self.assertEqual(report["compensated_children"], 2)
 
-        # 1. Container root moved to the new anchor in world space
         self.assertLess((root.matrix_world.translation - expected_root_world).length, 1e-4)
 
-        # 2. Every MTK mesh vertex & point cloud vertex stays visually stationary in world space
         for i, v in enumerate(mesh_obj.data.vertices):
             after = mesh_obj.matrix_world @ v.co
             self.assertLess((after - mesh_world_before[i]).length, 1e-4, f"Mesh vertex {i} drifted")
@@ -195,7 +222,6 @@ class TestWorldAnchorAndGizmo(unittest.TestCase):
             after = cloud_obj.matrix_world @ v.co
             self.assertLess((after - cloud_world_before[i]).length, 1e-4, f"Cloud point {i} drifted")
 
-        # 3. Non-MTK children stay bit-exact in world space AND keep their local matrix_basis (keyframes)
         for col_a, col_b in zip(light_obj.matrix_world, light_world_before):
             self.assertLess((Vector(col_a) - Vector(col_b)).length, 1e-4)
         for col_a, col_b in zip(light_obj.matrix_basis, light_basis_before):
@@ -205,7 +231,6 @@ class TestWorldAnchorAndGizmo(unittest.TestCase):
         for col_a, col_b in zip(cam_obj.matrix_basis, cam_basis_before):
             self.assertLess((Vector(col_a) - Vector(col_b)).length, 1e-5)
 
-        # 4. mtk:anchor_world persisted across root, mesh, and cloud
         self.assertEqual(read_container_anchor(root), new_anchor)
         self.assertEqual(read_container_anchor(mesh_obj), new_anchor)
         self.assertEqual(read_container_anchor(cloud_obj), new_anchor)
@@ -220,51 +245,174 @@ class TestWorldAnchorAndGizmo(unittest.TestCase):
         self.assertTrue(report["changed"])
         self.assertEqual(report["compensated_children"], 0)
 
-        # Root world matrix stays completely unchanged
         for col_a, col_b in zip(root.matrix_world, root_world_before):
             self.assertLess((Vector(col_a) - Vector(col_b)).length, 1e-5)
 
-        # Mesh vertices shifted by -delta_local so new anchor is now local (0, 0, 0)
         expected_v0 = v0_local_before - Vector((3.0, 1.0, 2.0))
         self.assertLess((mesh_obj.data.vertices[0].co - expected_v0).length, 1e-5)
         self.assertEqual(read_container_anchor(root), new_anchor)
 
-    def test_gizmo_edit_workflow_and_presets_operators(self):
+    def test_helper_empty_lifecycle_hierarchy_and_bidirectional_sync(self):
         root, _mesh_obj, _cloud_obj, _light_obj, _cam_obj = self._build_test_container(initial_anchor=(10.0, 64.0, 20.0))
         bpy.context.view_layer.objects.active = root
+        self.assertTrue(is_overlay_registered())
 
-        # GizmoGroup & Gizmo registered cleanly
-        self.assertTrue(getattr(MOZI_GT_world_anchor, "bl_rna", None) is not None)
-        self.assertTrue(getattr(MOZI_GGT_world_anchor, "bl_rna", None) is not None)
-
-        # Begin Edit
+        # Begin Edit spawns & selects the temporary Helper Empty
         ret = bpy.ops.mozi.anchor_begin_edit(target_container=root.name)
         self.assertEqual(ret, {"FINISHED"})
         state = get_anchor_edit_state(bpy.context)
         self.assertTrue(state.is_editing)
         self.assertEqual(state.target_container, root.name)
         self.assertEqual(tuple(round(v, 3) for v in state.preview_anchor_mc), (10.0, 64.0, 20.0))
-        self.assertTrue(MOZI_GGT_world_anchor.poll(bpy.context))
 
-        # Snap presets
+        helper = get_anchor_helper(bpy.context)
+        self.assertIsNotNone(helper)
+        self.assertEqual(helper.type, "EMPTY")
+        self.assertEqual(helper.empty_display_type, "SPHERE")
+        self.assertTrue(helper.show_in_front)
+        self.assertTrue(helper.hide_render)
+        self.assertEqual(tuple(helper.lock_rotation), (True, True, True))
+        self.assertEqual(tuple(helper.lock_scale), (True, True, True))
+        self.assertIs(helper.parent, root)
+        self.assertTrue(is_anchor_helper(helper))
+        self.assertFalse(is_mtk_container(helper))
+        self.assertIs(bpy.context.view_layer.objects.active, helper)
+
+        # Hierarchy inheritance: selecting Helper Empty keeps Sidebar & Properties panels visible
+        hctx = resolve_hierarchy(bpy.context)
+        self.assertTrue(hctx.is_mtk)
+        self.assertTrue(hctx.is_anchor_helper)
+        self.assertFalse(hctx.is_container)
+        self.assertIs(hctx.root, root)
+        self.assertTrue(MOZI_PT_view3d_meshing_options.poll(bpy.context))
+        self.assertTrue(MOZI_PT_object_meshing_options.poll(bpy.context))
+        self.assertTrue(MOZI_PT_container_meshing_options_data.poll(bpy.context))
+
+        # Helper Empty is excluded from non-MTK external user children
+        _, _, non_mtk = collect_mtk_and_external_children(root)
+        self.assertNotIn(helper, non_mtk)
+        self.assertEqual(len(non_mtk), 2)
+
+        # Panel / Preset -> Helper Empty sync
         bpy.ops.mozi.anchor_snap_preset(preset="WORLD_ORIGIN")
         self.assertEqual(tuple(state.preview_anchor_mc), (0.0, 0.0, 0.0))
+        expected_wo_local = Vector(mc_to_blender_local((0.0, 0.0, 0.0), (10.0, 64.0, 20.0)))
+        self.assertLess((helper.location - expected_wo_local).length, 1e-4)
 
         bpy.ops.mozi.anchor_snap_preset(preset="BOTTOM_CENTER")
         self.assertEqual(tuple(round(v, 3) for v in state.preview_anchor_mc), (10.0, 64.0, 20.0))
+        self.assertLess(helper.location.length, 1e-4)
 
-        # Apply edited preview via operator
-        state.preview_anchor_mc = (12.0, 64.0, 22.0)
+        # Helper Empty -> Panel sync (simulating user pressing G and moving Empty)
+        # Local (+2.3, -1.7, +0.4) -> MC (12.3, 64.4, 21.7) -> snapped at 1.0m to (12.0, 64.0, 22.0)
+        state.snap_step = "1.0"
+        state.keep_user_snap = False
+        helper.location = Vector((2.3, -1.7, 0.4))
+        sync_preview_from_helper(bpy.context.scene)
+        self.assertEqual(tuple(state.preview_anchor_mc), (12.0, 64.0, 22.0))
+
+        # Apply commits anchor, deletes Helper Empty, and restores selection back to root
+        helper_name = helper.name
         state.compensate_in_place = True
         ret_apply = bpy.ops.mozi.anchor_apply(target_container=root.name)
         self.assertEqual(ret_apply, {"FINISHED"})
         self.assertFalse(state.is_editing)
+        self.assertNotIn(helper_name, bpy.data.objects)
+        self.assertIs(bpy.context.view_layer.objects.active, root)
         self.assertEqual(read_container_anchor(root), (12.0, 64.0, 22.0))
-        self.assertFalse(MOZI_GGT_world_anchor.poll(bpy.context))
 
-        # Begin + Cancel leaves container anchor untouched
+        # Begin + Cancel deletes Helper Empty and leaves container anchor untouched
         bpy.ops.mozi.anchor_begin_edit(target_container=root.name)
-        state.preview_anchor_mc = (999.0, 0.0, -999.0)
+        helper2 = get_anchor_helper(bpy.context)
+        self.assertIsNotNone(helper2)
+        helper2_name = helper2.name
+        helper2.location = Vector((50.0, 50.0, 50.0))
         bpy.ops.mozi.anchor_cancel_edit()
         self.assertFalse(state.is_editing)
+        self.assertNotIn(helper2_name, bpy.data.objects)
+        self.assertIs(bpy.context.view_layer.objects.active, root)
         self.assertEqual(read_container_anchor(root), (12.0, 64.0, 22.0))
+
+    def test_lossless_snap_backup_restore_and_keep_user_snap_option(self):
+        root, *_ = self._build_test_container(initial_anchor=(10.0, 64.0, 20.0))
+        bpy.context.view_layer.objects.active = root
+
+        # Configure distinctive custom user snap settings before editing
+        ts = bpy.context.scene.tool_settings
+        ts.use_snap = True
+        ts.snap_elements = {"VERTEX", "FACE"}
+        ts.snap_target = "MEDIAN"
+        ts.use_snap_translate = False
+
+        state = get_anchor_edit_state(bpy.context)
+        state.keep_user_snap = False
+        state.snap_step = "1.0"
+
+        # Entering edit mode snapshots user snap & switches to Grid snap
+        bpy.ops.mozi.anchor_begin_edit(target_container=root.name)
+        self.assertTrue(state.has_saved_snap)
+        self.assertTrue(ts.use_snap)
+        self.assertTrue(ts.use_snap_translate)
+        self.assertIn(next(iter(ts.snap_elements)), {"GRID", "INCREMENT"})
+
+        # Toggling Keep User Snap ON mid-edit restores user snap immediately & preserves floats
+        state.keep_user_snap = True
+        self.assertFalse(state.has_saved_snap)
+        self.assertEqual(set(ts.snap_elements), {"VERTEX", "FACE"})
+        self.assertEqual(ts.snap_target, "MEDIAN")
+        self.assertFalse(ts.use_snap_translate)
+
+        helper = get_anchor_helper(bpy.context)
+        helper.location = Vector((1.25, -0.75, 0.375))
+        sync_preview_from_helper(bpy.context.scene)
+        self.assertAlmostEqual(state.preview_anchor_mc[0], 11.25, places=4)
+        self.assertAlmostEqual(state.preview_anchor_mc[1], 64.375, places=4)
+        self.assertAlmostEqual(state.preview_anchor_mc[2], 20.75, places=4)
+
+        # Toggling Keep User Snap OFF re-backups and overrides snap again; Cancel restores losslessly
+        state.keep_user_snap = False
+        self.assertTrue(state.has_saved_snap)
+        self.assertTrue(ts.use_snap_translate)
+
+        bpy.ops.mozi.anchor_cancel_edit()
+        self.assertFalse(state.has_saved_snap)
+        self.assertTrue(ts.use_snap)
+        self.assertEqual(set(ts.snap_elements), {"VERTEX", "FACE"})
+        self.assertEqual(ts.snap_target, "MEDIAN")
+        self.assertFalse(ts.use_snap_translate)
+
+    def test_manual_helper_deletion_and_save_pre_safety_cleanup(self):
+        root, *_ = self._build_test_container(initial_anchor=(10.0, 64.0, 20.0))
+        bpy.context.view_layer.objects.active = root
+
+        ts = bpy.context.scene.tool_settings
+        ts.use_snap = False
+        ts.snap_elements = {"EDGE"}
+
+        state = get_anchor_edit_state(bpy.context)
+        state.keep_user_snap = False
+
+        # 1. Manual deletion of the helper Empty auto-exits edit mode & restores user snap
+        bpy.ops.mozi.anchor_begin_edit(target_container=root.name)
+        helper = get_anchor_helper(bpy.context)
+        self.assertIsNotNone(helper)
+        self.assertTrue(ts.use_snap)
+        bpy.data.objects.remove(helper, do_unlink=True)
+
+        _on_depsgraph_update(bpy.context.scene)
+        self.assertFalse(state.is_editing)
+        self.assertFalse(ts.use_snap)
+        self.assertEqual(set(ts.snap_elements), {"EDGE"})
+
+        # 2. save_pre cleans up active helper Empty & restores user snap before saving .blend
+        bpy.ops.mozi.anchor_begin_edit(target_container=root.name)
+        helper2 = get_anchor_helper(bpy.context)
+        self.assertIsNotNone(helper2)
+        helper2_name = helper2.name
+        self.assertTrue(ts.use_snap)
+
+        _on_save_pre()
+        self.assertFalse(state.is_editing)
+        self.assertNotIn(helper2_name, bpy.data.objects)
+        self.assertFalse(ts.use_snap)
+        self.assertEqual(set(ts.snap_elements), {"EDGE"})

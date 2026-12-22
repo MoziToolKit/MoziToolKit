@@ -42,9 +42,9 @@ def is_yefira_root_object(obj: Optional[Any]) -> bool:
     """Identify whether a Blender object is a root Yefira live sync Empty container."""
     if not obj:
         return False
-    from .regions import is_sub_container
+    from .regions import is_anchor_helper, is_sub_container
 
-    if is_sub_container(obj):
+    if is_sub_container(obj) or is_anchor_helper(obj):
         return False
     if safe_get_custom_prop(obj, "mtk:is_voxel_cloud") or safe_get_custom_prop(obj, "mtk_is_voxel_cloud"):
         return False

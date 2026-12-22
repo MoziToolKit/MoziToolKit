@@ -40,7 +40,7 @@ def test_region_hierarchy_sync_resolution_and_cloud_merge(monkeypatch):
     storage = mtk.VoxelStorage()
     storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
     storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
-    cfg = mtk.MesherConfig(origin_centered=False)
+    cfg = mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0))
     world = mtk.VoxelWorld.from_storage(storage, config=cfg)
     assert world.rebuild_sections_only() == 2
 
@@ -118,7 +118,7 @@ def test_incremental_region_delta_and_dirty_cloud_rebuild(monkeypatch):
     storage = mtk.VoxelStorage()
     storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
     storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
-    cfg = mtk.MesherConfig(origin_centered=False)
+    cfg = mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0))
     world = mtk.VoxelWorld.from_storage(storage, config=cfg)
     world.rebuild_sections_only()
 
@@ -174,7 +174,7 @@ def test_ssot_assembler_region_stream_end_to_end(monkeypatch):
     storage = mtk.VoxelStorage()
     storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
     storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
-    cfg = mtk.MesherConfig(origin_centered=False)
+    cfg = mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0))
     world = mtk.VoxelWorld.from_storage(storage, config=cfg)
     world.rebuild_sections_only()
 
@@ -187,7 +187,7 @@ def test_ssot_assembler_region_stream_end_to_end(monkeypatch):
         region_chunks=4,
         stream_regions=False,
         sync_point_cloud=True,
-        origin_centered=False,
+        origin_anchor=(0.0, 0.0, 0.0),
         reuse_existing=False,
     )
     res = assemble_voxel_world(req)
@@ -244,7 +244,7 @@ def test_save_and_sync_multi_layer_container_ssot(monkeypatch):
     storage = mtk.VoxelStorage()
     storage.set_block(0, 0, 0, "minecraft:stone")
     storage.set_block(64, 0, 0, "minecraft:dirt")
-    world = mtk.VoxelWorld.from_storage(storage, config=mtk.MesherConfig(origin_centered=False))
+    world = mtk.VoxelWorld.from_storage(storage, config=mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0)))
     world.rebuild_sections_only()
 
     save_root = _make_root("Save_MultiLayerTest")
@@ -325,7 +325,7 @@ def test_point_cloud_ssot_region_mapping_and_visibility(monkeypatch):
     storage = mtk.VoxelStorage()
     storage.set_block(0, 0, 0, "minecraft:stone")   # region (0, 0)
     storage.set_block(64, 0, 0, "minecraft:dirt")   # region (1, 0)
-    world = mtk.VoxelWorld.from_storage(storage, config=mtk.MesherConfig(origin_centered=False))
+    world = mtk.VoxelWorld.from_storage(storage, config=mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0)))
     world.rebuild_sections_only()
 
     root = _make_root("TestPointCloudSSOT")
@@ -378,7 +378,7 @@ def test_live_sync_pump_prunes_out_of_selection_regions_and_clouds(monkeypatch):
         s = mtk.VoxelStorage()
         for x, y, z, b in blocks:
             s.set_block(x, y, z, b)
-        w = mtk.VoxelWorld.from_storage(s, config=mtk.MesherConfig(origin_centered=False))
+        w = mtk.VoxelWorld.from_storage(s, config=mtk.MesherConfig(origin_anchor=(0.0, 0.0, 0.0)))
         w.rebuild_sections_only()
         return s, w
 
@@ -670,7 +670,7 @@ def test_incremental_region_rebuild_bails_on_config_mismatch_and_rebalances_cros
     storage = libmtk_py.VoxelStorage()
     storage.set_block(15, 0, 0, "minecraft:stone")  # region (0, 0) with rc=1
     storage.set_block(16, 0, 0, "minecraft:dirt")   # region (1, 0) with rc=1
-    cfg = libmtk_py.MesherConfig(coordinate_system="z_up", origin_centered=False, enable_ao=True)
+    cfg = libmtk_py.MesherConfig(coordinate_system="z_up", origin_anchor=(0.0, 0.0, 0.0), enable_ao=True)
     world = libmtk_py.VoxelWorld.from_storage(storage, config=cfg)
     world.rebuild_sections_only()
 
@@ -691,7 +691,7 @@ def test_incremental_region_rebuild_bails_on_config_mismatch_and_rebalances_cros
         # 1. Config mismatch (enable_ao=False vs True) MUST bail out (return None)
         mismatched_cfg = libmtk_py.MesherConfig(
             coordinate_system="z_up",
-            origin_centered=False,
+            origin_anchor=(0.0, 0.0, 0.0),
             enable_ao=False,
         )
         res_mismatch = try_incremental_region_cloud_rebuild(

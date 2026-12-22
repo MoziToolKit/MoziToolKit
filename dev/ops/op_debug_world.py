@@ -41,10 +41,14 @@ class MOZI_OT_dev_load_debug_world(bpy.types.Operator):
         default="manifold",
     )
 
-    origin_centered: bpy.props.BoolProperty(
-        name="Center Origin",
-        description="Center mesh bounds around world origin (0, 0, 0)",
-        default=True,
+    origin_mode: bpy.props.EnumProperty(
+        name="Origin Mode",
+        description="Origin anchor mode for the generated debug world",
+        items=[
+            ("bottom_center", "Bottom Center (Default)", "Anchor debug world at its bounds bottom-center"),
+            ("world_origin", "Minecraft World Origin", "Anchor debug world at Minecraft world origin [0, 0, 0]"),
+        ],
+        default="bottom_center",
     )
 
     run_async: bpy.props.BoolProperty(
@@ -113,6 +117,8 @@ class MOZI_OT_dev_load_debug_world(bpy.types.Operator):
             self.report({"ERROR"}, "libmtk_py debug world capability is unavailable")
             return {"CANCELLED"}
 
+        debug_anchor = (0.0, 0.0, 0.0) if self.origin_mode == "world_origin" else None
+
         # Synchronous fallback for CLI / tests when run_async is explicitly False
         if not self.run_async:
             try:
@@ -124,7 +130,7 @@ class MOZI_OT_dev_load_debug_world(bpy.types.Operator):
                     enable_ao=self.enable_ao,
                     mesh_fluids=self.mesh_fluids,
                     weld_mode=self.weld_mode,
-                    origin_centered=self.origin_centered,
+                    origin_anchor=debug_anchor,
                 )
                 poly_count = stats.get("polygon_count", stats.get("quad_count", 0))
                 mat_count = stats.get("materials_count", len(obj.data.materials) if obj and obj.data else 0)
@@ -149,7 +155,7 @@ class MOZI_OT_dev_load_debug_world(bpy.types.Operator):
                 "enable_ao": self.enable_ao,
                 "mesh_fluids": self.mesh_fluids,
                 "weld_mode": self.weld_mode,
-                "origin_centered": self.origin_centered,
+                "origin_anchor": debug_anchor,
             },
         )
 
@@ -169,7 +175,7 @@ class MOZI_OT_dev_load_debug_world(bpy.types.Operator):
                 context=context,
                 name="MTK_Debug_World",
                 prefs=prefs,
-                origin_centered=self.origin_centered,
+                origin_anchor=debug_anchor,
             )
             poly_count = stats.get("polygon_count", stats.get("quad_count", 0))
             mat_count = stats.get("materials_count", len(obj.data.materials) if obj and obj.data else 0)

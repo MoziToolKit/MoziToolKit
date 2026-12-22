@@ -182,6 +182,15 @@ class MOZI_OT_export_scene(bpy.types.Operator, ExportHelper):
         # Frontend UI hides CTM option; scene export canonically includes CTM rules and sub-tiles.
         enable_ctm = True
 
+        from ...bridge.meshing_options import read_container_anchor
+
+        root_obj = _resolve_export_root(active, cloud_obj)
+        export_anchor = (
+            read_container_anchor(root_obj)
+            or read_container_anchor(active)
+            or read_container_anchor(cloud_obj)
+        )
+
         try:
             meta = export_scene_package(
                 output_path=self.filepath,
@@ -191,6 +200,7 @@ class MOZI_OT_export_scene(bpy.types.Operator, ExportHelper):
                 dynamic_entity_atlases=dyn_entities,
                 dynamic_entity_slots=dyn_slots,
                 enable_ctm=enable_ctm,
+                origin_anchor=export_anchor,
             )
             v_count = meta.get("voxel_count", 0)
             e_count = meta.get("unique_entities_count", 0)

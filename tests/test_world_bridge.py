@@ -48,7 +48,7 @@ class TestWorldBridgePipeline:
             enable_ao=True,
             mesh_fluids=True,
             weld_mode="manifold",
-            origin_centered=True,
+            origin_anchor=None,
         )
 
         assert mesh_data is not None

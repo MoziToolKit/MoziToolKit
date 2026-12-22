@@ -243,11 +243,23 @@ def collect_world_save_targets(world_dir: Path) -> list[Dict[str, Any]]:
                 or getattr(meshing_props, "is_dirty", False)
             ):
                 meshing_props = None
+            from ...bridge.meshing_options import read_container_anchor
+
             resolved_opts = resolve_meshing_options(props=meshing_props, obj=obj, prefs=prefs)
             selector_opts = dict(resolved_opts)
             selector_opts["region_chunks"] = parse_region_chunks(
                 resolved_opts.get("region_chunks", "4"), default=4
             )
+            locked_anchor = read_container_anchor(obj)
+            if locked_anchor is not None:
+                selector_opts["origin_mode"] = "manual"
+                selector_opts["origin_anchor"] = [
+                    float(locked_anchor[0]),
+                    float(locked_anchor[1]),
+                    float(locked_anchor[2]),
+                ]
+            elif isinstance(selector_opts.get("origin_anchor"), tuple):
+                selector_opts["origin_anchor"] = list(selector_opts["origin_anchor"])
 
             targets.append(
                 {

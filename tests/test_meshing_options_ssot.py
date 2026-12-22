@@ -79,7 +79,10 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
         ms_dict = ms.to_dict()
         for key, default in MESHING_OPTION_DEFAULTS.items():
             self.assertIn(key, ms_dict)
-            self.assertEqual(ms_dict[key], default)
+            if isinstance(default, tuple):
+                self.assertEqual(tuple(ms_dict[key]), default)
+            else:
+                self.assertEqual(ms_dict[key], default)
 
     def test_material_settings_roundtrip_all_meshing_defaults(self):
         custom = MaterialSettings.from_dict(
@@ -87,7 +90,8 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
                 "enable_ao": False,
                 "mesh_fluids": False,
                 "weld_mode": "per_vertex",
-                "origin_centered": False,
+                "origin_mode": "manual",
+                "origin_anchor": [12.5, 64.0, -8.0],
                 "enable_ctm": False,
                 "enable_animated_textures": False,
                 "smooth_biome_blend": False,
@@ -99,7 +103,8 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
         self.assertFalse(dumped["enable_ao"])
         self.assertFalse(dumped["mesh_fluids"])
         self.assertEqual(dumped["weld_mode"], "per_vertex")
-        self.assertFalse(dumped["origin_centered"])
+        self.assertEqual(dumped["origin_mode"], "manual")
+        self.assertEqual(dumped["origin_anchor"], [12.5, 64.0, -8.0])
         self.assertFalse(dumped["enable_ctm"])
         self.assertFalse(dumped["enable_animated_textures"])
         self.assertFalse(dumped["smooth_biome_blend"])
@@ -111,7 +116,8 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
             enable_ao=False,
             mesh_fluids=False,
             weld_mode="none",
-            origin_centered=False,
+            origin_mode="world_origin",
+            origin_anchor=(0.0, 0.0, 0.0),
             enable_ctm=False,
             enable_animated_textures=False,
             smooth_biome_blend=False,
@@ -140,7 +146,7 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
         props.enable_ao = False
         props.mesh_fluids = False
         props.weld_mode = "per_vertex"
-        props.origin_centered = False
+        props.origin_mode = "world_origin"
         props.enable_ctm = False
         props.enable_animated_textures = False
         props.smooth_biome_blend = False
@@ -166,7 +172,8 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
             enable_ao=True,
             mesh_fluids=True,
             weld_mode="per_vertex",
-            origin_centered=True,
+            origin_mode="bottom_center",
+            origin_anchor=(0.0, 0.0, 0.0),
             enable_ctm=True,
             enable_animated_textures=True,
             smooth_biome_blend=False,
@@ -208,7 +215,7 @@ class TestMeshingOptionsSSOT(unittest.TestCase):
             smooth_biome_blend=False,
             prefs=None,
             weld_mode="per_vertex",
-            origin_centered=False,
+            origin_anchor=(0.0, 0.0, 0.0),
             enable_ctm=False,
             enable_greedy_meshing=True,
         )

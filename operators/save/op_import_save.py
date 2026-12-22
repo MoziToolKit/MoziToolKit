@@ -493,6 +493,14 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
         region_chunks_prop = getattr(self, "region_chunks", "4")
         rc = parse_region_chunks(region_chunks_prop, default=0)
 
+        from ...bridge.meshing_options import resolve_origin_anchor_for_bounds
+
+        resolved_anchor = resolve_origin_anchor_for_bounds(
+            getattr(self, "origin_mode", "bottom_center"),
+            getattr(self, "origin_anchor", (0.0, 0.0, 0.0)),
+            bounds=(min_c, max_c),
+        )
+
         # Synchronous fallback for CLI / tests when run_async is explicitly False
         if not self.run_async:
             task_token = None
@@ -517,7 +525,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                         enable_ao=self.enable_ao,
                         mesh_fluids=self.mesh_fluids,
                         weld_mode=self.weld_mode,
-                        origin_centered=self.origin_centered,
+                        origin_anchor=resolved_anchor,
                         enable_ctm=self.enable_ctm,
                         enable_animated_textures=self.enable_animated_textures,
                         smooth_biome_blend=self.smooth_biome_blend,
@@ -562,7 +570,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             "enable_ao": self.enable_ao,
             "mesh_fluids": self.mesh_fluids,
             "weld_mode": self.weld_mode,
-            "origin_centered": self.origin_centered,
+            "origin_anchor": resolved_anchor,
             "enable_ctm": self.enable_ctm,
             "enable_animated_textures": self.enable_animated_textures,
             "smooth_biome_blend": getattr(self, "smooth_biome_blend", True),
@@ -636,7 +644,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                     max_block=max_c,
                     context=context,
                     prefs=prefs,
-                    origin_centered=self.origin_centered,
+                    origin_anchor=resolved_anchor,
                     enable_ao=self.enable_ao,
                     mesh_fluids=self.mesh_fluids,
                     weld_mode=self.weld_mode,
@@ -674,7 +682,7 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
                 max_block=max_c,
                 context=context,
                 prefs=prefs,
-                origin_centered=self.origin_centered,
+                origin_anchor=resolved_anchor,
                 enable_ao=self.enable_ao,
                 mesh_fluids=self.mesh_fluids,
                 weld_mode=self.weld_mode,

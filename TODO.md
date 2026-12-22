@@ -9,7 +9,7 @@
 | 版本 | 阶段定位 | 核心主题与边界 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **v2.0 基础发版** | **核心基石** | **核心世界资产与材质渲染基石 (Production Release)**<br>世界存档导入、Live Sync 实时同步、小三样核心工具、Biome 3D 染色、CTM 规则与静态/动态双图集端到端闭环。 | ✅ **完成交付 (2026-10-18)** |
-| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 存档选区器、版本化 Wheel 隔离与高级实体打通**<br>完成 B0–B7 架构清理与 PBR 预解码；接入原生 3D 存档选区器 (`libmtk_selector`) 与每容器网格设置；实现原生引擎生命周期状态机与 Windows 无锁轮子更新；打通铜像、艺术画、物品展示框、填充地图与多层旗帜端到端渲染。 | 🚧 **公测收口中（下一项：世界坐标锚点）** |
+| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 存档选区器、世界坐标锚点与 3D 视口 Gizmo、版本化 Wheel 隔离与高级实体打通**<br>完成 B0–B7 架构清理与 PBR 预解码；接入原生 3D 存档选区器 (`libmtk_selector`) 与每容器网格设置；落地世界坐标锚点 (`mtk:anchor_world`)、3D 视口交互式 Gizmo 与「应用为中心」双模式提交；实现原生引擎生命周期状态机与 Windows 无锁轮子更新；打通铜像、艺术画、物品展示框、填充地图与多层旗帜端到端渲染。 | 🚧 **公测收口中** |
 | **v2.1** | **次级大版本** | **Mine-imator 深度集成、通用动作重定向与剩余实体 (Animation Ecosystem)**<br>以 Mine-imator 2.0 官方源码为底座，重构 `mi2bl`；构建**临时参考骨骼 + 通用动作重定向引擎**（直通 Rig2 / Ice Cube / BPS / Thomas）；补齐告示牌文字、盔甲架与铰链分体装配（铜像/悬挂实体/旗帜/场景交换包已提前交付）。 | 📋 **部分提前完成，持续推进** |
 | **v2.2** | **高级生产力** | **从资产到代码：通用面部绑定系统与全能创作套件 (Universal Rigging & Tools)**<br>将 Blend shapes 映射解耦为通用代码规范（支持 Rig2 / Ice Cube / BPS / Thomas 等人模）；Rust 后端处理网络与滤波；交互式 2D 俯视微缩地图选区器；建筑蓝图 (`.litematic` / `.schematic`) 导入；GeckoLib 双向动画协同。 | 📋 **规划排期中** |
 | **v2.3+** | **万能工作流** | **创作者全能生态 (Universal Creator Suite)**<br>角色皮肤 3D 立体挤出与预设 Rig 库、Mine-imator HLSL 渲染特性 1:1 复刻、原版环境日夜天空盒与渲染预设。 | 🔮 **远景规划** |
@@ -72,25 +72,25 @@
 
 ---
 
-## 🎯 当前高优任务 (Next Up — 世界坐标锚点与 3D 视口 Gizmo / P0)
+## 🎯 世界坐标锚点与 3D 视口 Gizmo (✅ 全部完成)
 
 > **目标**：以锁定在 Minecraft 世界坐标系下的「世界坐标锚点 (`mtk:anchor_world`)」统一取代旧 `origin_centered` 机制，同时覆盖 **Live Sync**、**存档导入/刷新**、**`.mtkscene` 导入**与 **3D 选区器**，确保后续任意扩缩选区时已有建筑在 Blender 中绝对不漂移。
 
 ### 1. 创建期原点 3 选 1 与容器持久化
-- [ ] 存档导入面板、Live Sync、`.mtkscene` 导入、3D 选区器与偏好设置统一提供 3 种创建期原点模式（物理移除旧 `origin_centered` 开关）：
-  - [ ] **底部中心（默认）**：首次创建网格时按当前选区计算底部中心 MC 坐标，并自动冻结写入容器的 `mtk:anchor_world`；
-  - [ ] **手动输入坐标**：直接输入 Minecraft 世界坐标 `[X, Y, Z]` 作为容器锚点；
-  - [ ] **Minecraft 世界原点**：等价 `mtk:anchor_world = [0, 0, 0]`；
-- [ ] 容器根物体、子网格与点云统一持久化 `mtk:anchor_world`，Live Sync 选区变更与存档「刷新模型」默认沿用已锁定锚点。
+- [x] 存档导入面板、Live Sync、`.mtkscene` 导入、3D 选区器与偏好设置统一提供 3 种创建期原点模式（物理移除旧 `origin_centered` 开关）：
+  - [x] **底部中心（默认）**：首次创建网格时按当前选区计算底部中心 MC 坐标，并自动冻结写入容器的 `mtk:anchor_world`；
+  - [x] **手动输入坐标**：直接输入 Minecraft 世界坐标 `[X, Y, Z]` 作为容器锚点；
+  - [x] **Minecraft 世界原点**：等价 `mtk:anchor_world = [0, 0, 0]`；
+- [x] 容器根物体、子网格与点云统一持久化 `mtk:anchor_world`，Live Sync 选区变更与存档「刷新模型」默认沿用已锁定锚点。
 
 ### 2. Blender 3D 视口交互式锚点 Gizmo (`bpy.types.Gizmo` + `GizmoGroup` + `gpu`)
-- [ ] 基于原生 `bpy.types.GizmoGroup`（`{'3D', 'PERSISTENT'}`）与 `gpu` 模块绘制自定义 3D 锚点，天然隔离鼠标事件优先级，避免与 Blender 3D 视口旋转/选择冲突；
-- [ ] 侧边栏提供「编辑锚点」模式开关与坐标读数面板：点击锚点即可拖动（支持轴向约束与方块网格 `1.0` / `0.5` m 吸附），拖拽过程仅更新临时预览位置，零重算、不卡顿。
+- [x] 基于原生 `bpy.types.GizmoGroup`（`{'3D', 'PERSISTENT'}`）与 `gpu` 模块绘制自定义 3D 锚点，天然隔离鼠标事件优先级，避免与 Blender 3D 视口旋转/选择冲突；
+- [x] 侧边栏提供「编辑锚点」模式开关与坐标读数面板：点击锚点即可拖动（支持轴向约束与方块网格 `1.0` / `0.5` m 吸附），拖拽过程仅更新临时预览位置，零重算、不卡顿。
 
 ### 3. 「应用为中心」双模式提交算子
-- [ ] **开启「原地补偿偏移」**：将容器根物体、所有 MTK 子网格（Unified / Region）与点云原点统一迁移至新锚点位置，网格与点云视觉上保持原地不动；同时反向补偿绑定在容器下的**非 MTK 子物体**（灯光、摄像机、道具等）的 `matrix_parent_inverse` / 局部变换，确保场景资产零错位；
-- [ ] **关闭「原地补偿偏移」**：保持容器世界位置不变，直接以新锚点为局部 `(0, 0, 0)` 重构网格与点云；
-- [ ] 同步更新 `bridge/engine.py`（`REQUIRED_API_VERSION`）、`bridge/meshing_options.py`、`bridge/sync/`、`bridge/save.py`、`bridge/scene.py`、`bridge/selector.py`、i18n 字典与自动化测试。
+- [x] **开启「原地补偿偏移」**：将容器根物体、所有 MTK 子网格（Unified / Region）与点云原点统一迁移至新锚点位置，网格与点云视觉上保持原地不动；同时反向补偿绑定在容器下的**非 MTK 子物体**（灯光、摄像机、道具等）的 `matrix_parent_inverse` / 局部变换，确保场景资产零错位；
+- [x] **关闭「原地补偿偏移」**：保持容器世界位置不变，直接以新锚点为局部 `(0, 0, 0)` 重构网格与点云；
+- [x] 同步更新 `bridge/engine.py`（`REQUIRED_API_VERSION`）、`bridge/meshing_options.py`、`bridge/sync/`、`bridge/save.py`、`bridge/scene.py`、`bridge/selector.py`、i18n 字典与自动化测试。
 
 ---
 

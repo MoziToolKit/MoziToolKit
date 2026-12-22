@@ -144,6 +144,35 @@ class SyncBridgeSession(SyncLifecycleMixin):
         if self._session is not None and hasattr(self._session, "set_region_chunks"):
             self._session.set_region_chunks(rc)
 
+    @property
+    def origin_anchor(self) -> Optional[tuple[float, float, float]]:
+        """Configured fixed Minecraft world origin anchor, or None when using dynamic bottom-center."""
+        if self._session is not None and hasattr(self._session, "origin_anchor"):
+            raw = self._session.origin_anchor
+            if raw is not None:
+                return (float(raw[0]), float(raw[1]), float(raw[2]))
+            return None
+        return self._config_params.get("_effective_origin_anchor")
+
+    def resolved_origin_anchor(self) -> Optional[tuple[float, float, float]]:
+        """Resolves the active Minecraft world origin anchor from the native LiveSyncSession."""
+        if self._session is not None and hasattr(self._session, "resolved_origin_anchor"):
+            raw = self._session.resolved_origin_anchor()
+            return (float(raw[0]), float(raw[1]), float(raw[2]))
+        return self._config_params.get("_effective_origin_anchor")
+
+    def set_origin_anchor(self, anchor: Optional[tuple[float, float, float]]) -> bool:
+        """Locks or updates the active origin anchor on the native LiveSyncSession."""
+        safe = None
+        if anchor is not None:
+            from ..meshing_options import sanitize_origin_anchor
+
+            safe = sanitize_origin_anchor(anchor, log=logger)
+        self._config_params["_effective_origin_anchor"] = safe
+        if self._session is not None and hasattr(self._session, "set_origin_anchor"):
+            return bool(self._session.set_origin_anchor(safe))
+        return False
+
     def rebuild_sections_only(self) -> int:
         """Re-meshes all non-empty sections into the native cache without unified assembly."""
         if self._session is not None and hasattr(self._session, "rebuild_sections_only"):

@@ -549,7 +549,7 @@ class TestLiveSyncAtlasMaterials(unittest.TestCase):
                 enable_ao=True,
                 mesh_fluids=True,
                 z_up_coordinates=True,
-                origin_centered=True,
+                origin_anchor=None,
                 weld_mode="manifold",
                 atlas=atlas,
             )
@@ -615,7 +615,7 @@ class TestLiveSyncAtlasMaterials(unittest.TestCase):
             enable_ao=True,
             mesh_fluids=True,
             z_up_coordinates=True,
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="manifold",
             atlas=atlas,
         )

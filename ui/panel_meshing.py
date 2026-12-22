@@ -79,8 +79,53 @@ def _draw_meshing_panel_content(layout: bpy.types.UILayout, context) -> None:
         compact=False,
         in_box=False,
         show_force=False,
-        show_origin_centered=(container_type != "SYNC"),
+        show_origin_mode=False,
     )
+
+    # 2.5 World Anchor (`mtk:anchor_world`) & Interactive 3D Gizmo section
+    if target.type == "EMPTY":
+        from ..operators.anchor import get_anchor_edit_state, resolve_effective_container_anchor
+
+        locked_anchor = resolve_effective_container_anchor(target)
+        anchor_state = get_anchor_edit_state(context)
+        is_editing_this = bool(
+            anchor_state is not None
+            and anchor_state.is_editing
+            and anchor_state.target_container == target.name
+        )
+
+        box_anchor = layout.box()
+        row_ah = box_anchor.row(align=True)
+        row_ah.label(text=tr("World Anchor"), icon="EMPTY_AXIS")
+        row_ah.label(text=f"({locked_anchor[0]:.2f}, {locked_anchor[1]:.2f}, {locked_anchor[2]:.2f})")
+
+        if not is_editing_this:
+            row_edit = box_anchor.row(align=True)
+            op_ed = row_edit.operator("mozi.anchor_begin_edit", text=tr("Edit Anchor"), icon="GIZMO")
+            op_ed.target_container = target.name
+        else:
+            col_ed = box_anchor.column(align=True)
+            col_ed.use_property_split = True
+            col_ed.use_property_decorate = False
+            col_ed.prop(anchor_state, "preview_anchor_mc", text=tr("Preview Anchor (MC)"))
+            col_ed.prop(anchor_state, "snap_step", text=tr("Grid Snap"))
+            col_ed.prop(anchor_state, "axis_constraint", text=tr("Axis Constraint"))
+
+            row_pre = box_anchor.row(align=True)
+            op_bc = row_pre.operator("mozi.anchor_snap_preset", text=tr("Bottom Center"))
+            op_bc.preset = "BOTTOM_CENTER"
+            op_wo = row_pre.operator("mozi.anchor_snap_preset", text=tr("MC Origin"))
+            op_wo.preset = "WORLD_ORIGIN"
+            op_cur = row_pre.operator("mozi.anchor_snap_preset", text=tr("3D Cursor"))
+            op_cur.preset = "CURSOR"
+
+            box_anchor.prop(anchor_state, "compensate_in_place", text=tr("Compensate in Place"))
+
+            row_act = box_anchor.row(align=True)
+            row_act.scale_y = 1.2
+            op_ap = row_act.operator("mozi.anchor_apply", text=tr("Apply as Center"), icon="CHECKMARK")
+            op_ap.target_container = target.name
+            row_act.operator("mozi.anchor_cancel_edit", text=tr("Cancel"), icon="X")
 
     # 3. Rebuild action bar
     if container_type == "SAVE":

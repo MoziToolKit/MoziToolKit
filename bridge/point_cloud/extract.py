@@ -32,14 +32,22 @@ def _get_point_domain(data: Any) -> Optional[Any]:
     return getattr(data, "vertices", None)
 
 
-def storage_to_point_cloud(storage: Any, origin_centered: bool = True) -> Optional[Any]:
+def storage_to_point_cloud(
+    storage: Any,
+    origin_anchor: Optional[tuple[float, float, float]] = None,
+) -> Optional[Any]:
     """Convert a VoxelStorage to a native VoxelPointCloud without exposing libmtk_py outside bridge."""
     mtk = require_libmtk("storage_to_point_cloud")
     if storage is None:
         return None
+    safe_anchor = None
+    if origin_anchor is not None:
+        from ..meshing_options import sanitize_origin_anchor
+
+        safe_anchor = sanitize_origin_anchor(origin_anchor, log=logger)
     cfg = mtk.MesherConfig(
         z_up_coordinates=True,
-        origin_centered=origin_centered,
+        origin_anchor=safe_anchor,
     )
     return storage.to_point_cloud(cfg)
 

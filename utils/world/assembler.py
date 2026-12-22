@@ -115,7 +115,7 @@ class VoxelWorldAssemblyRequest:
     dynamic_entity_atlases: Optional[Any] = None
     dynamic_entity_slots: Optional[Dict[str, Tuple[int, int]]] = None
     colormaps: Optional[Any] = None
-    origin_centered: bool = True
+    origin_anchor: Optional[Tuple[float, float, float]] = None
     reuse_existing: bool = True
     target_root: Optional[Any] = None
     target_mesh: Optional[Any] = None
@@ -184,6 +184,27 @@ def _finalize_world_assembly(
 
     bounds = _resolve_world_bounds(req, primary_cloud)
 
+    # Resolve & lock concrete Minecraft world origin anchor (`mtk:anchor_world`)
+    from ...bridge.meshing_options import (
+        CONTAINER_ANCHOR_PROP,
+        read_container_anchor,
+        resolve_bounds_bottom_center,
+        sanitize_origin_anchor,
+    )
+
+    resolved_anchor: Optional[Tuple[float, float, float]] = None
+    if req.origin_anchor is not None:
+        resolved_anchor = sanitize_origin_anchor(req.origin_anchor)
+    elif req.voxel_world is not None and hasattr(req.voxel_world, "resolved_origin_anchor"):
+        try:
+            resolved_anchor = sanitize_origin_anchor(req.voxel_world.resolved_origin_anchor())
+        except Exception:
+            resolved_anchor = None
+    if resolved_anchor is None and root_obj is not None:
+        resolved_anchor = read_container_anchor(root_obj)
+    if resolved_anchor is None and bounds is not None:
+        resolved_anchor = resolve_bounds_bottom_center(bounds)
+
     # 2. Metadata Custom Properties
     now_ts = time.time()
     meta_targets = [t for t in ([root_obj] + list(mesh_objects) + list(cloud_objects)) if t is not None]
@@ -191,8 +212,17 @@ def _finalize_world_assembly(
         safe_set_custom_prop(target, "mtk:container_id", str(container_id))
         if req.container_type == "SCENE":
             safe_set_custom_prop(target, "mozi_scene_uuid", str(container_id))
-        safe_set_custom_prop(target, "mtk:origin_centered", bool(req.origin_centered))
-        safe_set_custom_prop(target, "mtk_origin_centered", bool(req.origin_centered))
+        if resolved_anchor is not None:
+            safe_set_custom_prop(
+                target,
+                CONTAINER_ANCHOR_PROP,
+                [float(resolved_anchor[0]), float(resolved_anchor[1]), float(resolved_anchor[2])],
+            )
+            safe_set_custom_prop(
+                target,
+                "mtk_origin_anchor",
+                [float(resolved_anchor[0]), float(resolved_anchor[1]), float(resolved_anchor[2])],
+            )
         safe_set_custom_prop(target, "mtk:imported_at", float(now_ts))
         safe_set_custom_prop(target, "mtk:biome_preset", "WORLD")
         if bounds and len(bounds) == 6:
@@ -207,7 +237,8 @@ def _finalize_world_assembly(
             from ...operators.mesh.meshing_props import sync_object_meshing_props
 
             resolved_opts = read_meshing_options_from_object(root_obj)
-            resolved_opts["origin_centered"] = bool(req.origin_centered)
+            if resolved_anchor is not None:
+                resolved_opts["origin_anchor"] = resolved_anchor
             resolved_opts["region_chunks"] = str(int(req.region_chunks))
             sync_object_meshing_props(root_obj, resolved_opts, clear_dirty=True)
         except Exception as exc:
@@ -319,7 +350,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                 enable_ao=bool(mp.get("mtk_enable_ao", True)),
                 mesh_fluids=bool(mp.get("mtk_mesh_fluids", True)),
                 weld_mode=str(mp.get("mtk_weld_mode", "manifold")),
-                origin_centered=req.origin_centered,
+                origin_anchor=req.origin_anchor,
                 enable_animated_textures=bool(mp.get("mtk_enable_animated_textures", True)),
                 smooth_biome_blend=bool(mp.get("mtk_smooth_biome_blend", True)),
                 enable_greedy_meshing=bool(mp.get("mtk_enable_greedy_meshing", True)),
@@ -506,7 +537,7 @@ def assemble_voxel_world(req: VoxelWorldAssemblyRequest) -> Dict[str, Any]:
                     parent_obj=parent_target,
                     storage=req.storage,
                     cloud_data=req.point_cloud,
-                    origin_centered=req.origin_centered,
+                    origin_anchor=req.origin_anchor,
                     initial_hidden=True,
                 )
             except Exception as e:

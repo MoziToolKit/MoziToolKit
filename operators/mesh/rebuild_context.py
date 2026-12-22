@@ -68,7 +68,7 @@ def resolve_rebuild_flags(
                         and hasattr(root_container, "get")
                         and (
                             root_container.get(f"mtk_{key}") is not None
-                            or (key == "origin_centered" and root_container.get("mtk:origin_centered") is not None)
+                            or (key == "origin_anchor" and root_container.get("mtk:anchor_world") is not None)
                             or (key == "enable_animated_textures" and root_container.get("mtk:enable_animated_textures") is not None)
                         )
                     )
@@ -84,6 +84,21 @@ def resolve_rebuild_flags(
         prefs=prefs,
         log=logger,
     )
+    from ...bridge.meshing_options import read_container_anchor, resolve_origin_anchor_for_bounds
+
+    locked_anchor = read_container_anchor(root_container) or read_container_anchor(world_mesh_obj)
+    bounds_prop = None
+    for cand in (root_container, world_mesh_obj):
+        if cand is not None and hasattr(cand, "get"):
+            bounds_prop = cand.get("mtk_bounds") or cand.get("mtk:bounds")
+            if bounds_prop is not None:
+                break
+    resolved["effective_origin_anchor"] = resolve_origin_anchor_for_bounds(
+        resolved.get("origin_mode", "bottom_center"),
+        resolved.get("origin_anchor", (0.0, 0.0, 0.0)),
+        bounds=bounds_prop,
+        existing_anchor=locked_anchor,
+    )
     resolved["anim_tex_enabled"] = resolved["enable_animated_textures"]
     return resolved
 
@@ -94,7 +109,7 @@ def prepare_rebuild_asset_context(
     status: str,
     prefs: Any,
     anim_tex_enabled: bool,
-    origin_centered: bool,
+    origin_anchor: Optional[Tuple[float, float, float]],
     report_fn: Any,
     allow_defer_precompile: bool = False,
 ) -> Optional[Tuple[Dict[str, Any], bool]]:
@@ -116,7 +131,7 @@ def prepare_rebuild_asset_context(
         if scene_pkg_path and Path(scene_pkg_path).is_file():
             try:
                 from ...bridge.scene import read_scene_package
-                scene_data = read_scene_package(scene_pkg_path, origin_centered=origin_centered, z_up=True)
+                scene_data = read_scene_package(scene_pkg_path, origin_anchor=origin_anchor, z_up=True)
             except Exception as exc:
                 logger.warning("Failed to read original .mtkscene package at %s: %s", scene_pkg_path, exc)
 

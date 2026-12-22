@@ -96,7 +96,7 @@ class TestSaveContainerAndRebuildMesh(unittest.TestCase):
                 enable_ao=True,
                 mesh_fluids=False,
                 weld_mode="manifold",
-                origin_centered=True,
+                origin_anchor=None,
             )
             self._created_objects.append(root1)
 
@@ -269,7 +269,8 @@ class TestSaveContainerAndRebuildMesh(unittest.TestCase):
                 self.enable_ao = True
                 self.mesh_fluids = True
                 self.weld_mode = "manifold"
-                self.origin_centered = True
+                self.origin_mode = "bottom_center"
+                self.origin_anchor = (0.0, 0.0, 0.0)
                 self._runner = None
 
             def execute(self, ctx):
@@ -335,7 +336,8 @@ class TestSaveContainerAndRebuildMesh(unittest.TestCase):
                 self.enable_ao = True
                 self.mesh_fluids = True
                 self.weld_mode = "manifold"
-                self.origin_centered = True
+                self.origin_mode = "bottom_center"
+                self.origin_anchor = (0.0, 0.0, 0.0)
                 self._runner = None
 
             def execute(self, ctx):
@@ -386,7 +388,8 @@ class TestSaveContainerAndRebuildMesh(unittest.TestCase):
                 self.enable_ao = True
                 self.mesh_fluids = True
                 self.weld_mode = "manifold"
-                self.origin_centered = True
+                self.origin_mode = "bottom_center"
+                self.origin_anchor = (0.0, 0.0, 0.0)
                 self._runner = None
 
             def execute(self, ctx):

@@ -681,7 +681,8 @@ class TestLiveSyncMaterialHotReloadE2E(unittest.TestCase):
                 self.enable_ao = True
                 self.mesh_fluids = True
                 self.weld_mode = "manifold"
-                self.origin_centered = True
+                self.origin_mode = "bottom_center"
+                self.origin_anchor = (0.0, 0.0, 0.0)
                 self.region_chunks = "0"
                 self.force = False
                 self._runner = None

@@ -36,7 +36,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
 
         # Manifold (Blender SSS)
         cfg_welded = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="manifold",
             z_up_coordinates=True,
             enable_greedy_meshing=False,
@@ -51,7 +51,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
 
         # Per-Vertex (Web / glTF)
         cfg_per_vertex = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="per_vertex",
             z_up_coordinates=True,
             enable_greedy_meshing=False,
@@ -62,7 +62,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
 
         # None (unwelded)
         cfg_unwelded = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="none",
             z_up_coordinates=True,
         )
@@ -78,7 +78,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
         storage.set_block(1, 0, 0, "minecraft:stone")
 
         cfg_welded = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="manifold",
             z_up_coordinates=True,
             enable_greedy_meshing=False,
@@ -91,7 +91,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
 
         # Per-Vertex: 8 corners welded by (pos, normal) -> 32 vertices
         cfg_per_vertex = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="per_vertex",
             z_up_coordinates=True,
             enable_greedy_meshing=False,
@@ -102,7 +102,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
 
         # Unwelded: 10 visible faces * 4 vertices = 40 vertices
         cfg_unwelded = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="none",
             z_up_coordinates=True,
             enable_greedy_meshing=False,
@@ -124,7 +124,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
         storage.set_block(16, 0, 0, "minecraft:stone")
 
         cfg = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="manifold",
             z_up_coordinates=True,
         )
@@ -170,7 +170,7 @@ class TestVoxelWeldingAndOrigin(unittest.TestCase):
         storage.set_block(0, 0, 0, "minecraft:stone")
 
         cfg = mtk_py.MesherConfig(
-            origin_centered=True,
+            origin_anchor=None,
             weld_mode="manifold",
             z_up_coordinates=True,
         )

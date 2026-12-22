@@ -5,10 +5,11 @@ Common operator mixins and UI helpers for mesh reconstruction and import/export.
 from typing import Any
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty
 
 from ..bridge.meshing_options import (
     MESHING_OPTION_DEFAULTS,
+    ORIGIN_MODE_ITEMS,
     REGION_CHUNKS_ITEMS,
     WELD_MODE_ITEMS,
     read_meshing_options_from_prefs,
@@ -48,10 +49,19 @@ class CommonMeshingOptionsMixin:
         default=MESHING_OPTION_DEFAULTS["region_chunks"],
     )
 
-    origin_centered: BoolProperty(  # type: ignore
-        name="Origin Centered",
-        description="Center imported world geometry at the scene origin [0, 0, 0]",
-        default=MESHING_OPTION_DEFAULTS["origin_centered"],
+    origin_mode: EnumProperty(  # type: ignore
+        name="Origin Mode",
+        description="How the container's Minecraft world origin anchor (mtk:anchor_world) is determined at creation time",
+        items=list(ORIGIN_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["origin_mode"],
+    )
+
+    origin_anchor: FloatVectorProperty(  # type: ignore
+        name="Manual World Anchor",
+        description="Explicit Minecraft world coordinate [X, Y, Z] used as local origin when Origin Mode is Manual",
+        size=3,
+        subtype="XYZ",
+        default=MESHING_OPTION_DEFAULTS["origin_anchor"],
     )
 
     enable_ctm: BoolProperty(  # type: ignore
@@ -123,7 +133,7 @@ def draw_meshing_options(
     *,
     show_host_fallback: bool = False,
     show_ctm: bool = True,
-    show_origin_centered: bool = True,
+    show_origin_mode: bool = True,
     show_force: bool = True,
     compact: bool = False,
     in_box: bool = True,
@@ -145,6 +155,10 @@ def draw_meshing_options(
         col_enums.prop(target, "weld_mode", text=tr("Weld Mode"))
     if hasattr(target, "region_chunks"):
         col_enums.prop(target, "region_chunks", text=tr("Mesh Partitioning"))
+    if show_origin_mode and hasattr(target, "origin_mode"):
+        col_enums.prop(target, "origin_mode", text=tr("Origin Mode"))
+        if getattr(target, "origin_mode", "bottom_center") == "manual" and hasattr(target, "origin_anchor"):
+            col_enums.prop(target, "origin_anchor", text=tr("World Anchor"))
 
     # Boolean toggles stacked cleanly one per row
     col_flags = container.column(align=True)
@@ -152,8 +166,6 @@ def draw_meshing_options(
         col_flags.prop(target, "enable_ao", text=tr("Ambient Occlusion"))
     if hasattr(target, "mesh_fluids"):
         col_flags.prop(target, "mesh_fluids", text=tr("Mesh Fluids"))
-    if show_origin_centered and hasattr(target, "origin_centered"):
-        col_flags.prop(target, "origin_centered", text=tr("Origin Centered"))
     if show_ctm and hasattr(target, "enable_ctm"):
         col_flags.prop(target, "enable_ctm", text=tr("Connected Textures (CTM)"))
     if hasattr(target, "enable_animated_textures"):

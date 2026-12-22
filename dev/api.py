@@ -65,7 +65,7 @@ def load_debug_world(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     weld_mode: str = "manifold",
-    origin_centered: bool = True,
+    origin_anchor=None,
     reuse_existing: bool = True,
     prefs=None,
 ) -> Any:
@@ -93,7 +93,7 @@ def load_debug_world(
         enable_ao=enable_ao,
         mesh_fluids=mesh_fluids,
         weld_mode=weld_mode,
-        origin_centered=origin_centered,
+        origin_anchor=origin_anchor,
         reuse_existing=reuse_existing,
         prefs=prefs,
     )

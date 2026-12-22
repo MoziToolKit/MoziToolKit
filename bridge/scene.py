@@ -35,7 +35,7 @@ def inspect_scene_package(path: str | Path) -> Dict[str, Any]:
 
 def read_scene_package(
     path: str | Path,
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     z_up: bool = True,
 ) -> Dict[str, Any]:
     """
@@ -56,7 +56,7 @@ def read_scene_package(
     target_path = str(Path(path).resolve())
 
     reader = mtk.ScenePackageReader.open(target_path)
-    bundle = reader.unpack(origin_centered=origin_centered, z_up=z_up)
+    bundle = reader.unpack(origin_anchor=origin_anchor, z_up=z_up)
     bundle["reader"] = reader
     return bundle
 
@@ -67,7 +67,7 @@ def load_and_mesh_scene_package(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     weld_mode: str = "manifold",
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     enable_animated_textures: bool = True,
     smooth_biome_blend: Optional[bool] = None,
     enable_greedy_meshing: Optional[bool] = None,
@@ -97,7 +97,6 @@ def load_and_mesh_scene_package(
             "enable_ao": enable_ao,
             "mesh_fluids": mesh_fluids,
             "weld_mode": weld_mode,
-            "origin_centered": origin_centered,
             "enable_animated_textures": enable_animated_textures,
             "smooth_biome_blend": smooth_biome_blend,
             "enable_greedy_meshing": enable_greedy_meshing,
@@ -119,7 +118,7 @@ def load_and_mesh_scene_package(
         enable_ao=resolved_opts["enable_ao"],
         mesh_fluids=resolved_opts["mesh_fluids"],
         z_up=z_up,
-        origin_centered=resolved_opts["origin_centered"],
+        origin_anchor=origin_anchor,
         weld_mode=resolved_opts["weld_mode"],
         num_threads=num_threads,
         enable_animated_textures=resolved_opts["enable_animated_textures"],
@@ -142,7 +141,7 @@ def load_and_mesh_scene_package(
         force=force,
         sections_only=(rc >= 1),
         num_threads=num_threads,
-        origin_centered=origin_centered,
+        origin_anchor=origin_anchor,
         z_up=z_up,
     )
     total_ms = (time.perf_counter() - t0) * 1000.0
@@ -163,6 +162,7 @@ def export_scene_package(
     ctm_solver: Optional[Any] = None,
     enable_ctm: Optional[bool] = None,
     dynamic_entity_slots: Optional[Dict[str, Tuple[int, int]]] = None,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
     """
@@ -197,6 +197,12 @@ def export_scene_package(
     elif resolved_enable_ctm is not None:
         resolved_enable_ctm = bool(resolved_enable_ctm)
 
+    resolved_anchor = opts.get("origin_anchor", origin_anchor)
+    if resolved_anchor is not None:
+        from .meshing_options import sanitize_origin_anchor
+
+        resolved_anchor = sanitize_origin_anchor(resolved_anchor, log=logger)
+
     meta = mtk.export_scene_package(
         output_path=str(out_p),
         point_cloud=point_cloud,
@@ -207,6 +213,7 @@ def export_scene_package(
         dynamic_entity_slots=opts.get("dynamic_entity_slots", dynamic_entity_slots),
         ctm_solver=resolved_ctm_solver,
         enable_ctm=resolved_enable_ctm,
+        origin_anchor=resolved_anchor,
     )
 
     return meta.to_dict()

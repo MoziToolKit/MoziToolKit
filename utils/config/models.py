@@ -87,7 +87,8 @@ class MaterialSettings:
     mesh_fluids: bool = True
     weld_mode: str = "manifold"  # manifold | per_vertex | none
     region_chunks: str = "4"  # "0" (Unified) | "1" | "2" | "4" | "8" | "16"
-    origin_centered: bool = True
+    origin_mode: str = "bottom_center"  # bottom_center | manual | world_origin
+    origin_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
     enable_ctm: bool = True
     enable_animated_textures: bool = True
     smooth_biome_blend: bool = True
@@ -110,7 +111,8 @@ class MaterialSettings:
             "mesh_fluids": self.mesh_fluids,
             "weld_mode": self.weld_mode,
             "region_chunks": self.region_chunks,
-            "origin_centered": self.origin_centered,
+            "origin_mode": self.origin_mode,
+            "origin_anchor": [float(self.origin_anchor[0]), float(self.origin_anchor[1]), float(self.origin_anchor[2])],
             "enable_ctm": self.enable_ctm,
             "enable_animated_textures": self.enable_animated_textures,
             "smooth_biome_blend": self.smooth_biome_blend,
@@ -142,10 +144,16 @@ class MaterialSettings:
         if sss_method not in {"BURLEY", "RANDOM_WALK"}:
             sss_method = "BURLEY"
 
-        from ...bridge.meshing_options import sanitize_region_chunks
+        from ...bridge.meshing_options import (
+            sanitize_origin_anchor,
+            sanitize_origin_mode,
+            sanitize_region_chunks,
+        )
 
         weld_mode = sanitize_weld_mode(data.get("weld_mode", "manifold"))
         region_chunks = sanitize_region_chunks(data.get("region_chunks", "4"))
+        origin_mode = sanitize_origin_mode(data.get("origin_mode", "bottom_center"))
+        origin_anchor = sanitize_origin_anchor(data.get("origin_anchor", (0.0, 0.0, 0.0)))
         unknown_strat = sanitize_unknown_block_strategy(
             data.get("unknown_block_strategy", "FALLBACK_CUBE")
         )
@@ -163,7 +171,8 @@ class MaterialSettings:
             mesh_fluids=bool(data.get("mesh_fluids", True)),
             weld_mode=weld_mode,
             region_chunks=region_chunks,
-            origin_centered=bool(data.get("origin_centered", True)),
+            origin_mode=origin_mode,
+            origin_anchor=origin_anchor,
             enable_ctm=bool(data.get("enable_ctm", True)),
             enable_animated_textures=bool(data.get("enable_animated_textures", True)),
             smooth_biome_blend=bool(data.get("smooth_biome_blend", True)),

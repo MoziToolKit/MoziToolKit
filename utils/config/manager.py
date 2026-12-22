@@ -367,8 +367,10 @@ class ConfigManager:
                     prefs.weld_mode = data.material_settings.weld_mode
                 if hasattr(prefs, "region_chunks"):
                     prefs.region_chunks = data.material_settings.region_chunks
-                if hasattr(prefs, "origin_centered"):
-                    prefs.origin_centered = data.material_settings.origin_centered
+                if hasattr(prefs, "origin_mode"):
+                    prefs.origin_mode = data.material_settings.origin_mode
+                if hasattr(prefs, "origin_anchor"):
+                    prefs.origin_anchor = tuple(data.material_settings.origin_anchor)
                 if hasattr(prefs, "enable_ctm"):
                     prefs.enable_ctm = data.material_settings.enable_ctm
                 if hasattr(prefs, "enable_animated_textures"):
@@ -518,7 +520,8 @@ class ConfigManager:
                     mesh_fluids=getattr(prefs, "mesh_fluids", True),
                     weld_mode=getattr(prefs, "weld_mode", "manifold"),
                     region_chunks=getattr(prefs, "region_chunks", "4"),
-                    origin_centered=getattr(prefs, "origin_centered", True),
+                    origin_mode=getattr(prefs, "origin_mode", "bottom_center"),
+                    origin_anchor=tuple(getattr(prefs, "origin_anchor", (0.0, 0.0, 0.0))),
                     enable_ctm=getattr(prefs, "enable_ctm", True),
                     enable_animated_textures=getattr(prefs, "enable_animated_textures", True),
                     smooth_biome_blend=getattr(prefs, "smooth_biome_blend", True),

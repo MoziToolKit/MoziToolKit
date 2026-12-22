@@ -105,7 +105,7 @@ class TestSaveProperties(unittest.TestCase):
         self.root["mtk_enable_ao"] = True
         self.root["mtk_mesh_fluids"] = True
         self.root["mtk_weld_mode"] = "manifold"
-        self.root["mtk_origin_centered"] = True
+        self.root["mtk:anchor_world"] = [0.5, -64.0, 0.5]
         self.root["mtk_enable_ctm"] = True
         self.root["mtk_enable_animated_textures"] = True
 
@@ -143,7 +143,7 @@ class TestSaveProperties(unittest.TestCase):
         self.assertTrue(m_props.enable_ao)
         self.assertTrue(m_props.mesh_fluids)
         self.assertEqual(m_props.weld_mode, "manifold")
-        self.assertTrue(m_props.origin_centered)
+        self.assertEqual(m_props.origin_mode, "bottom_center")
         self.assertTrue(m_props.enable_ctm)
         self.assertTrue(m_props.enable_animated_textures)
         self.assertFalse(m_props.is_dirty)
@@ -397,7 +397,6 @@ class TestSaveProperties(unittest.TestCase):
         self.assertIn("mesh_fluids", prop_names2)
         self.assertIn("weld_mode", prop_names2)
         self.assertIn("region_chunks", prop_names2)
-        self.assertIn("origin_centered", prop_names2)
         self.assertIn("enable_ctm", prop_names2)
         self.assertIn("enable_animated_textures", prop_names2)
 
@@ -417,9 +416,10 @@ class TestSaveProperties(unittest.TestCase):
         self.assertIn("mesh_fluids", mesh_prop_names)
         self.assertIn("weld_mode", mesh_prop_names)
         self.assertIn("region_chunks", mesh_prop_names)
-        self.assertIn("origin_centered", mesh_prop_names)
         self.assertIn("enable_ctm", mesh_prop_names)
         self.assertIn("enable_animated_textures", mesh_prop_names)
+        mesh_op_ids = [op[0] for op in layout3.all_operators()]
+        self.assertIn("mozi.anchor_begin_edit", mesh_op_ids)
 
 
 if __name__ == "__main__":

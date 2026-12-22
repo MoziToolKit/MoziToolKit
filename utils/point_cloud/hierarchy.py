@@ -290,7 +290,7 @@ def ensure_voxel_child_cloud(
     parent_obj: Any,
     storage: Optional[Any] = None,
     cloud_data: Optional[Any] = None,
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     initial_hidden: bool = True,
     fast_mode: bool = True,
 ) -> Optional[Any]:
@@ -304,8 +304,12 @@ def ensure_voxel_child_cloud(
     if cloud_data is None:
         if storage is None:
             return None
+        if origin_anchor is None:
+            from ...bridge.meshing_options import read_container_anchor
+
+            origin_anchor = read_container_anchor(parent_obj)
         try:
-            cloud_data = storage_to_point_cloud(storage, origin_centered=origin_centered)
+            cloud_data = storage_to_point_cloud(storage, origin_anchor=origin_anchor)
         except Exception as e:
             logger.warning("Failed extracting voxel point cloud from storage: %s", e)
             return None

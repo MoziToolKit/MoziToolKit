@@ -415,7 +415,7 @@ def _handle_cloud_success(
                 ensure_voxel_child_cloud(
                     parent_obj=root_container,
                     storage=storage,
-                    origin_centered=flags.get("origin_centered", True),
+                    origin_anchor=flags.get("effective_origin_anchor"),
                     initial_hidden=True,
                 )
             except Exception as exc:
@@ -575,7 +575,7 @@ def _launch_cloud_rebuild(
             enable_ao=flags["enable_ao"],
             mesh_fluids=flags["mesh_fluids"],
             weld_mode=flags["weld_mode"],
-            origin_centered=flags["origin_centered"],
+            origin_anchor=flags.get("effective_origin_anchor"),
             num_threads=ctx_data["num_threads"],
             progress_callback=progress_callback,
             world_session_key=session_key,
@@ -832,7 +832,7 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
                         )
                         expected_cfg = build_mesher_config(
                             z_up=True,
-                            origin_centered=bool(flags["origin_centered"]),
+                            origin_anchor=flags.get("effective_origin_anchor"),
                             weld_mode=str(flags["weld_mode"]),
                             enable_ao=bool(flags["enable_ao"]),
                             mesh_fluids=bool(flags["mesh_fluids"]),
@@ -895,7 +895,7 @@ class MOZI_OT_rebuild_mesh(bpy.types.Operator, CommonMeshingOptionsMixin):
             status=status,
             prefs=prefs,
             anim_tex_enabled=flags["anim_tex_enabled"],
-            origin_centered=flags["origin_centered"],
+            origin_anchor=flags.get("effective_origin_anchor"),
             report_fn=self.report,
             allow_defer_precompile=bool(getattr(self, "run_async", True)),
         )

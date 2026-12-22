@@ -119,7 +119,7 @@ def generate_debug_world_mesh(
                 enable_ao=True,
                 mesh_fluids=True,
                 z_up_coordinates=True,
-                origin_centered=True,
+                origin_anchor=None,
                 num_threads=num_threads,
             )
         elif num_threads is not None:
@@ -146,7 +146,7 @@ def build_debug_world_data(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     weld_mode: str = "manifold",
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     num_threads: Optional[int] = None,
     progress_callback: Optional[Any] = None,
     colormaps: Optional[Any] = None,
@@ -187,7 +187,7 @@ def build_debug_world_data(
         enable_ao=enable_ao,
         mesh_fluids=mesh_fluids,
         weld_mode=weld_mode,
-        origin_centered=origin_centered,
+        origin_anchor=origin_anchor,
         num_threads=num_threads,
         progress_callback=progress_callback,
     )

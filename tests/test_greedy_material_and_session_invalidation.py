@@ -157,7 +157,7 @@ class TestLiveSyncUpdateMeshingConfig(unittest.TestCase):
                     "enable_ao": True,
                     "mesh_fluids": True,
                     "weld_mode": "manifold",
-                    "origin_centered": True,
+                    "origin_mode": "bottom_center", "origin_anchor": (0.0, 0.0, 0.0),
                     "enable_ctm": True,
                     "enable_animated_textures": True,
                     "smooth_biome_blend": True,

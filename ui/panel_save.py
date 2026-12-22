@@ -228,7 +228,7 @@ def _draw_save_container_ui(layout: bpy.types.UILayout, context: bpy.types.Conte
                     compact=False,
                     in_box=True,
                     show_force=False,
-                    show_origin_centered=True,
+                    show_origin_mode=False,
                 )
 
             # Dirty notice and reset button

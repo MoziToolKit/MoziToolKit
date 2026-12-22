@@ -49,7 +49,7 @@ class TestLiveSync0msReconnect(unittest.TestCase):
         self.assertNotEqual(storage_hash, 0)
 
         # Convert to point cloud
-        cfg = mtk.MesherConfig(z_up_coordinates=True, origin_centered=True) if hasattr(mtk, "MesherConfig") else None
+        cfg = mtk.MesherConfig(z_up_coordinates=True, origin_anchor=None) if hasattr(mtk, "MesherConfig") else None
         cloud = storage.to_point_cloud(cfg)
         self.assertIsNotNone(cloud)
 
@@ -133,7 +133,7 @@ class TestLiveSync0msReconnect(unittest.TestCase):
             storage = session.get_storage()
             self.assertIsNotNone(storage)
             mtk = get_libmtk()
-            cfg = mtk.MesherConfig(z_up_coordinates=True, origin_centered=True) if hasattr(mtk, "MesherConfig") else None
+            cfg = mtk.MesherConfig(z_up_coordinates=True, origin_anchor=None) if hasattr(mtk, "MesherConfig") else None
             cloud = storage.to_point_cloud(cfg)
             self.assertIsNotNone(cloud)
 

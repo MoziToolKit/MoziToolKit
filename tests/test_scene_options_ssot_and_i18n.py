@@ -40,7 +40,7 @@ class TestSceneOptionsSSOTAndI18n(unittest.TestCase):
             ("enable_ao", True, "Ambient Occlusion"),
             ("mesh_fluids", True, "Mesh Fluids"),
             ("weld_mode", "manifold", "Weld Mode"),
-            ("origin_centered", True, "Origin Centered"),
+            ("origin_mode", "bottom_center", "Origin Mode"),
             ("enable_ctm", True, "Connected Textures (CTM)"),
             ("enable_animated_textures", True, "Animated Textures"),
         ]

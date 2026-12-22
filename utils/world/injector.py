@@ -35,7 +35,7 @@ def apply_voxel_mesh_to_blender(
     name: str = "MTK_World",
     prefs=None,
     atlas: Optional[Any] = None,
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     reuse_existing: bool = True,
     inject_mesh_func=None,
     ensure_materials_func=None,
@@ -133,7 +133,7 @@ def apply_voxel_mesh_to_blender(
         cloud_obj = _ensure_cloud(
             parent_obj=obj,
             storage=storage,
-            origin_centered=origin_centered,
+            origin_anchor=origin_anchor,
             initial_hidden=True,
         )
         cloud_count = len(cloud_obj.data.vertices) if cloud_obj and getattr(cloud_obj, "data", None) and hasattr(cloud_obj.data, "vertices") else 0
@@ -188,7 +188,7 @@ def ingest_voxel_world(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     weld_mode: str = "manifold",
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     reuse_existing: bool = True,
     progress_callback: Optional[Any] = None,
 ) -> Tuple[Any, Dict[str, Any]]:
@@ -211,7 +211,7 @@ def ingest_voxel_world(
         enable_ao=enable_ao,
         mesh_fluids=mesh_fluids,
         weld_mode=weld_mode,
-        origin_centered=origin_centered,
+        origin_anchor=origin_anchor,
         progress_callback=progress_callback,
     )
 
@@ -223,7 +223,7 @@ def ingest_voxel_world(
         name=name,
         prefs=prefs,
         atlas=atlas,
-        origin_centered=origin_centered,
+        origin_anchor=origin_anchor,
         reuse_existing=reuse_existing,
     )
 
@@ -238,7 +238,7 @@ def create_debug_world_object(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     weld_mode: str = "manifold",
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     reuse_existing: bool = True,
     config=None,
     culler=None,
@@ -266,7 +266,7 @@ def create_debug_world_object(
         enable_ao=enable_ao,
         mesh_fluids=mesh_fluids,
         weld_mode=weld_mode,
-        origin_centered=origin_centered,
+        origin_anchor=origin_anchor,
         reuse_existing=reuse_existing,
         progress_callback=progress_callback,
     )

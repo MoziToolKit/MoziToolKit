@@ -92,7 +92,7 @@ def test_rolling_voxel_world_stream_matches_precached_parity(monkeypatch):
                 storage.set_block(x, y, z, blk)
 
     model_db, atlas, _ = get_world_pipeline_assets()
-    cfg = mtk.MesherConfig(atlas=atlas, origin_centered=False, enable_ao=True)
+    cfg = mtk.MesherConfig(atlas=atlas, origin_anchor=(0.0, 0.0, 0.0), enable_ao=True)
 
     # 1. Pre-cached reference world (`rebuild_sections_only` upfront)
     ref_world = mtk.VoxelWorld.from_storage(storage, config=cfg, model_db=model_db)
@@ -245,7 +245,8 @@ def test_rolling_save_import_operator_execute_sync():
         enable_ao = True
         mesh_fluids = True
         weld_mode = "manifold"
-        origin_centered = True
+        origin_mode = "bottom_center"
+        origin_anchor = (0.0, 0.0, 0.0)
         enable_ctm = True
         enable_animated_textures = True
         smooth_biome_blend = True

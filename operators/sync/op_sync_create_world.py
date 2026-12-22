@@ -7,7 +7,14 @@ from __future__ import annotations
 import logging
 import uuid
 import bpy
-from bpy.props import StringProperty
+from bpy.props import EnumProperty, FloatVectorProperty, StringProperty
+
+from ...bridge.meshing_options import (
+    MESHING_OPTION_DEFAULTS,
+    ORIGIN_MODE_ITEMS,
+    resolve_origin_anchor_for_bounds,
+    write_container_anchor,
+)
 
 from ...utils.world.sync_container import (
     DEFAULT_WORLD_OBJECT_NAME,
@@ -57,6 +64,21 @@ class MOZI_OT_add_yefira_world(bpy.types.Operator):
         default=DEFAULT_WORLD_OBJECT_NAME,
     )
 
+    origin_mode: EnumProperty(
+        name="Origin Mode",
+        description="Creation-time origin mode for determining the container's world anchor",
+        items=list(ORIGIN_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["origin_mode"],
+    )
+
+    origin_anchor: FloatVectorProperty(
+        name="Manual World Anchor",
+        description="Explicit Minecraft world coordinate [X, Y, Z] when Origin Mode is Manual",
+        size=3,
+        subtype="XYZ",
+        default=MESHING_OPTION_DEFAULTS["origin_anchor"],
+    )
+
     def execute(self, context):
         world_name = self.name.strip() if self.name.strip() else DEFAULT_WORLD_OBJECT_NAME
 
@@ -86,7 +108,21 @@ class MOZI_OT_add_yefira_world(bpy.types.Operator):
             try:
                 from ...utils.system import get_prefs
                 from ..mesh.meshing_props import ensure_object_meshing_props_initialized
-                ensure_object_meshing_props_initialized(root_obj, prefs=get_prefs(context))
+                prefs = get_prefs(context)
+                ensure_object_meshing_props_initialized(root_obj, prefs=prefs)
+                op_props = getattr(self, "properties", None)
+                has_explicit_mode = bool(op_props is not None and hasattr(op_props, "is_property_set") and op_props.is_property_set("origin_mode"))
+                eff_mode = self.origin_mode if has_explicit_mode else (getattr(prefs, "origin_mode", self.origin_mode) if prefs is not None else self.origin_mode)
+                eff_manual = tuple(self.origin_anchor) if (op_props is not None and hasattr(op_props, "is_property_set") and op_props.is_property_set("origin_anchor")) else (tuple(getattr(prefs, "origin_anchor", self.origin_anchor)) if prefs is not None else tuple(self.origin_anchor))
+                root_obj["mtk_origin_mode"] = str(eff_mode)
+                root_obj["mtk_origin_anchor"] = [float(eff_manual[0]), float(eff_manual[1]), float(eff_manual[2])]
+                if hasattr(root_obj, "mozi_meshing"):
+                    root_obj.mozi_meshing.origin_mode = str(eff_mode)
+                    root_obj.mozi_meshing.origin_anchor = eff_manual
+                    root_obj.mozi_meshing.is_dirty = False
+                initial_anchor = resolve_origin_anchor_for_bounds(eff_mode, eff_manual, bounds=None)
+                if initial_anchor is not None:
+                    write_container_anchor([root_obj], initial_anchor)
             except Exception:
                 pass
 

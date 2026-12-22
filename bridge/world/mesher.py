@@ -46,7 +46,7 @@ def build_mesher_config(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     z_up: bool = True,
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     weld_mode: str = "manifold",
     num_threads: Optional[int] = None,
     atlas: Optional[Any] = None,
@@ -71,11 +71,16 @@ def build_mesher_config(
         else sanitize_bool_property("allow_network", allow_network, True, log=logger)
     )
     safe_weld_mode = sanitize_weld_mode(weld_mode, log=logger)
+    safe_anchor: Optional[Tuple[float, float, float]] = None
+    if origin_anchor is not None:
+        from ..meshing_options import sanitize_origin_anchor
+
+        safe_anchor = sanitize_origin_anchor(origin_anchor, log=logger)
     config_kwargs: Dict[str, Any] = {
         "enable_ao": sanitize_bool_property("enable_ao", enable_ao, True, log=logger),
         "mesh_fluids": sanitize_bool_property("mesh_fluids", mesh_fluids, True, log=logger),
         "z_up_coordinates": sanitize_bool_property("z_up_coordinates", z_up, True, log=logger),
-        "origin_centered": sanitize_bool_property("origin_centered", origin_centered, True, log=logger),
+        "origin_anchor": safe_anchor,
         "weld_mode": safe_weld_mode,
         "num_threads": num_threads,
         "atlas": atlas,
@@ -115,7 +120,7 @@ def mesh_voxel_storage(
     enable_ao: bool = True,
     mesh_fluids: bool = True,
     weld_mode: str = "manifold",
-    origin_centered: bool = True,
+    origin_anchor: Optional[Tuple[float, float, float]] = None,
     num_threads: Optional[int] = None,
     progress_callback: Optional[Any] = None,
     world_session_key: Optional[str] = None,
@@ -210,7 +215,7 @@ def mesh_voxel_storage(
             enable_ao=enable_ao,
             mesh_fluids=mesh_fluids,
             z_up=z_up,
-            origin_centered=origin_centered,
+            origin_anchor=origin_anchor,
             weld_mode=weld_mode,
             num_threads=num_threads,
             atlas=atlas,
@@ -259,7 +264,7 @@ def mesh_voxel_storage(
         bool(getattr(config, "enable_ao", enable_ao)),
         bool(getattr(config, "mesh_fluids", mesh_fluids)),
         bool(getattr(config, "z_up_coordinates", z_up)),
-        bool(getattr(config, "origin_centered", origin_centered)),
+        getattr(config, "origin_anchor", origin_anchor),
         str(getattr(config, "weld_mode", weld_mode)),
         bool(ctm_solver is not None),
         bool(getattr(config, "enable_animated_textures", anim_tex_enabled)),

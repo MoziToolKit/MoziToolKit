@@ -11,7 +11,8 @@ Pure data helpers only — zero Blender scene/object creation or UI logic.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Mapping, Optional, Tuple
+import math
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from .config_validation import sanitize_bool_property, sanitize_weld_mode
 
@@ -70,6 +71,198 @@ REGION_CHUNKS_ITEMS: Tuple[Tuple[str, str, str], ...] = (
 
 _VALID_REGION_CHUNKS = frozenset(item[0] for item in REGION_CHUNKS_ITEMS)
 
+ORIGIN_MODE_ITEMS: Tuple[Tuple[str, str, str], ...] = (
+    (
+        "bottom_center",
+        "Bottom Center (Default)",
+        "Compute bottom-center Minecraft world coordinate from initial selection and lock it as container anchor",
+    ),
+    (
+        "manual",
+        "Manual World Coords",
+        "Lock container origin to an explicit Minecraft world coordinate [X, Y, Z]",
+    ),
+    (
+        "world_origin",
+        "Minecraft World Origin",
+        "Lock container origin to Minecraft world origin [0, 0, 0]",
+    ),
+)
+
+_VALID_ORIGIN_MODES = frozenset(item[0] for item in ORIGIN_MODE_ITEMS)
+CONTAINER_ANCHOR_PROP = "mtk:anchor_world"
+
+
+def sanitize_origin_mode(
+    value: Any,
+    *,
+    name: str = "origin_mode",
+    default: str = "bottom_center",
+    log: Optional[logging.Logger] = None,
+) -> str:
+    """Normalizes origin_mode to a canonical EnumProperty identifier."""
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _VALID_ORIGIN_MODES:
+        return raw
+    (log or logger).warning("Invalid %s=%r; falling back to %r", name, value, default)
+    return default
+
+
+def sanitize_origin_anchor(
+    value: Any,
+    *,
+    name: str = "origin_anchor",
+    default: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    log: Optional[logging.Logger] = None,
+) -> Tuple[float, float, float]:
+    """Normalizes an explicit Minecraft world anchor `[X, Y, Z]` to 3 finite floats."""
+    if value is None:
+        return default
+    try:
+        seq = list(value)
+        if len(seq) == 3:
+            vals = (float(seq[0]), float(seq[1]), float(seq[2]))
+            if all(math.isfinite(v) for v in vals):
+                return vals
+    except (TypeError, ValueError):
+        pass
+    (log or logger).warning("Invalid %s=%r; falling back to %r", name, value, default)
+    return default
+
+
+def read_container_anchor(obj: Optional[Any]) -> Optional[Tuple[float, float, float]]:
+    """Reads the locked Minecraft world anchor (`mtk:anchor_world`) from an object, or `None` if unset."""
+    if obj is None or not hasattr(obj, "get"):
+        return None
+    raw = obj.get(CONTAINER_ANCHOR_PROP)
+    if raw is None:
+        return None
+    try:
+        seq = list(raw)
+        if len(seq) == 3:
+            vals = (float(seq[0]), float(seq[1]), float(seq[2]))
+            if all(math.isfinite(v) for v in vals):
+                return vals
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def write_container_anchor(targets: Iterable[Any], anchor: Tuple[float, float, float]) -> None:
+    """Stamps `mtk:anchor_world` across a container root, child meshes, and companion point clouds."""
+    safe = sanitize_origin_anchor(anchor)
+    payload = [float(safe[0]), float(safe[1]), float(safe[2])]
+    for obj in targets:
+        if obj is None or not hasattr(obj, "__setitem__"):
+            continue
+        try:
+            obj[CONTAINER_ANCHOR_PROP] = payload
+        except Exception as exc:
+            logger.debug("Failed writing %s on %s: %s", CONTAINER_ANCHOR_PROP, getattr(obj, "name", ""), exc)
+
+
+def normalize_bounds_6(bounds: Any) -> Optional[Tuple[int, int, int, int, int, int]]:
+    """Normalizes `[min_x, min_y, min_z, size_x, size_y, size_z]` or `(min_block, max_block)` to 6-tuple."""
+    if bounds is None:
+        return None
+    try:
+        seq = list(bounds)
+        if len(seq) == 6:
+            mnx, mny, mnz, sx, sy, sz = (int(v) for v in seq)
+            if sx > 0 and sy > 0 and sz > 0:
+                return (mnx, mny, mnz, sx, sy, sz)
+            return None
+        if len(seq) == 2:
+            a, b = list(seq[0]), list(seq[1])
+            if len(a) == 3 and len(b) == 3:
+                mnx, mny, mnz = min(int(a[0]), int(b[0])), min(int(a[1]), int(b[1])), min(int(a[2]), int(b[2]))
+                mxx, mxy, mxz = max(int(a[0]), int(b[0])), max(int(a[1]), int(b[1])), max(int(a[2]), int(b[2]))
+                return (mnx, mny, mnz, mxx - mnx + 1, mxy - mny + 1, mxz - mnz + 1)
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def resolve_bounds_bottom_center(bounds: Any) -> Optional[Tuple[float, float, float]]:
+    """Computes the authoritative bottom-center Minecraft coordinate for `bounds` via Rust SSOT."""
+    b6 = normalize_bounds_6(bounds)
+    if b6 is None:
+        return None
+    from .engine import get_libmtk
+
+    mtk = get_libmtk()
+    if mtk is not None:
+        cfg = mtk.MesherConfig(origin_anchor=None)
+        res = cfg.resolved_origin_anchor(b6)
+        return (float(res[0]), float(res[1]), float(res[2]))
+    return (b6[0] + b6[3] / 2.0, float(b6[1]), b6[2] + b6[5] / 2.0)
+
+
+def resolve_origin_anchor_for_bounds(
+    origin_mode: str = "bottom_center",
+    manual_anchor: Any = (0.0, 0.0, 0.0),
+    *,
+    bounds: Any = None,
+    existing_anchor: Optional[Tuple[float, float, float]] = None,
+) -> Optional[Tuple[float, float, float]]:
+    """
+    Resolves the concrete Minecraft world anchor `[X, Y, Z]` (or `None` when bounds are not yet
+    known for `bottom_center`, e.g. Live Sync before its first baseline):
+      1. Locked `existing_anchor` wins (prevents drift on refresh / Live Sync selection resize).
+      2. `"world_origin"` -> `(0.0, 0.0, 0.0)`.
+      3. `"manual"` -> `sanitize_origin_anchor(manual_anchor)`.
+      4. `"bottom_center"` -> `resolve_bounds_bottom_center(bounds)` (or `None` if bounds unknown).
+    """
+    if existing_anchor is not None:
+        return sanitize_origin_anchor(existing_anchor)
+    mode = sanitize_origin_mode(origin_mode)
+    if mode == "world_origin":
+        return (0.0, 0.0, 0.0)
+    if mode == "manual":
+        return sanitize_origin_anchor(manual_anchor)
+    return resolve_bounds_bottom_center(bounds)
+
+
+def mc_to_blender_local(
+    mc_pos: Tuple[float, float, float],
+    anchor: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> Tuple[float, float, float]:
+    """Converts a Minecraft world position into Blender local Z-up coordinates relative to `anchor` via Rust SSOT."""
+    from .engine import get_libmtk
+
+    safe_anchor = sanitize_origin_anchor(anchor)
+    mtk = get_libmtk()
+    if mtk is not None:
+        cfg = mtk.MesherConfig(origin_anchor=safe_anchor, z_up_coordinates=True)
+        res = cfg.transform_position(float(mc_pos[0]), float(mc_pos[1]), float(mc_pos[2]))
+        return (float(res[0]), float(res[1]), float(res[2]))
+    dx = float(mc_pos[0]) - safe_anchor[0]
+    dy = float(mc_pos[1]) - safe_anchor[1]
+    dz = float(mc_pos[2]) - safe_anchor[2]
+    return (dx, -dz, dy)
+
+
+def blender_local_to_mc(
+    local_pos: Tuple[float, float, float],
+    anchor: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> Tuple[float, float, float]:
+    """Converts a Blender local Z-up position relative to `anchor` back into Minecraft world coordinates via Rust SSOT."""
+    from .engine import get_libmtk
+
+    safe_anchor = sanitize_origin_anchor(anchor)
+    mtk = get_libmtk()
+    if mtk is not None:
+        cfg = mtk.MesherConfig(origin_anchor=safe_anchor, z_up_coordinates=True)
+        res = cfg.inverse_transform_position(float(local_pos[0]), float(local_pos[1]), float(local_pos[2]))
+        return (float(res[0]), float(res[1]), float(res[2]))
+    return (
+        float(local_pos[0]) + safe_anchor[0],
+        float(local_pos[2]) + safe_anchor[1],
+        -float(local_pos[1]) + safe_anchor[2],
+    )
+
 
 def sanitize_region_chunks(
     value: Any,
@@ -104,7 +297,8 @@ MESHING_OPTION_DEFAULTS: Dict[str, Any] = {
     "mesh_fluids": True,
     "weld_mode": "manifold",
     "region_chunks": "4",
-    "origin_centered": True,
+    "origin_mode": "bottom_center",
+    "origin_anchor": (0.0, 0.0, 0.0),
     "enable_ctm": True,
     "enable_animated_textures": True,
     "smooth_biome_blend": True,
@@ -115,7 +309,7 @@ MESHING_OPTION_KEYS: Tuple[str, ...] = tuple(MESHING_OPTION_DEFAULTS.keys())
 
 # Secondary custom property keys used on Scene / Live Sync containers
 _ALT_CUSTOM_PROP_KEYS: Dict[str, Tuple[str, ...]] = {
-    "origin_centered": ("mtk:origin_centered",),
+    "origin_anchor": (CONTAINER_ANCHOR_PROP,),
     "enable_animated_textures": ("mtk:enable_animated_textures",),
 }
 
@@ -141,6 +335,10 @@ def sanitize_meshing_option(
         return sanitize_weld_mode(value, name=display_name, default=default, log=log or logger)
     if name == "region_chunks":
         return sanitize_region_chunks(value, name=display_name, default=str(default), log=log or logger)
+    if name == "origin_mode":
+        return sanitize_origin_mode(value, name=display_name, default=str(default), log=log or logger)
+    if name == "origin_anchor":
+        return sanitize_origin_anchor(value, name=display_name, default=tuple(default), log=log or logger)
     return sanitize_bool_property(display_name, value, bool(default), log=log or logger)
 
 
@@ -205,7 +403,12 @@ def write_meshing_options_to_object(
             continue
         val = sanitize_meshing_option(key, options[key], log=log)
         try:
-            obj[custom_prop_key(key)] = str(val) if key in ("weld_mode", "region_chunks") else bool(val)
+            if key in ("weld_mode", "region_chunks", "origin_mode"):
+                obj[custom_prop_key(key)] = str(val)
+            elif key == "origin_anchor":
+                obj[custom_prop_key(key)] = [float(val[0]), float(val[1]), float(val[2])]
+            else:
+                obj[custom_prop_key(key)] = bool(val)
         except Exception as exc:
             (log or logger).debug("Failed writing %s to object %s: %s", key, getattr(obj, "name", ""), exc)
 
@@ -288,11 +491,22 @@ def sync_meshing_options_to_target(
 __all__ = [
     "WELD_MODE_ITEMS",
     "REGION_CHUNKS_ITEMS",
+    "ORIGIN_MODE_ITEMS",
+    "CONTAINER_ANCHOR_PROP",
     "MESHING_OPTION_DEFAULTS",
     "MESHING_OPTION_KEYS",
     "custom_prop_key",
     "sanitize_region_chunks",
     "parse_region_chunks",
+    "sanitize_origin_mode",
+    "sanitize_origin_anchor",
+    "read_container_anchor",
+    "write_container_anchor",
+    "normalize_bounds_6",
+    "resolve_bounds_bottom_center",
+    "resolve_origin_anchor_for_bounds",
+    "mc_to_blender_local",
+    "blender_local_to_mc",
     "sanitize_meshing_option",
     "read_meshing_options_from_prefs",
     "read_meshing_options_from_object",

@@ -65,7 +65,10 @@ _cached_status_value: Optional[Dict[str, Any]] = None
 # v12: added `get_dynamic_entity_slots()` on `VoxelWorld` and `LiveSyncSession`.
 # v13: added `MesherConfig.deduplicate_coplanar_faces` (default True for DCC hosts) after
 #      moving coplanar/zero-thickness face deduplication from prebake to meshing time.
-REQUIRED_API_VERSION = 13
+# v14: replaced `origin_centered` with explicit `origin_anchor` across `MesherConfig`,
+#      `VoxelWorld`, `LiveSyncSession`, `ScenePackageReader`, `load_and_mesh_scene_package`,
+#      `export_scene_package`, and `SceneMetadata`, plus inverse transform & anchor resolvers.
+REQUIRED_API_VERSION = 14
 # v2: added direct read functions and zero-copy memoryviews (read_f32, as_memoryview_f32, etc.)
 REQUIRED_DNA_API_VERSION = 2
 # v1: initial wheel-packaged 3D selector launcher & loopback JSONL IPC contract
@@ -73,7 +76,8 @@ REQUIRED_DNA_API_VERSION = 2
 # v3: external host-supplied JSON `translation_file`
 # v4: bidirectional target-container binding (`targets`, `active_target_id`, `send_targets`)
 # v5: per-container `meshing_options` across `open_session`, `targets`, and `apply` events
-REQUIRED_SELECTOR_API_VERSION = 5
+# v6: replaced `origin_centered` with `origin_mode` & `origin_anchor` in `meshing_options`
+REQUIRED_SELECTOR_API_VERSION = 6
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent

@@ -12,10 +12,11 @@ import logging
 from typing import Any, Mapping, Optional
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty
 
 from ...bridge.meshing_options import (
     MESHING_OPTION_DEFAULTS,
+    ORIGIN_MODE_ITEMS,
     REGION_CHUNKS_ITEMS,
     WELD_MODE_ITEMS,
     read_meshing_options_from_props,
@@ -130,10 +131,20 @@ class MOZI_PG_meshing_options(bpy.types.PropertyGroup):
         update=_on_meshing_option_updated,
     )
 
-    origin_centered: BoolProperty(  # type: ignore
-        name="Origin Centered",
-        description="Center world geometry at the scene origin [0, 0, 0]",
-        default=MESHING_OPTION_DEFAULTS["origin_centered"],
+    origin_mode: EnumProperty(  # type: ignore
+        name="Origin Mode",
+        description="Creation-time origin mode for determining the container's world anchor",
+        items=list(ORIGIN_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["origin_mode"],
+        update=_on_meshing_option_updated,
+    )
+
+    origin_anchor: FloatVectorProperty(  # type: ignore
+        name="World Anchor",
+        description="Locked Minecraft world coordinate [X, Y, Z] mapped to local origin (0, 0, 0)",
+        size=3,
+        subtype="XYZ",
+        default=MESHING_OPTION_DEFAULTS["origin_anchor"],
         update=_on_meshing_option_updated,
     )
 

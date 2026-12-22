@@ -292,14 +292,14 @@ class TestBiomeTintingFix(unittest.TestCase):
                 storage.set_block(x, 0, z, "minecraft:grass_block", "minecraft:desert")
 
         # 1. Smooth blend ENABLED
-        cfg_smooth = libmtk_py.MesherConfig(smooth_biome_blend=True, origin_centered=False)
+        cfg_smooth = libmtk_py.MesherConfig(smooth_biome_blend=True, origin_anchor=(0.0, 0.0, 0.0))
         mesh_smooth = mesh_world(storage, config=cfg_smooth)
         self.assertIn("mtk_biome_tint_color", mesh_smooth.attribute_names())
         domain, dtype, count = mesh_smooth.attribute_info("mtk_biome_tint_color")
         self.assertEqual(domain, "corner")
 
         # 2. Smooth blend DISABLED
-        cfg_discrete = libmtk_py.MesherConfig(smooth_biome_blend=False, origin_centered=False)
+        cfg_discrete = libmtk_py.MesherConfig(smooth_biome_blend=False, origin_anchor=(0.0, 0.0, 0.0))
         mesh_discrete = mesh_world(storage, config=cfg_discrete)
         domain_d, _, _ = mesh_discrete.attribute_info("mtk_biome_tint_color")
         self.assertEqual(domain_d, "corner")

@@ -195,7 +195,7 @@ class TestVoxelPointCloudBridge:
             cloud_obj = ensure_voxel_child_cloud(
                 parent_obj=parent_obj,
                 storage=storage,
-                origin_centered=True,
+                origin_anchor=None,
                 initial_hidden=True,
             )
             assert cloud_obj is not None

@@ -380,6 +380,15 @@ def update_world_mesh(
             material_indices_are_raw_chunk_ids=not materials_are_slots,
         )
 
+    from ...bridge.meshing_options import read_container_anchor
+
+    sync_anchor = read_container_anchor(root_container)
+    if sync_anchor is None and session is not None and hasattr(session, "resolved_origin_anchor"):
+        try:
+            sync_anchor = session.resolved_origin_anchor()
+        except Exception:
+            sync_anchor = None
+
     req = VoxelWorldAssemblyRequest(
         container_type="SYNC",
         root_name=getattr(root_container, "name", getattr(world_obj, "name", DEFAULT_WORLD_OBJECT_NAME)),
@@ -388,7 +397,7 @@ def update_world_mesh(
         container_id=container_id,
         atlas=atlas,
         dynamic_entity_atlases=dynamic_entity_atlases,
-        origin_centered=True,
+        origin_anchor=sync_anchor,
         reuse_existing=True,
         target_root=root_container,
         target_mesh=world_obj,

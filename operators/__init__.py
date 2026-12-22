@@ -31,6 +31,7 @@ ALL_OPERATORS = (
     + SCENE_CLASSES
 )
 
+from . import anchor
 from . import extrude
 from . import sync
 from . import save
@@ -59,9 +60,17 @@ def register():
         scene.register()
     except Exception:
         pass
+    try:
+        anchor.register()
+    except Exception:
+        pass
 
 
 def unregister():
+    try:
+        anchor.unregister()
+    except Exception:
+        pass
     try:
         scene.unregister()
     except Exception:

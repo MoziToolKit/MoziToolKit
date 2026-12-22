@@ -81,6 +81,12 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
                         text=f"{tr('Mini-Atlas')}: {res[0]}×{res[1]} ({tr('Animated Textures')}: {anim_badge})",
                         icon="TEXTURE",
                     )
+                    pkg_anchor = meta.get("origin_anchor")
+                    if pkg_anchor and len(pkg_anchor) == 3:
+                        box_info.label(
+                            text=f"{tr('World Anchor')}: ({pkg_anchor[0]:.2f}, {pkg_anchor[1]:.2f}, {pkg_anchor[2]:.2f})",
+                            icon="EMPTY_AXIS",
+                        )
                 except Exception as e:
                     logger.debug("Failed inspecting scene package for UI preview: %s", e)
 
@@ -97,10 +103,20 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
         prefs = get_prefs(context)
 
         try:
+            from ...bridge.meshing_options import sanitize_origin_anchor, sanitize_origin_mode
+
             enable_ao = getattr(self, "enable_ao", True)
             mesh_fluids = getattr(self, "mesh_fluids", True)
             weld_mode = getattr(self, "weld_mode", "manifold")
-            origin_centered = getattr(self, "origin_centered", True)
+            origin_mode = sanitize_origin_mode(getattr(self, "origin_mode", "bottom_center"))
+            if origin_mode == "world_origin":
+                requested_anchor = (0.0, 0.0, 0.0)
+            elif origin_mode == "manual":
+                requested_anchor = sanitize_origin_anchor(getattr(self, "origin_anchor", (0.0, 0.0, 0.0)))
+            else:
+                # bottom_center: let Rust honor package's persisted origin_anchor if present,
+                # otherwise compute bounds bottom-center and return resolved_origin_anchor.
+                requested_anchor = None
             enable_anim = getattr(self, "enable_animated_textures", True)
             smooth_biome_blend = getattr(self, "smooth_biome_blend", True)
             enable_greedy_meshing = getattr(self, "enable_greedy_meshing", True)
@@ -115,7 +131,7 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
                 enable_ao=enable_ao,
                 mesh_fluids=mesh_fluids,
                 weld_mode=weld_mode,
-                origin_centered=origin_centered,
+                origin_anchor=requested_anchor,
                 enable_animated_textures=enable_anim,
                 smooth_biome_blend=smooth_biome_blend,
                 enable_greedy_meshing=enable_greedy_meshing,
@@ -126,11 +142,16 @@ class MOZI_OT_import_scene(bpy.types.Operator, ImportHelper, CommonMeshingOption
                 region_chunks=region_chunks,
             )
 
+            resolved_anchor = requested_anchor
+            if resolved_anchor is None and data.get("resolved_origin_anchor") is not None:
+                raw_a = data["resolved_origin_anchor"]
+                resolved_anchor = (float(raw_a[0]), float(raw_a[1]), float(raw_a[2]))
+
             stem = path.stem
             res = apply_imported_scene_to_blender(
                 data=data,
                 scene_name=stem,
-                origin_centered=origin_centered,
+                origin_anchor=resolved_anchor,
                 context=context,
                 prefs=prefs,
                 enable_ao=enable_ao,

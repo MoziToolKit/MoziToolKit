@@ -31,7 +31,7 @@ logger = logging.getLogger("MoziToolKit.Scene.Hierarchy")
 def apply_imported_scene_to_blender(
     data: Dict[str, Any],
     scene_name: Optional[str] = None,
-    origin_centered: bool = True,
+    origin_anchor: Optional[tuple[float, float, float]] = None,
     target_collection: Optional[Any] = None,
     context: Optional[Any] = None,
     prefs=None,
@@ -112,6 +112,15 @@ def apply_imported_scene_to_blender(
     from ...bridge.meshing_options import parse_region_chunks
     rc = parse_region_chunks(region_chunks, default=data.get("region_chunks", 0))
 
+    resolved_anchor = origin_anchor
+    if resolved_anchor is None:
+        raw_res = data.get("resolved_origin_anchor")
+        if raw_res is not None and len(raw_res) == 3:
+            resolved_anchor = (float(raw_res[0]), float(raw_res[1]), float(raw_res[2]))
+        elif meta.get("origin_anchor") is not None and len(meta["origin_anchor"]) == 3:
+            ra = meta["origin_anchor"]
+            resolved_anchor = (float(ra[0]), float(ra[1]), float(ra[2]))
+
     metadata_props = {
         "mtk:scene_format_version": meta.get("format_version", 1),
         "mtk:voxel_count": meta.get("voxel_count", 0),
@@ -122,7 +131,6 @@ def apply_imported_scene_to_blender(
         "mtk_mesh_fluids": bool(mesh_fluids),
         "mtk_weld_mode": str(weld_mode),
         "mtk_region_chunks": str(rc),
-        "mtk_origin_centered": bool(origin_centered),
         "mtk_enable_ctm": bool(enable_ctm),
         "mtk_enable_animated_textures": bool(enable_animated_textures),
         "mtk_smooth_biome_blend": bool(smooth_biome_blend),
@@ -140,7 +148,7 @@ def apply_imported_scene_to_blender(
         atlas=atlas,
         dynamic_entity_slots=slot_map,
         colormaps=colormaps,
-        origin_centered=origin_centered,
+        origin_anchor=resolved_anchor,
         target_collection=target_collection,
         context=context,
         prefs=prefs,

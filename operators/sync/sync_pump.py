@@ -637,8 +637,12 @@ def _sync_timer_tick() -> Optional[float]:
             if storage is not None:
                 if rc < 1:
                     try:
+                        from ...bridge.meshing_options import read_container_anchor
                         from ...utils.point_cloud import ensure_voxel_child_cloud
-                        ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)
+                        sync_anchor = read_container_anchor(active_container)
+                        if sync_anchor is None and hasattr(session, "resolved_origin_anchor"):
+                            sync_anchor = session.resolved_origin_anchor()
+                        ensure_voxel_child_cloud(active_container, storage=storage, origin_anchor=sync_anchor, initial_hidden=True)
                     except Exception as e:
                         logger.debug("Failed ensuring voxel child cloud on stream finished: %s", e)
 
@@ -772,6 +776,26 @@ def _sync_timer_tick() -> Optional[float]:
                         int(getattr(props, "size_z", 0)),
                     ],
                 )
+                # Freeze the resolved world anchor on first baseline so subsequent Live Sync
+                # selection resizes never shift the mesh and reuse cached sections.
+                try:
+                    from ...bridge.meshing_options import read_container_anchor, write_container_anchor
+                    from ...utils.world.regions import iter_world_cloud_children, iter_world_mesh_children
+
+                    locked = read_container_anchor(active_container)
+                    if locked is None and hasattr(session, "resolved_origin_anchor"):
+                        locked = session.resolved_origin_anchor()
+                    if locked is not None:
+                        write_container_anchor(
+                            [active_container]
+                            + list(iter_world_mesh_children(active_container))
+                            + list(iter_world_cloud_children(active_container)),
+                            locked,
+                        )
+                        if hasattr(session, "origin_anchor") and session.origin_anchor is None and hasattr(session, "set_origin_anchor"):
+                            session.set_origin_anchor(locked)
+                except Exception as anchor_exc:
+                    logger.debug("Failed locking Live Sync anchor on '%s': %s", active_container.name, anchor_exc)
                 logger.info("Persisted sync session state for container '%s' (hash: 0x%016x)", active_container.name, s_hash)
         except Exception as e:
             logger.debug("Failed persisting sync session state: %s", e)
@@ -791,8 +815,12 @@ def _sync_timer_tick() -> Optional[float]:
                     if rc >= 1:
                         _REGION_PUMP.enqueue_cloud_sync(active_container, session, rc)
                     else:
+                        from ...bridge.meshing_options import read_container_anchor
                         from ...utils.point_cloud import ensure_voxel_child_cloud
-                        ensure_voxel_child_cloud(active_container, storage=storage, origin_centered=True, initial_hidden=True)
+                        sync_anchor = read_container_anchor(active_container)
+                        if sync_anchor is None and hasattr(session, "resolved_origin_anchor"):
+                            sync_anchor = session.resolved_origin_anchor()
+                        ensure_voxel_child_cloud(active_container, storage=storage, origin_anchor=sync_anchor, initial_hidden=True)
                     _safe_set_custom_prop(active_container, "mtk_sync_sequence", int(getattr(session, "current_sequence", 0)))
                     s_hash = getattr(session, "state_hash", 0) or 0
                     if s_hash != 0:

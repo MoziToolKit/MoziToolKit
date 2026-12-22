@@ -348,7 +348,7 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
             enable_ao=True,
             mesh_fluids=False,
             weld_mode="manifold",
-            origin_centered=True,
+            origin_anchor=None,
         )
 
         mesh_data = res["mesh_data"]
@@ -419,7 +419,7 @@ class TestSceneInterchangeEndToEnd(unittest.TestCase):
             enable_ao=True,
             mesh_fluids=True,
             weld_mode="manifold",
-            origin_centered=True,
+            origin_anchor=None,
             report=lambda *args, **kwargs: None,
         )
 

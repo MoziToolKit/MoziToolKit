@@ -299,7 +299,13 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
             except Exception as e:
                 logger.debug("Failed extracting point cloud for fast reconnect: %s", e)
 
-        from ...bridge.meshing_options import resolve_meshing_options, write_meshing_options_to_object
+        from ...bridge.meshing_options import (
+            read_container_anchor,
+            resolve_meshing_options,
+            resolve_origin_anchor_for_bounds,
+            write_container_anchor,
+            write_meshing_options_to_object,
+        )
         from ..mesh.meshing_props import ensure_object_meshing_props_initialized
 
         meshing_props = ensure_object_meshing_props_initialized(target_obj, prefs=prefs)
@@ -310,6 +316,19 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
             log=logger,
         )
         write_meshing_options_to_object(target_obj, mesh_opts, log=logger)
+
+        locked_anchor = read_container_anchor(target_obj)
+        effective_anchor = resolve_origin_anchor_for_bounds(
+            mesh_opts.get("origin_mode", "bottom_center"),
+            mesh_opts.get("origin_anchor", (0.0, 0.0, 0.0)),
+            bounds=cached_bounds,
+            existing_anchor=locked_anchor,
+        )
+        if effective_anchor is not None:
+            write_container_anchor([target_obj], effective_anchor)
+        connect_mesh_kwargs = {
+            k: v for k, v in mesh_opts.items() if k not in ("origin_mode", "origin_anchor")
+        }
 
         success = session.connect_auto(
             url=url,
@@ -327,7 +346,8 @@ class MOZI_OT_sync_connect(bpy.types.Operator):
             cached_dimension=cached_dim,
             cached_bounds=cached_bounds,
             point_cloud=point_cloud,
-            **mesh_opts,
+            origin_anchor=effective_anchor,
+            **connect_mesh_kwargs,
         )
 
         if not success:

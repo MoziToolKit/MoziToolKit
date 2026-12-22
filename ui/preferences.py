@@ -6,9 +6,21 @@ Orchestrates Resource Packs & Base JARs stack, Context Menu presets, and Environ
 from __future__ import annotations
 
 import bpy
-from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatVectorProperty,
+    IntProperty,
+    StringProperty,
+)
 
-from ..bridge.meshing_options import MESHING_OPTION_DEFAULTS, REGION_CHUNKS_ITEMS, WELD_MODE_ITEMS
+from ..bridge.meshing_options import (
+    MESHING_OPTION_DEFAULTS,
+    ORIGIN_MODE_ITEMS,
+    REGION_CHUNKS_ITEMS,
+    WELD_MODE_ITEMS,
+)
 from ..utils.config import get_config_manager
 from ..utils.materials.biome import DEFAULT_BIOME_ENUM_INDEX, get_biome_enum_items
 
@@ -222,10 +234,20 @@ class MOZI_AddonPreferences(bpy.types.AddonPreferences):
         update=on_material_setting_changed,
     )
 
-    origin_centered: BoolProperty(
-        name="Origin Centered",
-        description="Center imported world geometry at the scene origin [0, 0, 0]",
-        default=MESHING_OPTION_DEFAULTS["origin_centered"],
+    origin_mode: EnumProperty(
+        name="Origin Mode",
+        description="Default creation-time origin anchor strategy for imported worlds, scenes, and Live Sync",
+        items=list(ORIGIN_MODE_ITEMS),
+        default=MESHING_OPTION_DEFAULTS["origin_mode"],
+        update=on_material_setting_changed,
+    )
+
+    origin_anchor: FloatVectorProperty(
+        name="Default Manual World Anchor",
+        description="Default Minecraft world coordinate [X, Y, Z] when Origin Mode is Manual",
+        size=3,
+        subtype="XYZ",
+        default=MESHING_OPTION_DEFAULTS["origin_anchor"],
         update=on_material_setting_changed,
     )
 

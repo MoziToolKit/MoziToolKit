@@ -187,7 +187,7 @@ class TestCtmBridge(unittest.TestCase):
             atlas=False,
             ctm_solver=solver,
             resolve_prefs=False,
-            origin_centered=False,
+            origin_anchor=(0.0, 0.0, 0.0),
             weld_mode="none",
         )
 
@@ -239,7 +239,7 @@ class TestCtmBridge(unittest.TestCase):
             atlas=False,
             ctm_solver=solver,
             resolve_prefs=False,
-            origin_centered=False,
+            origin_anchor=(0.0, 0.0, 0.0),
         )
 
         self.assertIsNotNone(mesh_data)

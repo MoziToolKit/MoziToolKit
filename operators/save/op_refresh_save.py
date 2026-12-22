@@ -190,10 +190,32 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 meshing_props = None
             mesh_opts = resolve_meshing_options(props=meshing_props, obj=target, prefs=prefs, log=logger)
 
+        from ...bridge.meshing_options import read_container_anchor, resolve_origin_anchor_for_bounds
+
         enable_ao = mesh_opts["enable_ao"]
         mesh_fluids = mesh_opts["mesh_fluids"]
         weld_mode = mesh_opts["weld_mode"]
-        origin_centered = mesh_opts["origin_centered"]
+        existing_anchor = read_container_anchor(target)
+        # Keep the locked container anchor on Refresh so expanding/shrinking bounds never drifts.
+        # Only override when 3D Selector explicitly changed origin_mode/origin_anchor.
+        if pending is not None:
+            sel_mode = mesh_opts.get("origin_mode", "bottom_center")
+            sel_anchor = mesh_opts.get("origin_anchor", (0.0, 0.0, 0.0))
+            if sel_mode == "manual":
+                origin_anchor = resolve_origin_anchor_for_bounds("manual", sel_anchor, bounds=(min_block, max_block))
+            elif sel_mode == "world_origin":
+                origin_anchor = (0.0, 0.0, 0.0)
+            else:
+                origin_anchor = resolve_origin_anchor_for_bounds(
+                    "bottom_center", sel_anchor, bounds=(min_block, max_block), existing_anchor=existing_anchor
+                )
+        else:
+            origin_anchor = resolve_origin_anchor_for_bounds(
+                mesh_opts.get("origin_mode", "bottom_center"),
+                mesh_opts.get("origin_anchor", (0.0, 0.0, 0.0)),
+                bounds=(min_block, max_block),
+                existing_anchor=existing_anchor,
+            )
         enable_ctm = mesh_opts["enable_ctm"]
         enable_animated_textures = mesh_opts["enable_animated_textures"]
         smooth_biome_blend = mesh_opts["smooth_biome_blend"]
@@ -268,7 +290,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                             enable_ao=enable_ao,
                             mesh_fluids=mesh_fluids,
                             weld_mode=weld_mode,
-                            origin_centered=origin_centered,
+                            origin_anchor=origin_anchor,
                             enable_ctm=enable_ctm,
                             enable_animated_textures=enable_animated_textures,
                             smooth_biome_blend=smooth_biome_blend,
@@ -286,7 +308,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                             max_block=max_block,
                             context=context,
                             prefs=prefs,
-                            origin_centered=origin_centered,
+                            origin_anchor=origin_anchor,
                             reuse_existing=True,
                             enable_ao=enable_ao,
                             mesh_fluids=mesh_fluids,
@@ -312,7 +334,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                             enable_ao=enable_ao,
                             mesh_fluids=mesh_fluids,
                             weld_mode=weld_mode,
-                            origin_centered=origin_centered,
+                            origin_anchor=origin_anchor,
                             enable_ctm=enable_ctm,
                             enable_animated_textures=enable_animated_textures,
                             smooth_biome_blend=smooth_biome_blend,
@@ -332,7 +354,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                             max_block=max_block,
                             context=context,
                             prefs=prefs,
-                            origin_centered=origin_centered,
+                            origin_anchor=origin_anchor,
                             reuse_existing=True,
                             enable_ao=enable_ao,
                             mesh_fluids=mesh_fluids,
@@ -378,7 +400,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
             "enable_ao": enable_ao,
             "mesh_fluids": mesh_fluids,
             "weld_mode": weld_mode,
-            "origin_centered": origin_centered,
+            "origin_anchor": origin_anchor,
             "enable_ctm": enable_ctm,
             "enable_animated_textures": enable_animated_textures,
             "smooth_biome_blend": smooth_biome_blend,
@@ -453,7 +475,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                     max_block=max_block,
                     context=context,
                     prefs=prefs,
-                    origin_centered=origin_centered,
+                    origin_anchor=origin_anchor,
                     reuse_existing=True,
                     enable_ao=enable_ao,
                     mesh_fluids=mesh_fluids,
@@ -494,7 +516,7 @@ class MOZI_OT_refresh_save_mesh(bpy.types.Operator):
                 max_block=max_block,
                 context=context,
                 prefs=prefs,
-                origin_centered=origin_centered,
+                origin_anchor=origin_anchor,
                 reuse_existing=True,
                 enable_ao=enable_ao,
                 mesh_fluids=mesh_fluids,

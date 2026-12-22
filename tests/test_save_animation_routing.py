@@ -56,7 +56,8 @@ class TestSaveAnimationRouting(unittest.TestCase):
                 self.enable_ao = True
                 self.mesh_fluids = True
                 self.weld_mode = "manifold"
-                self.origin_centered = True
+                self.origin_mode = "bottom_center"
+                self.origin_anchor = (0.0, 0.0, 0.0)
                 self.enable_ctm = False
                 self.enable_animated_textures = False  # User unchecked it!
                 self.run_async = True
@@ -132,7 +133,7 @@ class TestSaveAnimationRouting(unittest.TestCase):
         save_root["mtk_enable_ao"] = True
         save_root["mtk_mesh_fluids"] = True
         save_root["mtk_weld_mode"] = "manifold"
-        save_root["mtk_origin_centered"] = True
+        save_root["mtk:anchor_world"] = [0.0, 0.0, 0.0]
         save_root["mtk_enable_ctm"] = True
         save_root["mtk_enable_animated_textures"] = False  # Save was imported with False
         save_root["mtk_world_name"] = "TestWorld"

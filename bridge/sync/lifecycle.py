@@ -44,7 +44,8 @@ class SyncLifecycleMixin:
         smooth_biome_blend: Optional[bool] = None,
         prefs: Optional[Any] = None,
         weld_mode: Optional[str] = None,
-        origin_centered: Optional[bool] = None,
+        origin_mode: Optional[str] = None,
+        origin_anchor: Optional[Tuple[float, float, float]] = None,
         enable_ctm: Optional[bool] = None,
         enable_greedy_meshing: Optional[bool] = None,
         unknown_block_strategy: Optional[str] = None,
@@ -98,7 +99,7 @@ class SyncLifecycleMixin:
                 "mesh_fluids": mesh_fluids,
                 "weld_mode": weld_mode,
                 "region_chunks": region_chunks,
-                "origin_centered": origin_centered,
+                "origin_mode": origin_mode,
                 "enable_ctm": enable_ctm,
                 "enable_animated_textures": enable_animated_textures,
                 "smooth_biome_blend": smooth_biome_blend,
@@ -107,6 +108,22 @@ class SyncLifecycleMixin:
             prefs=prefs,
             log=logger,
         )
+        from ..meshing_options import resolve_origin_anchor_for_bounds
+
+        if origin_mode is not None:
+            effective_anchor = resolve_origin_anchor_for_bounds(
+                origin_mode,
+                origin_anchor if origin_anchor is not None else resolved_opts.get("origin_anchor", (0.0, 0.0, 0.0)),
+                bounds=None,
+            )
+        elif origin_anchor is not None:
+            effective_anchor = origin_anchor
+        else:
+            effective_anchor = resolve_origin_anchor_for_bounds(
+                resolved_opts.get("origin_mode", "bottom_center"),
+                resolved_opts.get("origin_anchor", (0.0, 0.0, 0.0)),
+                bounds=None,
+            )
 
         if num_threads is None and prefs is not None:
             raw_threads = getattr(prefs, "thread_count", 0)
@@ -129,6 +146,7 @@ class SyncLifecycleMixin:
         self._custom_aliases = custom_aliases
         self._config_params = {
             **resolved_opts,
+            "_effective_origin_anchor": effective_anchor,
             "num_threads": num_threads,
             "unknown_block_strategy": unknown_block_strategy,
         }
@@ -148,7 +166,7 @@ class SyncLifecycleMixin:
             enable_ao=resolved_opts["enable_ao"],
             mesh_fluids=resolved_opts["mesh_fluids"],
             z_up=True,
-            origin_centered=resolved_opts["origin_centered"],
+            origin_anchor=effective_anchor,
             weld_mode=resolved_opts["weld_mode"],
             num_threads=num_threads,
             atlas=atlas,
@@ -191,14 +209,28 @@ class SyncLifecycleMixin:
         if unknown_strategy is None:
             unknown_strategy = self._config_params.get("unknown_block_strategy", "FALLBACK_CUBE")
 
+        effective_anchor = options.get("origin_anchor_override")
+        if effective_anchor is None:
+            effective_anchor = self._config_params.get("_effective_origin_anchor")
+        if effective_anchor is None and self._session is not None and hasattr(self._session, "origin_anchor"):
+            effective_anchor = self._session.origin_anchor
+
         changed = any(
-            self._config_params.get(k) != resolved[k] for k in MESHING_OPTION_KEYS
-        ) or (self._config_params.get("unknown_block_strategy") != unknown_strategy)
+            self._config_params.get(k) != resolved[k]
+            for k in MESHING_OPTION_KEYS
+            if k not in ("origin_mode", "origin_anchor")
+        ) or (
+            self._config_params.get("unknown_block_strategy") != unknown_strategy
+        ) or (
+            options.get("origin_anchor_override") is not None
+            and self._config_params.get("_effective_origin_anchor") != effective_anchor
+        )
         if not changed:
             return False
 
         num_threads = self._config_params.get("num_threads")
         self._config_params.update(resolved)
+        self._config_params["_effective_origin_anchor"] = effective_anchor
         self._config_params["unknown_block_strategy"] = unknown_strategy
         ctm_solver = (
             get_configured_ctm_solver(prefs)
@@ -211,7 +243,7 @@ class SyncLifecycleMixin:
                 enable_ao=resolved["enable_ao"],
                 mesh_fluids=resolved["mesh_fluids"],
                 z_up=True,
-                origin_centered=resolved["origin_centered"],
+                origin_anchor=effective_anchor,
                 weld_mode=resolved["weld_mode"],
                 num_threads=num_threads,
                 atlas=self._atlas,
@@ -250,7 +282,8 @@ class SyncLifecycleMixin:
         smooth_biome_blend: Optional[bool] = None,
         prefs: Optional[Any] = None,
         weld_mode: Optional[str] = None,
-        origin_centered: Optional[bool] = None,
+        origin_mode: Optional[str] = None,
+        origin_anchor: Optional[Tuple[float, float, float]] = None,
         enable_ctm: Optional[bool] = None,
         enable_greedy_meshing: Optional[bool] = None,
         region_chunks: Optional[Any] = None,
@@ -277,7 +310,8 @@ class SyncLifecycleMixin:
             smooth_biome_blend=smooth_biome_blend,
             prefs=prefs,
             weld_mode=weld_mode,
-            origin_centered=origin_centered,
+            origin_mode=origin_mode,
+            origin_anchor=origin_anchor,
             enable_ctm=enable_ctm,
             enable_greedy_meshing=enable_greedy_meshing,
             region_chunks=region_chunks,
@@ -372,7 +406,8 @@ class SyncLifecycleMixin:
         smooth_biome_blend: Optional[bool] = None,
         prefs: Optional[Any] = None,
         weld_mode: Optional[str] = None,
-        origin_centered: Optional[bool] = None,
+        origin_mode: Optional[str] = None,
+        origin_anchor: Optional[Tuple[float, float, float]] = None,
         enable_ctm: Optional[bool] = None,
         enable_greedy_meshing: Optional[bool] = None,
         region_chunks: Optional[Any] = None,
@@ -402,7 +437,8 @@ class SyncLifecycleMixin:
             smooth_biome_blend=smooth_biome_blend,
             prefs=prefs,
             weld_mode=weld_mode,
-            origin_centered=origin_centered,
+            origin_mode=origin_mode,
+            origin_anchor=origin_anchor,
             enable_ctm=enable_ctm,
             enable_greedy_meshing=enable_greedy_meshing,
             region_chunks=region_chunks,
@@ -491,7 +527,8 @@ class SyncLifecycleMixin:
         atlas: Optional[Any] = None,
         enable_ao: Optional[bool] = None,
         mesh_fluids: Optional[bool] = None,
-        origin_centered: Optional[bool] = None,
+        origin_mode: Optional[str] = None,
+        origin_anchor: Optional[Tuple[float, float, float]] = None,
         weld_mode: Optional[str] = None,
         num_threads: Optional[int] = None,
         biome_resolver: Optional[Any] = None,
@@ -535,7 +572,8 @@ class SyncLifecycleMixin:
             smooth_biome_blend=smooth_biome_blend,
             prefs=prefs,
             weld_mode=weld_mode,
-            origin_centered=origin_centered,
+            origin_mode=origin_mode,
+            origin_anchor=origin_anchor,
             enable_ctm=enable_ctm,
             enable_greedy_meshing=enable_greedy_meshing,
             unknown_block_strategy=unknown_block_strategy,
@@ -699,12 +737,15 @@ class SyncLifecycleMixin:
                 else None
             )
             try:
+                effective_anchor = self._config_params.get("_effective_origin_anchor")
+                if effective_anchor is None and self._session is not None and hasattr(self._session, "origin_anchor"):
+                    effective_anchor = self._session.origin_anchor
                 new_config = build_mesher_config(
                     mtk,
                     enable_ao=resolved_opts["enable_ao"],
                     mesh_fluids=resolved_opts["mesh_fluids"],
                     z_up=True,
-                    origin_centered=resolved_opts["origin_centered"],
+                    origin_anchor=effective_anchor,
                     weld_mode=resolved_opts["weld_mode"],
                     num_threads=num_threads,
                     atlas=new_atlas,

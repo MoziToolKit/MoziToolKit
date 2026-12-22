@@ -53,7 +53,7 @@ class TestUvOrientationSync(unittest.TestCase):
             enable_ao=False,
             mesh_fluids=False,
             z_up_coordinates=True,
-            origin_centered=False,
+            origin_anchor=(0.0, 0.0, 0.0),
             weld_mode="none",
         )
         mesh_no_atlas = mesh_world(storage, config_no_atlas, None, None)
@@ -96,7 +96,7 @@ class TestUvOrientationSync(unittest.TestCase):
             enable_ao=False,
             mesh_fluids=False,
             z_up_coordinates=True,
-            origin_centered=False,
+            origin_anchor=(0.0, 0.0, 0.0),
             weld_mode="none",
             atlas=self.atlas,
         )

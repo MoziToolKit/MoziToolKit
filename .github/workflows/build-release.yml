@@ -176,7 +176,7 @@ jobs:
           python-version: '3.11'
 
       - name: Set up bext
-        uses: arasaka-ltd/bext-rs@v0.1.0
+        uses: arasaka-ltd/bext-rs@v0
         with:
           command: setup
           token: ${{ github.token }}
@@ -246,7 +246,7 @@ jobs:
           python-version: '3.11'
 
       - name: Set up bext
-        uses: arasaka-ltd/bext-rs@v0.1.0
+        uses: arasaka-ltd/bext-rs@v0
         with:
           command: setup
           token: ${{ github.token }}

@@ -91,7 +91,7 @@ jobs:
           python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
       - name: Set up bext
-        uses: arasaka-ltd/bext-rs@v0.1.0
+        uses: arasaka-ltd/bext-rs@v0
         with:
           command: setup
           token: ${{ github.token }}
@@ -153,7 +153,7 @@ jobs:
           python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
       - name: Set up bext
-        uses: arasaka-ltd/bext-rs@v0.1.0
+        uses: arasaka-ltd/bext-rs@v0
         with:
           command: setup
           token: ${{ github.token }}
@@ -200,7 +200,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up bext
-        uses: arasaka-ltd/bext-rs@v0.1.0
+        uses: arasaka-ltd/bext-rs@v0
         with:
           command: setup
           token: ${{ github.token }}

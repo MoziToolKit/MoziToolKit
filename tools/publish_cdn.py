@@ -2,7 +2,7 @@
 """Publish MoziToolKit release/beta packages to Cloudflare R2 and maintain index.json.
 
 Features (pure Python stdlib, zero third-party deps):
-1. Runs `blender --command extension server-generate` on `dist/*.zip` to produce a
+1. Runs `bext server-generate` (`arasaka-ltd/bext-rs`) on `dist/*.zip` to produce a
    spec-compliant v1 Blender Extension Repository `index.json` (with exact SHA-256
    `archive_hash` and `archive_size`).
 2. Rewrites `archive_url` entries to `https://<cdn_host>/<prefix>/releases/<version>/<zip>`.
@@ -214,34 +214,62 @@ class R2Client:
         return keys
 
 
+def find_bext_binary(explicit: str | None = None) -> str:
+    """Locate the `bext` executable (`arasaka-ltd/bext-rs`)."""
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    env_bin = os.environ.get("BEXT_BIN", "").strip()
+    if env_bin:
+        candidates.append(env_bin)
+    which_bin = shutil.which("bext")
+    if which_bin:
+        candidates.append(which_bin)
+
+    exe_name = "bext.exe" if os.name == "nt" else "bext"
+    repo_parent = Path(__file__).resolve().parents[2]
+    for profile in ("release", "debug"):
+        candidates.append(str(repo_parent / "bext-rs" / "target" / profile / exe_name))
+
+    for cand in candidates:
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    raise RuntimeError(
+        "`bext` CLI not found in PATH, BEXT_BIN, or ../bext-rs/target/{release,debug}/bext. "
+        "Install from https://github.com/arasaka-ltd/bext-rs/releases."
+    )
+
+
 def generate_extension_index(
     dist_dir: Path,
     *,
-    blender_bin: str,
+    bext_bin: str | None = None,
     version: str,
     cdn_base: str,
     prefix: str,
 ) -> tuple[dict, list[Path]]:
-    """Run `blender --command extension server-generate` on dist/*.zip and rewrite archive_url."""
+    """Run `bext server-generate` on dist/*.zip and rewrite archive_url."""
     zips = sorted(dist_dir.glob("*.zip"))
     if not zips:
         raise RuntimeError(f"No .zip artifacts found in {dist_dir}")
+
+    resolved_bext = find_bext_binary(bext_bin)
 
     with tempfile.TemporaryDirectory(prefix="mtk-ext-repo-") as tmp:
         stage = Path(tmp)
         for zp in zips:
             shutil.copy2(zp, stage / zp.name)
 
-        cmd = [blender_bin, "--command", "extension", "server-generate", "--repo-dir", str(stage)]
+        cmd = [resolved_bext, "server-generate", "--repo-dir", str(stage)]
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if res.returncode != 0:
             raise RuntimeError(
-                f"blender server-generate failed ({res.returncode}):\n{res.stdout}\n{res.stderr}"
+                f"bext server-generate failed ({res.returncode}):\n{res.stdout}\n{res.stderr}"
             )
 
         index_path = stage / "index.json"
         if not index_path.is_file():
-            raise RuntimeError(f"blender server-generate did not create {index_path}")
+            raise RuntimeError(f"bext server-generate did not create {index_path}")
 
         repo_data = json.loads(index_path.read_text(encoding="utf-8"))
         base = cdn_base.rstrip("/")
@@ -345,7 +373,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist-dir", type=Path, default=Path("dist"))
     parser.add_argument("--version", default=None, help="Published addon version (e.g. 2.0.0-beta.1 or 2.0.0)")
-    parser.add_argument("--blender", default="blender", help="Blender binary path for `extension server-generate`")
+    parser.add_argument("--bext", default=None, help="Path to `bext` binary for `server-generate` (auto-detected if omitted)")
     parser.add_argument("--cdn-base", default=DEFAULT_CDN_BASE)
     parser.add_argument("--prefix", default=DEFAULT_PREFIX)
     parser.add_argument("--bucket", default=os.environ.get("R2_BUCKET", "public-assets"))
@@ -389,7 +417,7 @@ def main() -> int:
 
     new_repo, zips = generate_extension_index(
         args.dist_dir,
-        blender_bin=args.blender,
+        bext_bin=args.bext,
         version=args.version,
         cdn_base=args.cdn_base,
         prefix=args.prefix,

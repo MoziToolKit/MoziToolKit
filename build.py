@@ -3,19 +3,17 @@
 MoziToolKit Multi-Platform Build & Packaging Coordinator Script.
 
 Coordinated features:
-1. Locates Blender binary and queries its embedded Python environment.
+1. Locates the standalone `bext` CLI (`arasaka-ltd/bext-rs`, 1:1 with Blender extension CLI).
 2. Version-isolates bundled native Rust wheels (`libmtk_py`, `libmtk_blender_dna`, `libmtk_selector`)
    for lock-free in-place Windows/POSIX updates.
 3. Synchronizes `blender_manifest.toml` wheels list and writes `build_info.json`.
-4. Validates manifest via `blender --command extension validate`.
-5. Builds per-platform extension packages via `blender --command extension build --split-platforms`
-   with pure-Python platform-splitting fallback.
+4. Validates manifest via `bext validate`.
+5. Builds per-platform extension packages via `bext build --split-platforms`.
 """
 
 import argparse
 import base64
 import csv
-import fnmatch
 import glob
 import hashlib
 import io
@@ -267,107 +265,38 @@ def write_build_info(
     return out_path
 
 
-def find_blender_binary() -> str | None:
-    """Attempt to locate the Blender executable across standard platform locations."""
-    # 1. Environment variables
-    for env_var in ["BLENDER_BIN", "BLENDER_PATH", "BLENDER_EXECUTABLE"]:
-        env_bin = os.environ.get(env_var)
-        if env_bin and os.path.isfile(env_bin) and os.access(env_bin, os.X_OK):
-            return env_bin
+def find_bext_binary(explicit: str = "") -> str | None:
+    """Locate the `bext` CLI executable (`arasaka-ltd/bext-rs`)."""
+    candidates: list[str] = []
+    if explicit:
+        candidates.append(explicit)
+    env_bin = os.environ.get("BEXT_BIN", "").strip()
+    if env_bin:
+        candidates.append(env_bin)
 
-    # 2. In PATH
-    which_bin = shutil.which("blender")
+    which_bin = shutil.which("bext")
     if which_bin:
-        return which_bin
+        candidates.append(which_bin)
 
-    # 3. macOS standard paths
-    mac_paths = [
-        "/Applications/Blender.app/Contents/MacOS/blender",
-        "/Applications/Blender 5.2.app/Contents/MacOS/blender",
-        "/Applications/Blender 5.1.app/Contents/MacOS/blender",
-        "/Applications/Blender 5.0.app/Contents/MacOS/blender",
-        "/Applications/Blender 4.5.app/Contents/MacOS/blender",
-        "/Applications/Blender 4.4.app/Contents/MacOS/blender",
-        "/Applications/Blender 4.3.app/Contents/MacOS/blender",
-        "/Applications/Blender 4.2.app/Contents/MacOS/blender",
-        os.path.expanduser("~/Applications/Blender.app/Contents/MacOS/blender"),
-    ]
-    for p in mac_paths:
-        if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
+    exe_name = "bext.exe" if os.name == "nt" else "bext"
+    project_root = Path(__file__).resolve().parent
+    for profile in ("release", "debug"):
+        local_dev = project_root.parent / "bext-rs" / "target" / profile / exe_name
+        candidates.append(str(local_dev))
 
-    # 4. Linux standard paths
-    linux_paths = [
-        "/usr/bin/blender",
-        "/usr/local/bin/blender",
-        "/snap/bin/blender",
-        os.path.expanduser("~/.local/bin/blender"),
-    ]
-    for p in linux_paths:
-        if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
-
-    # 5. Windows standard paths
-    for drive in ["C:", "D:", "E:"]:
-        win_pattern = os.path.join(drive, r"\Program Files\Blender Foundation\Blender *\blender.exe")
-        matches = glob.glob(win_pattern)
-        if matches:
-            return sorted(matches)[-1]
-
+    for cand in candidates:
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
     return None
 
 
-def get_blender_python_info(blender_bin: str) -> tuple[str | None, str, str]:
-    """
-    Query Blender to get its embedded Python executable path and version tags.
-    Returns (python_bin, py_version_tag e.g. '313', py_ver_dotted e.g. '3.13').
-    """
-    expr = (
-        "import sys; "
-        "print('__PY_INFO__:' + f'{sys.version_info.major}.{sys.version_info.minor}:' + sys.executable)"
-    )
-    cmd = [blender_bin, "--background", "--python-expr", expr]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        for line in res.stdout.splitlines():
-            if line.startswith("__PY_INFO__:"):
-                parts = line.split(":", 2)
-                if len(parts) >= 3:
-                    py_ver_dotted = parts[1].strip()
-                    py_bin = parts[2].strip()
-                    py_version_tag = py_ver_dotted.replace(".", "")
-                    return py_bin, py_version_tag, py_ver_dotted
-    except Exception as e:
-        print(f"[Warning] Could not query Blender Python info: {e}")
-
-    # Fallback to current host python
-    host_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
-    return sys.executable, host_ver.replace(".", ""), host_ver
-
-
 def parse_manifest(project_dir: str):
-    """Extract extension metadata, supported platforms, wheels list, and build exclusions."""
+    """Extract extension metadata, supported platforms, and wheels list."""
     manifest_path = os.path.join(project_dir, "blender_manifest.toml")
     ext_id = None
     ext_version = None
     platforms = []
     wheels = []
-    exclude_patterns = [
-        "__pycache__/",
-        "/.git/",
-        "/*.zip",
-        "tests/",
-        "dist/",
-        "site-packages/",
-        "dev/",
-        "*.blend",
-        "*.blend1",
-        ".DS_Store",
-        ".vscode/",
-        ".venv/",
-        "build.py",
-        ".gitignore",
-    ]
 
     if os.path.exists(manifest_path):
         if tomllib:
@@ -378,8 +307,6 @@ def parse_manifest(project_dir: str):
                     ext_version = data.get("version")
                     platforms = data.get("platforms", [])
                     wheels = data.get("wheels", [])
-                    if "build" in data and "paths_exclude_pattern" in data["build"]:
-                        exclude_patterns = data["build"]["paths_exclude_pattern"]
             except Exception as e:
                 print(f"[Warning] Failed to parse {manifest_path} with tomllib: {e}")
 
@@ -401,7 +328,7 @@ def parse_manifest(project_dir: str):
         "linux-x64",
         "linux-arm64",
     ]
-    return ext_id, ext_version, platforms, wheels, exclude_patterns
+    return ext_id, ext_version, platforms, wheels
 
 
 def sync_manifest_wheels(project_dir: Path, wheels_dir: Path) -> list[str]:
@@ -440,59 +367,6 @@ def sync_manifest_wheels(project_dir: Path, wheels_dir: Path) -> list[str]:
         print(f"📝 Synchronized {len(relative_wheels)} wheels in {manifest_path.name}")
 
     return relative_wheels
-
-
-def matches_exclude_patterns(rel_path: str, patterns: list[str]) -> bool:
-    """Check if a relative path matches any exclude pattern from manifest."""
-    rel_path_str = rel_path.replace("\\", "/")
-    for pat in patterns:
-        pat_clean = pat.strip()
-        if not pat_clean:
-            continue
-        if pat_clean.endswith("/"):
-            folder_name = pat_clean.rstrip("/")
-            if folder_name.startswith("/"):
-                folder_name = folder_name.lstrip("/")
-            if rel_path_str == folder_name or rel_path_str.startswith(folder_name + "/"):
-                return True
-        elif pat_clean.startswith("/*"):
-            ext = pat_clean[2:]
-            if rel_path_str.endswith(ext) or fnmatch.fnmatch(rel_path_str, "*" + ext):
-                return True
-        elif fnmatch.fnmatch(rel_path_str, pat_clean) or fnmatch.fnmatch(os.path.basename(rel_path_str), pat_clean):
-            return True
-        parts = rel_path_str.split("/")
-        for part in parts:
-            if fnmatch.fnmatch(part, pat_clean.rstrip("/")):
-                return True
-    return False
-
-
-def get_files_to_package_fallback(project_dir: str, exclude_patterns: list[str] | None = None) -> list[str]:
-    """Fallback directory walk strictly adhering to paths_exclude_pattern."""
-    exclude_patterns = exclude_patterns or []
-    valid_files = []
-    for root, dirs, files in os.walk(project_dir):
-        rel_root = os.path.relpath(root, project_dir)
-        if rel_root == ".":
-            rel_root = ""
-
-        # Filter out directories matching exclusion patterns
-        dirs[:] = [
-            d for d in dirs
-            if not matches_exclude_patterns(
-                (f"{rel_root}/{d}" if rel_root else d) + "/",
-                exclude_patterns
-            )
-        ]
-
-        for file in files:
-            rel_file = f"{rel_root}/{file}" if rel_root else file
-            if matches_exclude_patterns(rel_file, exclude_patterns):
-                continue
-            valid_files.append(rel_file)
-
-    return sorted(valid_files)
 
 
 def is_wheel_for_platform(whl_name: str, platform_id: str) -> bool:
@@ -613,32 +487,6 @@ def verify_output_packages(
     return problems
 
 
-def build_fallback_split_packages(project_dir: str, output_dir: str, ext_id: str, ext_version: str, platforms: list[str], exclude_patterns: list[str]):
-    """Pure Python fallback for splitting packages per platform if Blender CLI is not present."""
-    base_files = get_files_to_package_fallback(project_dir, exclude_patterns)
-
-    for plat in platforms:
-        plat_suffix = plat.replace("-", "_")
-        zip_filename = f"{ext_id}-{ext_version}-{plat_suffix}.zip"
-        zip_path = os.path.join(output_dir, zip_filename)
-
-        plat_files = []
-        for rel_file in base_files:
-            if rel_file.startswith("wheels/"):
-                whl_name = os.path.basename(rel_file)
-                if not is_wheel_for_platform(whl_name, plat):
-                    continue
-            plat_files.append(rel_file)
-
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-            for rel_file in plat_files:
-                abs_file = os.path.join(project_dir, rel_file)
-                zipf.write(abs_file, rel_file)
-
-        size_kb = os.path.getsize(zip_path) / 1024
-        print(f"  ✓ Created fallback package: {zip_filename} ({size_kb:.2f} KB, {len(plat_files)} files)")
-
-
 def summarize_output(output_dir: str):
     """Print detailed summary of all generated packages in output_dir."""
     zips = sorted(glob.glob(os.path.join(output_dir, "*.zip")))
@@ -667,19 +515,18 @@ def summarize_output(output_dir: str):
 def main():
     parser = argparse.ArgumentParser(description="MoziToolKit Multi-Platform Build & Dependency Coordinator.")
     parser.add_argument("-o", "--output-dir", default="dist", help="Output directory for build artifacts (default: dist)")
-    parser.add_argument("--blender", default="", help="Path to custom Blender executable")
+    parser.add_argument("--bext", default="", help="Path to custom `bext` executable (arasaka-ltd/bext-rs)")
     parser.add_argument("--build-libmtk", action="store_true", help="Compile and copy native libmtk_py wheel from libmozitoolkit")
     parser.add_argument("--clean-wheels", action="store_true", help="Clean wheels directory before fetching")
     parser.add_argument("--split-platforms", action="store_true", default=True, help="Build separate packages per platform (default: True)")
     parser.add_argument("--universal", action="store_true", help="Also build universal package containing all wheels")
     parser.add_argument("--validate-only", action="store_true", help="Validate manifest only without building")
-    parser.add_argument("--fallback-only", action="store_true", help="Force pure Python packaging without Blender CLI")
     parser.add_argument(
         "--fetch-wheels",
         nargs="?",
         const="latest",
         default=None,
-        help="Fetch precompiled libmtk_py wheels from libmozitoolkit release (default: latest, or pass ci-latest/<tag>)",
+        help="Fetch precompiled native wheels from libmozitoolkit release via `bext fetch-wheels` (default: latest, or pass ci-latest/<tag>)",
     )
     parser.add_argument(
         "--allow-missing-wheels",
@@ -715,23 +562,21 @@ def main():
     original_manifest_text = manifest_path.read_text(encoding="utf-8") if manifest_path.exists() else None
     build_info_path: Path | None = None
 
-    ext_id, manifest_version, platforms, _, exclude_patterns = parse_manifest(str(project_dir))
-    blender_bin = args.blender or find_blender_binary()
+    ext_id, manifest_version, platforms, _ = parse_manifest(str(project_dir))
+    bext_bin = find_bext_binary(args.bext)
 
     print("=" * 78)
     print(f" 🚀 MoziToolKit Build Coordinator: {ext_id} v{manifest_version}")
     print("=" * 78)
 
-    if blender_bin:
-        print(f" Blender Binary: {blender_bin}")
-        blender_py, py_version_tag, py_ver_dotted = get_blender_python_info(blender_bin)
-        print(f" Embedded Python: {blender_py} (v{py_ver_dotted} / cp{py_version_tag})")
-    else:
-        print("⚠️ Blender executable not found in PATH or standard locations.")
-        blender_py = sys.executable
-        py_version_tag = f"{sys.version_info.major}{sys.version_info.minor}"
-        py_ver_dotted = f"{sys.version_info.major}.{sys.version_info.minor}"
-        print(f" Host Python: {blender_py} (v{py_ver_dotted} / cp{py_version_tag})")
+    if not bext_bin:
+        print(
+            "❌ `bext` CLI not found in PATH, BEXT_BIN, or ../bext-rs/target/{release,debug}/bext.\n"
+            "   Install a prebuilt binary from https://github.com/arasaka-ltd/bext-rs/releases "
+            "or run `(cd ../bext-rs && cargo build --release)`."
+        )
+        sys.exit(1)
+    print(f" Extension CLI: {bext_bin}")
 
     try:
         # Step 0: Optionally compile libmtk_py wheel from libmozitoolkit
@@ -753,29 +598,33 @@ def main():
             else:
                 print(f"⚠️ libmozitoolkit build script not found at: {libmtk_script}")
 
-        # Step 0b: Optionally fetch precompiled wheels from libmozitoolkit release
+        # Step 0b: Optionally fetch precompiled wheels from libmozitoolkit release via `bext`
         if args.fetch_wheels:
-            fetch_script = project_dir / "tools" / "fetch_wheels.py"
-            if fetch_script.exists():
-                print(f"\n🌐 Fetching precompiled wheels from libmozitoolkit ({args.fetch_wheels})...")
-                fetch_cmd = [
-                    sys.executable,
-                    str(fetch_script),
-                    "--release",
-                    args.fetch_wheels,
-                    "--all",
-                    "--out",
-                    str(wheels_dir),
-                ]
-                if args.clean_wheels:
-                    fetch_cmd.append("--clean")
-                res = subprocess.run(fetch_cmd, check=False)
-                if res.returncode != 0:
-                    print("❌ Failed fetching libmtk_py wheels!")
-                    sys.exit(res.returncode)
-            else:
-                print(f"⚠️ fetch_wheels script not found at: {fetch_script}")
-                sys.exit(1)
+            print(f"\n🌐 Fetching precompiled wheels from libmozitoolkit ({args.fetch_wheels}) via bext...")
+            fetch_cmd = [
+                bext_bin,
+                "fetch-wheels",
+                "--github-repo",
+                "MoziToolKit/libmozitoolkit",
+                "--release",
+                args.fetch_wheels,
+                "--dist",
+                ",".join(NATIVE_WHEEL_DISTRIBUTIONS),
+                "--platforms",
+                "manifest",
+                "--out-dir",
+                str(wheels_dir),
+                "--manifest",
+                str(manifest_path),
+            ]
+            if args.fetch_wheels == "latest":
+                fetch_cmd.extend(["--fallback-release", "ci-latest"])
+            if args.clean_wheels:
+                fetch_cmd.append("--clean")
+            res = subprocess.run(fetch_cmd, check=False)
+            if res.returncode != 0:
+                print("❌ Failed fetching native wheels!")
+                sys.exit(res.returncode)
 
         # Step 1: Version-isolate native wheels, synchronize Manifest wheels list & resolve channel/version
         if not args.validate_only:
@@ -893,57 +742,51 @@ def main():
                     )
                     sys.exit(1)
 
-        # Step 3: Validate Extension
-        if blender_bin and not args.fallback_only:
-            print("🔍 Validating Blender Extension manifest...")
-            val_cmd = [blender_bin, "--command", "extension", "validate", "."]
-            val_res = subprocess.run(val_cmd, cwd=str(project_dir))
-            if val_res.returncode != 0:
-                print("❌ Extension validation failed!")
-                sys.exit(val_res.returncode)
-            print("✅ Extension manifest is valid.\n")
+        # Step 3: Validate Extension via `bext`
+        print("🔍 Validating Blender Extension manifest via bext...")
+        val_cmd = [bext_bin, "validate", "."]
+        val_res = subprocess.run(val_cmd, cwd=str(project_dir))
+        if val_res.returncode != 0:
+            print("❌ Extension validation failed!")
+            sys.exit(val_res.returncode)
+        print("✅ Extension manifest is valid.\n")
 
         if args.validate_only:
             print("🏁 Validation completed successfully.")
             return
 
-        # Step 4: Build Split-Platform Packages
-        if blender_bin and not args.fallback_only:
-            print("🔨 Building extension packages via Blender official CLI...")
-            build_cmd = [
-                blender_bin,
-                "--command",
-                "extension",
+        # Step 4: Build Split-Platform Packages via `bext`
+        print("🔨 Building extension packages via bext...")
+        build_cmd = [
+            bext_bin,
+            "build",
+            "--source-dir",
+            str(project_dir),
+            "--output-dir",
+            str(output_dir),
+        ]
+        if args.split_platforms:
+            build_cmd.append("--split-platforms")
+
+        res = subprocess.run(build_cmd, cwd=str(project_dir))
+        if res.returncode != 0:
+            print("❌ Extension packaging failed!")
+            sys.exit(res.returncode)
+
+        if args.universal:
+            print("🔨 Building universal package via bext...")
+            uni_cmd = [
+                bext_bin,
                 "build",
                 "--source-dir",
                 str(project_dir),
                 "--output-dir",
                 str(output_dir),
             ]
-            if args.split_platforms:
-                build_cmd.append("--split-platforms")
-
-            res = subprocess.run(build_cmd, cwd=str(project_dir))
-            if res.returncode != 0:
-                print("⚠️ Official Blender build failed, switching to Python fallback...")
-                build_fallback_split_packages(str(project_dir), str(output_dir), ext_id, ext_version, platforms, exclude_patterns)
-            elif args.universal:
-                # Build universal package as well
-                print("🔨 Building universal package...")
-                uni_cmd = [
-                    blender_bin,
-                    "--command",
-                    "extension",
-                    "build",
-                    "--source-dir",
-                    str(project_dir),
-                    "--output-dir",
-                    str(output_dir),
-                ]
-                subprocess.run(uni_cmd, cwd=str(project_dir))
-        else:
-            print(f"📦 Packaging extension '{ext_id}' v{ext_version} via Python fallback...")
-            build_fallback_split_packages(str(project_dir), str(output_dir), ext_id, ext_version, platforms, exclude_patterns)
+            uni_res = subprocess.run(uni_cmd, cwd=str(project_dir))
+            if uni_res.returncode != 0:
+                print("❌ Universal extension packaging failed!")
+                sys.exit(uni_res.returncode)
 
         # Step 5: Summary
         summarize_output(str(output_dir))

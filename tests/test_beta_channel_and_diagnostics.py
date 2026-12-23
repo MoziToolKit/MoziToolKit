@@ -180,7 +180,6 @@ class TestPublishCdnHelpers:
 
         repo_data, zips = publish_cdn.generate_extension_index(
             dist_dir,
-            blender_bin=bpy.app.binary_path,
             version="2.0.0-beta.4",
             cdn_base="https://assets.mozi1924.com",
             prefix="mozitoolkit",

@@ -90,6 +90,12 @@ jobs:
           python -m pip install --quiet pytest
           python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
+      - name: Set up bext
+        uses: arasaka-ltd/bext-rs@v0.1.0
+        with:
+          command: setup
+          token: ${{ github.token }}
+
       - name: Set up Blender ${{ matrix.blender-version }}
         uses: ./.github/actions/setup-blender
         with:
@@ -146,6 +152,12 @@ jobs:
           python -m pip install --quiet pytest
           python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
 
+      - name: Set up bext
+        uses: arasaka-ltd/bext-rs@v0.1.0
+        with:
+          command: setup
+          token: ${{ github.token }}
+
       - name: Set up Blender ${{ matrix.blender-version }}
         uses: ./.github/actions/setup-blender
         with:
@@ -187,21 +199,26 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Blender ${{ env.BLENDER_VERSION }}
-        id: setup-blender
-        uses: ./.github/actions/setup-blender
+      - name: Set up bext
+        uses: arasaka-ltd/bext-rs@v0.1.0
         with:
-          version: ${{ env.BLENDER_VERSION }}
-          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
+          command: setup
+          token: ${{ github.token }}
 
       - name: Fetch all 6 platform wheels from libmozitoolkit
         run: |
-          python3 tools/fetch_wheels.py --release ci-latest --all --clean --out wheels/
+          bext fetch-wheels \
+            --github-repo MoziToolKit/libmozitoolkit \
+            --release ci-latest \
+            --dist libmtk_py,libmtk_blender_dna,libmtk_selector \
+            --platforms manifest \
+            --clean \
+            --out-dir wheels
 
       - name: Build & Package Extension (all platforms)
         run: |
           set -euo pipefail
-          python3 build.py --channel dev --blender "${{ steps.setup-blender.outputs.blender-bin }}"
+          python3 build.py --channel dev
 
       - name: Upload Rolling Build Artifacts
         uses: actions/upload-artifact@v4

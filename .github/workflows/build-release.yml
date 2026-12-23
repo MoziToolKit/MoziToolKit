@@ -175,6 +175,12 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Set up bext
+        uses: arasaka-ltd/bext-rs@v0.1.0
+        with:
+          command: setup
+          token: ${{ github.token }}
+
       - name: Set up Blender ${{ matrix.blender-version }}
         id: setup-blender
         uses: ./.github/actions/setup-blender
@@ -239,12 +245,11 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Set up Blender ${{ env.BLENDER_VERSION }}
-        id: setup-blender
-        uses: ./.github/actions/setup-blender
+      - name: Set up bext
+        uses: arasaka-ltd/bext-rs@v0.1.0
         with:
-          version: ${{ env.BLENDER_VERSION }}
-          assets-base: ${{ env.MTK_CI_ASSETS_BASE }}
+          command: setup
+          token: ${{ github.token }}
 
       - name: Fetch precompiled wheels from libmozitoolkit release
         env:
@@ -253,14 +258,20 @@ jobs:
           set -euo pipefail
           RELEASE_REF="${{ needs.resolve-meta.outputs.libmtk_release }}"
           echo "Fetching 6 platform wheels from libmozitoolkit release: $RELEASE_REF (no-fallback)"
-          python3 tools/fetch_wheels.py --release "$RELEASE_REF" --no-fallback --all --clean --out wheels/
+          bext fetch-wheels \
+            --github-repo MoziToolKit/libmozitoolkit \
+            --release "$RELEASE_REF" \
+            --dist libmtk_py,libmtk_blender_dna,libmtk_selector \
+            --platforms manifest \
+            --clean \
+            --out-dir wheels
 
       - name: Build & Package Extension (6 platforms)
         run: |
           set -euo pipefail
           CHANNEL="${{ needs.resolve-meta.outputs.channel }}"
           BETA_NUMBER="${{ needs.resolve-meta.outputs.beta_number }}"
-          BUILD_ARGS=(--channel "$CHANNEL" --blender "${{ steps.setup-blender.outputs.blender-bin }}")
+          BUILD_ARGS=(--channel "$CHANNEL")
           if [ "$CHANNEL" = "beta" ]; then
             BUILD_ARGS+=(--beta-number "$BETA_NUMBER")
           fi
@@ -298,6 +309,5 @@ jobs:
           python3 tools/publish_cdn.py \
             --dist-dir dist \
             --version "${{ needs.resolve-meta.outputs.addon_version }}" \
-            --blender "${{ steps.setup-blender.outputs.blender-bin }}" \
             --cdn-base "https://assets.mozi1924.com" \
             --prefix "mozitoolkit"

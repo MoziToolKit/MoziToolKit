@@ -8,11 +8,17 @@ Features (pure Python stdlib, zero third-party deps):
 2. Rewrites `archive_url` entries to `https://<cdn_host>/<prefix>/releases/<version>/<zip>`.
 3. Uploads `.zip` artifacts to Cloudflare R2 with immutable caching headers
    (`public, max-age=31536000, immutable`).
-4. Merges with existing `index.json`, keeps only the newest `keep_betas` beta versions
-   (and `keep_releases` stable releases) in R2, deletes older beta prefixes from R2
-   to conserve bucket storage (while GitHub Releases preserves full history), and
-   uploads updated `index.json` with short cache headers (`public, max-age=60, s-maxage=3600`).
-5. Purges `index.json` from Cloudflare Zone edge cache so users see updates immediately.
+4. Merges with existing `index.json` while keeping ONLY the newest SemVer version per
+   overlapping `(id, platforms, blender_version, python_versions)` compatibility slot
+   (Blender's `bl_pkg` forbids overlapping duplicate IDs and overwrites earlier matches
+   in `data[]` with later ones). Uploads `index.json` with
+   `no-cache, max-age=0, s-maxage=0, must-revalidate` so Cloudflare edge always
+   revalidates via ETag across all Blender query-string variants
+   (`?platform=...&blender_version=...&python_version=...`).
+5. Retains the newest `keep_betas` beta versions and `keep_releases` stable releases
+   in R2 storage (`<prefix>/releases/<ver>/`) for direct downloads/rollbacks while
+   pruning older beta prefixes to conserve bucket storage.
+6. Purges `index.json` from Cloudflare Zone edge cache and verifies `success=true`.
 """
 
 from __future__ import annotations
@@ -40,6 +46,11 @@ DEFAULT_CDN_BASE = "https://assets.mozi1924.com"
 DEFAULT_PREFIX = "mozitoolkit"
 DEFAULT_KEEP_BETAS = 3
 DEFAULT_KEEP_RELEASES = 3
+ARCHIVE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+# Blender appends ?platform=...&blender_version=...&python_version=... to index.json.
+# Cloudflare single-file purge only matches exact URLs (including query string), so
+# index.json must revalidate via ETag on every request instead of using a long s-maxage.
+INDEX_CACHE_CONTROL = "no-cache, max-age=0, s-maxage=0, must-revalidate"
 
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(beta|dev)\.(\d+))?$")
 
@@ -281,6 +292,50 @@ def generate_extension_index(
         return repo_data, zips
 
 
+def _parse_blender_version(value: str | None, *, default: tuple[int, int, int]) -> tuple[int, int, int]:
+    if not value:
+        return default
+    parts = [int(p) for p in re.findall(r"\d+", str(value))[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2])
+
+
+def _python_versions_overlap(a: list[str] | None, b: list[str] | None) -> bool:
+    if not a or not b:
+        return True
+    for pa in a:
+        pa_s = str(pa).strip()
+        for pb in b:
+            pb_s = str(pb).strip()
+            if pa_s == pb_s or pa_s.startswith(pb_s + ".") or pb_s.startswith(pa_s + "."):
+                return True
+    return False
+
+
+def _entries_overlap_in_blender(a: dict, b: dict) -> bool:
+    """Return True if two index.json entries conflict under Blender's repository rules.
+
+    Blender's `bl_pkg.cli.blender_ext.pkg_manifest_detect_duplicates` requires
+    entries with the same extension `id` to have non-overlapping platforms,
+    Blender version ranges (`[min, max)`), or Python versions. Otherwise
+    `repository_parse_data_filtered` overwrites earlier entries with later ones.
+    """
+    if str(a.get("id") or "") != str(b.get("id") or ""):
+        return False
+    plats_a = {str(p) for p in (a.get("platforms") or []) if p}
+    plats_b = {str(p) for p in (b.get("platforms") or []) if p}
+    if plats_a and plats_b and plats_a.isdisjoint(plats_b):
+        return False
+    a_min = _parse_blender_version(a.get("blender_version_min"), default=(0, 0, 0))
+    a_max = _parse_blender_version(a.get("blender_version_max"), default=(9999, 0, 0))
+    b_min = _parse_blender_version(b.get("blender_version_min"), default=(0, 0, 0))
+    b_max = _parse_blender_version(b.get("blender_version_max"), default=(9999, 0, 0))
+    if not (a_min < b_max and b_min < a_max):
+        return False
+    return _python_versions_overlap(a.get("python_versions"), b.get("python_versions"))
+
+
 def merge_and_prune_index(
     new_repo: dict,
     existing_repo: dict | None,
@@ -288,49 +343,99 @@ def merge_and_prune_index(
     keep_betas: int = DEFAULT_KEEP_BETAS,
     keep_releases: int = DEFAULT_KEEP_RELEASES,
 ) -> tuple[dict, set[str]]:
-    """Merge new entries into existing index.json and return (merged_repo, kept_versions)."""
+    """Merge new entries into existing index.json without overlapping duplicates.
+
+    Blender's Extension Repository v1 client resolves each extension `id` by
+    iterating `data[]` and keeping the last compatible match. Putting multiple
+    overlapping versions (e.g. beta.2 and beta.1 for the same platform) in
+    `index.json` causes older trailing entries to overwrite newer ones.
+
+    Therefore `index.json` retains ONLY the highest SemVer entry for each
+    overlapping compatibility slot (preferring `new_repo` entries on ties),
+    while older archives may still remain in R2 storage via
+    `select_retained_r2_versions`.
+    """
     new_entries = list(new_repo.get("data") or [])
     old_entries = list((existing_repo or {}).get("data") or [])
 
-    # Deduplicate by (id, version, tuple(sorted(platforms))) preferring new entries.
-    by_key: dict[tuple[str, str, tuple[str, ...]], dict] = {}
-    for entry in old_entries + new_entries:
-        eid = str(entry.get("id") or "")
-        ver = str(entry.get("version") or "")
-        plats = tuple(sorted(str(p) for p in (entry.get("platforms") or [])))
-        by_key[(eid, ver, plats)] = entry
+    candidates: list[tuple[tuple[int, int, int, int, int], int, dict]] = []
+    for priority, entries in ((1, new_entries), (0, old_entries)):
+        for entry in entries:
+            ver = str(entry.get("version") or "").strip()
+            if not ver or "-dev." in ver:
+                continue
+            if is_beta_version(ver) and keep_betas <= 0:
+                continue
+            if not is_beta_version(ver) and keep_releases <= 0:
+                continue
+            candidates.append((semver_sort_key(ver), priority, entry))
 
-    all_versions = sorted(
-        {str(e.get("version") or "") for e in by_key.values() if e.get("version")},
-        key=semver_sort_key,
-        reverse=True,
-    )
-
-    kept_betas = [v for v in all_versions if is_beta_version(v)][: max(0, keep_betas)]
-    kept_releases = [v for v in all_versions if not is_beta_version(v) and "-dev." not in v][
-        : max(0, keep_releases)
-    ]
-    kept_versions = set(kept_betas) | set(kept_releases)
-
-    filtered_entries = [
-        entry
-        for entry in by_key.values()
-        if str(entry.get("version") or "") in kept_versions
-    ]
-    filtered_entries.sort(
-        key=lambda e: (
-            semver_sort_key(str(e.get("version") or "")),
-            ",".join(sorted(str(p) for p in (e.get("platforms") or []))),
+    # Highest SemVer first; prefer newly generated entry on equal version.
+    candidates.sort(
+        key=lambda item: (
+            item[0],
+            item[1],
+            str(item[2].get("id") or ""),
+            ",".join(sorted(str(p) for p in (item[2].get("platforms") or []))),
         ),
         reverse=True,
     )
 
+    active_entries: list[dict] = []
+    for _ver_key, _priority, entry in candidates:
+        if any(_entries_overlap_in_blender(entry, kept) for kept in active_entries):
+            continue
+        active_entries.append(entry)
+
+    # Sort deterministically (ascending by version so even non-overlapping entries are ordered cleanly).
+    active_entries.sort(
+        key=lambda e: (
+            str(e.get("id") or ""),
+            semver_sort_key(str(e.get("version") or "")),
+            ",".join(sorted(str(p) for p in (e.get("platforms") or []))),
+        )
+    )
+
+    active_versions = {str(e.get("version") or "").strip() for e in active_entries if e.get("version")}
     merged = {
         "version": str(new_repo.get("version") or "v1"),
         "blocklist": list(new_repo.get("blocklist") or []),
-        "data": filtered_entries,
+        "data": active_entries,
     }
-    return merged, kept_versions
+    return merged, active_versions
+
+
+def select_retained_r2_versions(
+    existing_keys: list[str],
+    *,
+    prefix: str,
+    active_versions: set[str],
+    keep_betas: int = DEFAULT_KEEP_BETAS,
+    keep_releases: int = DEFAULT_KEEP_RELEASES,
+) -> set[str]:
+    """Return release versions to retain in R2 storage under `<prefix>/releases/<ver>/`.
+
+    Always preserves every version referenced by active `index.json`, plus up to
+    `keep_betas` newest beta versions and `keep_releases` newest stable releases
+    discovered in R2 so direct download links and rollbacks remain available.
+    """
+    clean_prefix = prefix.strip("/")
+    releases_root = f"{clean_prefix}/releases/"
+    discovered: set[str] = set(active_versions)
+    for key in existing_keys:
+        if not key.startswith(releases_root):
+            continue
+        rest = key[len(releases_root) :]
+        ver = rest.split("/", 1)[0].strip()
+        if ver:
+            discovered.add(ver)
+
+    all_versions = sorted(discovered, key=semver_sort_key, reverse=True)
+    kept_betas = [v for v in all_versions if is_beta_version(v)][: max(0, keep_betas)]
+    kept_releases = [v for v in all_versions if not is_beta_version(v) and "-dev." not in v][
+        : max(0, keep_releases)
+    ]
+    return set(active_versions) | set(kept_betas) | set(kept_releases)
 
 
 def find_stale_beta_keys(existing_keys: list[str], *, prefix: str, kept_versions: set[str]) -> list[str]:
@@ -349,7 +454,7 @@ def find_stale_beta_keys(existing_keys: list[str], *, prefix: str, kept_versions
 
 
 def purge_cloudflare_urls(*, zone_id: str, api_token: str, urls: list[str]) -> dict:
-    """Purge specific URLs from Cloudflare edge cache."""
+    """Purge specific URLs from Cloudflare edge cache and assert API success."""
     endpoint = f"https://api.cloudflare.com/client/v4/zones/{zone_id}/purge_cache"
     payload = json.dumps({"files": urls}).encode("utf-8")
     req = urllib.request.Request(
@@ -363,10 +468,13 @@ def purge_cloudflare_urls(*, zone_id: str, api_token: str, urls: list[str]) -> d
     )
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            result = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"Cloudflare cache purge failed (HTTP {exc.code}): {body}") from exc
+    if not isinstance(result, dict) or not result.get("success"):
+        raise RuntimeError(f"Cloudflare cache purge returned unsuccessful response: {result}")
+    return result
 
 
 def main() -> int:
@@ -407,7 +515,7 @@ def main() -> int:
             key,
             payload,
             content_type="application/octet-stream",
-            cache_control="public, max-age=31536000, immutable",
+            cache_control=ARCHIVE_CACHE_CONTROL,
         )
         print(f"[publish_cdn] Asset available at {args.cdn_base.rstrip('/')}/{key}")
         return 0
@@ -459,13 +567,13 @@ def main() -> int:
             obj_key,
             zp.read_bytes(),
             content_type="application/zip",
-            cache_control="public, max-age=31536000, immutable",
+            cache_control=ARCHIVE_CACHE_CONTROL,
         )
 
-    # 2. Fetch existing index.json, merge, and upload updated index.json
+    # 2. Fetch existing index.json, merge (single latest entry per compatibility slot), and upload
     existing_raw = client.get_object_optional(index_key)
     existing_repo = json.loads(existing_raw.decode("utf-8")) if existing_raw else None
-    merged, kept_versions = merge_and_prune_index(
+    merged, active_versions = merge_and_prune_index(
         new_repo,
         existing_repo,
         keep_betas=args.keep_betas,
@@ -474,17 +582,24 @@ def main() -> int:
     index_bytes = (json.dumps(merged, indent=2) + "\n").encode("utf-8")
     if args.out_index:
         args.out_index.write_bytes(index_bytes)
-    print(f"[publish_cdn] Uploading {index_key} (versions: {sorted(kept_versions)})")
+    print(f"[publish_cdn] Uploading {index_key} (active versions: {sorted(active_versions)})")
     client.put_bytes(
         index_key,
         index_bytes,
         content_type="application/json; charset=utf-8",
-        cache_control="public, max-age=60, s-maxage=3600",
+        cache_control=INDEX_CACHE_CONTROL,
     )
 
-    # 3. Rolling cleanup of older beta prefixes no longer referenced in index.json
+    # 3. Rolling cleanup of older beta prefixes in R2 (retain recent betas for rollback/direct links)
     all_keys = client.list_keys(f"{clean_prefix}/releases/")
-    stale_keys = find_stale_beta_keys(all_keys, prefix=clean_prefix, kept_versions=kept_versions)
+    retained_versions = select_retained_r2_versions(
+        all_keys,
+        prefix=clean_prefix,
+        active_versions=active_versions,
+        keep_betas=args.keep_betas,
+        keep_releases=args.keep_releases,
+    )
+    stale_keys = find_stale_beta_keys(all_keys, prefix=clean_prefix, kept_versions=retained_versions)
     for stale_key in stale_keys:
         print(f"[publish_cdn] Pruning stale beta object: {stale_key}")
         client.delete_object(stale_key)

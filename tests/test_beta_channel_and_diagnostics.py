@@ -198,29 +198,134 @@ class TestPublishCdnHelpers:
                     "id": "mozitoolkit",
                     "version": v,
                     "platforms": ["macos-arm64"],
+                    "blender_version_min": "4.2.0",
                     "archive_url": f"https://assets.mozi1924.com/mozitoolkit/releases/{v}/mozitoolkit-{v}-macos_arm64.zip",
                 }
-                for v in ("2.0.0-beta.3", "2.0.0-beta.2", "2.0.0-beta.1", "1.9.0")
+                for v in ("2.0.0-beta.3", "2.0.0-beta.2", "2.0.0-beta.1")
+            ]
+            + [
+                {
+                    "id": "mozitoolkit",
+                    "version": "1.9.0",
+                    "platforms": ["macos-arm64"],
+                    "blender_version_min": "4.0.0",
+                    "blender_version_max": "4.2.0",
+                    "archive_url": "https://assets.mozi1924.com/mozitoolkit/releases/1.9.0/mozitoolkit-1.9.0-macos_arm64.zip",
+                }
             ],
         }
-        merged, kept = publish_cdn.merge_and_prune_index(
+        merged, active_versions = publish_cdn.merge_and_prune_index(
             repo_data,
             existing,
             keep_betas=3,
             keep_releases=2,
         )
-        assert kept == {"2.0.0-beta.4", "2.0.0-beta.3", "2.0.0-beta.2", "1.9.0"}
-        assert "2.0.0-beta.1" not in kept
-        assert merged["data"][0]["version"] == "2.0.0-beta.4"
+        # Overlapping older betas must NOT stay in index.json (Blender bl_pkg uses last-match-wins),
+        # while non-overlapping legacy Blender ranges (blender_version_max="4.2.0") are preserved.
+        assert active_versions == {"2.0.0-beta.4", "1.9.0"}
+        assert [e["version"] for e in merged["data"]] == ["1.9.0", "2.0.0-beta.4"]
 
-        stale = publish_cdn.find_stale_beta_keys(
-            [
-                "mozitoolkit/releases/2.0.0-beta.1/mozitoolkit-2.0.0-beta.1-macos_arm64.zip",
-                "mozitoolkit/releases/2.0.0-beta.2/mozitoolkit-2.0.0-beta.2-macos_arm64.zip",
-                "mozitoolkit/releases/1.9.0/mozitoolkit-1.9.0-macos_arm64.zip",
-                "mozitoolkit/index.json",
-            ],
+        # Verify directly against Blender's own bl_pkg parser that Blender resolves 2.0.0-beta.4.
+        from bl_pkg import bl_extension_utils
+
+        filter_params = bl_extension_utils.PkgManifest_FilterParams(
+            platform="macos-arm64",
+            blender_version=bpy.app.version,
+            python_version=sys.version_info[:3],
+        )
+        parse_errors: list[Exception] = []
+        parsed = bl_extension_utils.repository_parse_data_filtered(
+            merged["data"],
+            repo_directory=str(tmp_path),
+            filter_params=filter_params,
+            pkg_block_map={},
+            error_fn=parse_errors.append,
+        )
+        assert not parse_errors, f"Blender bl_pkg rejected generated index.json: {parse_errors}"
+        assert parsed["mozitoolkit"].version == "2.0.0-beta.4"
+
+        # R2 archive retention stays decoupled from index.json and keeps the newest keep_betas=3 betas.
+        r2_keys = [
+            "mozitoolkit/releases/2.0.0-beta.1/mozitoolkit-2.0.0-beta.1-macos_arm64.zip",
+            "mozitoolkit/releases/2.0.0-beta.2/mozitoolkit-2.0.0-beta.2-macos_arm64.zip",
+            "mozitoolkit/releases/2.0.0-beta.3/mozitoolkit-2.0.0-beta.3-macos_arm64.zip",
+            "mozitoolkit/releases/2.0.0-beta.4/mozitoolkit-2.0.0-beta.4-macos_arm64.zip",
+            "mozitoolkit/releases/1.9.0/mozitoolkit-1.9.0-macos_arm64.zip",
+            "mozitoolkit/index.json",
+        ]
+        retained = publish_cdn.select_retained_r2_versions(
+            r2_keys,
             prefix="mozitoolkit",
-            kept_versions=kept,
+            active_versions=active_versions,
+            keep_betas=3,
+            keep_releases=2,
+        )
+        assert retained == {"2.0.0-beta.4", "2.0.0-beta.3", "2.0.0-beta.2", "1.9.0"}
+        stale = publish_cdn.find_stale_beta_keys(
+            r2_keys,
+            prefix="mozitoolkit",
+            kept_versions=retained,
         )
         assert stale == ["mozitoolkit/releases/2.0.0-beta.1/mozitoolkit-2.0.0-beta.1-macos_arm64.zip"]
+
+        # Ensure index.json forces edge ETag revalidation across Blender query-string variants.
+        assert "no-cache" in publish_cdn.INDEX_CACHE_CONTROL
+        assert "s-maxage=0" in publish_cdn.INDEX_CACHE_CONTROL
+        assert "must-revalidate" in publish_cdn.INDEX_CACHE_CONTROL
+
+    def test_merge_prevents_downgrade_and_promotes_stable_over_beta(self):
+        from MoziToolKit.tools import publish_cdn
+
+        def _entry(version: str, platform: str = "windows-x64") -> dict:
+            return {
+                "id": "mozitoolkit",
+                "version": version,
+                "platforms": [platform],
+                "blender_version_min": "4.2.0",
+                "archive_url": f"https://assets.mozi1924.com/mozitoolkit/releases/{version}/mozitoolkit-{version}-{platform}.zip",
+            }
+
+        existing_beta4 = {"version": "v1", "blocklist": [], "data": [_entry("2.0.0-beta.4")]}
+        older_beta3 = {"version": "v1", "blocklist": [], "data": [_entry("2.0.0-beta.3")]}
+        merged_no_downgrade, active = publish_cdn.merge_and_prune_index(older_beta3, existing_beta4)
+        assert active == {"2.0.0-beta.4"}
+        assert [e["version"] for e in merged_no_downgrade["data"]] == ["2.0.0-beta.4"]
+
+        stable_200 = {"version": "v1", "blocklist": [], "data": [_entry("2.0.0")]}
+        merged_stable, active_stable = publish_cdn.merge_and_prune_index(stable_200, existing_beta4)
+        assert active_stable == {"2.0.0"}
+        assert [e["version"] for e in merged_stable["data"]] == ["2.0.0"]
+
+    def test_purge_cloudflare_urls_raises_on_unsuccessful_payload(self, monkeypatch):
+        import urllib.request
+        from io import BytesIO
+
+        from MoziToolKit.tools import publish_cdn
+
+        class _FakeResp:
+            def __init__(self, body: bytes):
+                self._buf = BytesIO(body)
+
+            def read(self) -> bytes:
+                return self._buf.read()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        monkeypatch.setattr(
+            urllib.request,
+            "urlopen",
+            lambda req, timeout=30: _FakeResp(b'{"success": false, "errors": [{"code": 1000}]}'),
+        )
+        try:
+            publish_cdn.purge_cloudflare_urls(
+                zone_id="zone123",
+                api_token="tok",
+                urls=["https://assets.mozi1924.com/mozitoolkit/index.json"],
+            )
+            raise AssertionError("Expected RuntimeError when Cloudflare returns success=false")
+        except RuntimeError as exc:
+            assert "unsuccessful" in str(exc)

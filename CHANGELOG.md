@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0-beta.3] - 2026-12-24
+
+### 🎯 世界坐标锚点与 3D 视口 / 选区器交互
+- **统一世界坐标锚点 (`mtk:anchor_world` / `OriginAnchor`)**：以显式世界坐标锚点取代旧 `origin_centered` 开关（`libmtk_py` API v14、`libmtk_selector` API v6），全面覆盖存档导入/刷新、Live Sync、`.mtkscene` 导入与 3D 选区器，任意扩缩选区时已有建筑零漂移。
+- **锚点编辑与「应用为中心」双模式提交**：侧边栏提供锚点编辑（临时辅助 Empty 交互定位）与「原地补偿偏移 / 重构原点」双模式提交，自动反向补偿容器下非 MTK 子物体（灯光、摄像机、道具等）变换。
+- **3D 选区器锚点直传 (`commit_anchor`)**：3D 选区器内置交互式世界锚点 Gizmo，支持轻量 `commit_anchor` 事件直接原地更新容器锚点（`libmtk_selector` API v8）。
+
+### ⚡ 零网络本地 IPC、增量网格化与零解压哈希跳过
+- **零网络本地 IPC (`LocalIpcServer`)**：`mtk-selector` 与 Blender 前端全面切换至 OS 原生本地通信（Unix Domain Socket / Windows Named Pipe，`mtk-ipc`，`libmtk_py` API v16 / `libmtk_selector` API v7），新增带版本号的双向实时状态同步（`send_state_sync`、`draft_updated`、`target_selected`）。
+- **固定锚点增量重建与点云同步**：Live Sync 与基线重网格化在锁定世界锚点下支持增量局部重建与伴生点云增量同步。
+- **存档刷新零解压哈希跳过**：`mtk-save` 新增区域内容哈希校验（`libmtk_py` API v15），未修改的 Region 在刷新模型时直接跳过解压缩与重建；同步完善流式 Region 装配与层级处理。
+
+### 🎨 分级图集路由与渲染/资源健壮性
+- **高清与超大模组贴图分级图集路由**：超大静态贴图与半页以上 HD 贴图自动路由至独立无填充非 POT Chunk 保留原分辨率，超长动画条带提前安全截断，容错解码单个损坏 PNG，分离纯色与 PBR 静态图集并优化 MaxRects 装箱复杂度（`ASSET_CACHE_FORMAT_VERSION` 升至 24）。
+- **LOD 外观 SSOT 与核心稳固**：统一 3D 选区器 LOD 方块外观解析并修复模组实体方块紫色回退；修复 Euler 旋转顺序与模型变体选择；全面加固 FFI 缓冲区安全性、`mtk-sync` / `mtk-save` / `mtk-voxel` / `mtk-cull` / `mtk-resource` 异常输入边界处理。
+
+### 🚀 无锁更新、CDN 扩展仓库修复与构建/协议升级
+- **Windows 无锁更新**：对内置原生 wheels 实施版本化包目录隔离（`_libmtk_*_<ver>`），解决 Windows 动态链接库占用导致的就地更新失败。
+- **修复 Blender 内置更新索引与 Cloudflare 边缘缓存**：
+  - `tools/publish_cdn.py` 严格遵守 Blender Extension Repository v1 无重叠规范，每个兼容槽位仅在 `index.json` 中保留最高 SemVer 版本（修复旧版 `2.0.0-beta.1` 覆盖 `2.0.0-beta.2` 的问题），同时独立维持 R2 历史包滚动保留策略。
+  - `index.json` 缓存头调整为 `no-cache, max-age=0, s-maxage=0, must-revalidate` 并强校验 Cloudflare 清除接口 `success=true`，解决 Blender 附带 `?platform=&blender_version=&python_version=` 查询参数导致的边缘旧缓存问题。
+- **构建工具链与开源协议**：打包与 CI 全面切换至独立 `bext` CLI（`arasaka-ltd/bext-rs`）并优化 Rust/CI 构建速度；项目许可证更新为 **AGPL-3.0-or-later**（含 Section 7 附加条款）。
+
 ## [2.0.0-beta.2] - 2026-12-19
 
 ### 🧭 独立原生 3D 存档选区器 (`mtk-selector` / `libmtk_selector` API v5)

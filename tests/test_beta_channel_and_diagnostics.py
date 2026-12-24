@@ -165,7 +165,7 @@ class TestPublishCdnHelpers:
             'maintainer = "Mozi Arasaka"\n'
             'type = "add-on"\n'
             'blender_version_min = "4.2.0"\n'
-            'license = ["SPDX:GPL-3.0-or-later"]\n'
+            'license = ["SPDX:AGPL-3.0-or-later"]\n'
             'platforms = ["macos-arm64"]\n',
             encoding="utf-8",
         )

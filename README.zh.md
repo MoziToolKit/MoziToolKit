@@ -2,7 +2,7 @@
 
 [![Blender](https://img.shields.io/badge/Blender-5.0%2B%20LTS-orange.svg)](https://www.blender.org/)
 [![Platform](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](blender_manifest.toml)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![Core: libmtk](https://img.shields.io/badge/Core-libmozitoolkit%20(Rust)-red.svg)](https://github.com/MoziToolKit/libmozitoolkit)
 [![Companion: Yefira](https://img.shields.io/badge/Companion-Yefira%20(Mod)-brightgreen.svg)](https://github.com/MoziToolKit/yefira)
 
@@ -167,4 +167,4 @@ blender --background --python tests/run_tests.py -- -q
 
 ## 开源许可 (License)
 
-本项目遵循 **GNU General Public License v3.0 or later (SPDX: GPL-3.0-or-later)** 开源协议。
+本项目遵循 **GNU Affero General Public License v3.0 or later (`SPDX: AGPL-3.0-or-later`)** 开源协议，并适用依据 AGPLv3 第 7 条制定的附加条款（禁止复用原项目名或追加 `Pro`/`Plus` 等后缀，且须明确告知用户基于 `MoziToolKit` / `libmozitoolkit` 二次开发）。详见 [`LICENSE`](LICENSE) 与 [`ADDITIONAL_TERMS.md`](ADDITIONAL_TERMS.md)。

@@ -102,5 +102,13 @@
   "status.shortcuts": "MMB Orbit | Shift+MMB Pan | Scroll Zoom | X Clear | C Preset | V Focus | T Top | N Sidebar",
   "unknown.window_title": "Unknown Blockstates",
   "unknown.description": "These blockstates are missing from the active asset cache and are previewed with checkerboard cubes:",
-  "unknown.more": "... +{rem} more"
+  "unknown.more": "... +{rem} more",
+  "loading.world_meta": "Reading world metadata…",
+  "loading.assets_models": "Loading block models & atlases…",
+  "loading.assets_rules": "Loading biomes & CTM rules…",
+  "loading.assets_textures": "Decoding texture atlases…",
+  "loading.gpu_upload": "Uploading GPU textures…",
+  "loading.chunks": "Streaming visible chunks…",
+  "loading.reloading_assets": "Reloading asset pack…",
+  "loading.error_title": "Failed to load world"
 }

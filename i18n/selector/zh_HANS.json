@@ -102,5 +102,13 @@
   "status.shortcuts": "中键旋转 | Shift+中键平移 | 滚轮缩放 | X 清空 | C 预设 | V 聚焦 | T 顶视 | N 侧边栏",
   "unknown.window_title": "未知方块列表",
   "unknown.description": "以下方块在当前资产缓存中未找到模型，已在选区视口中以棋盘格占位显示：",
-  "unknown.more": "... 还有 {rem} 种"
+  "unknown.more": "... 还有 {rem} 种",
+  "loading.world_meta": "正在读取存档信息…",
+  "loading.assets_models": "正在加载方块模型与图集索引…",
+  "loading.assets_rules": "正在加载生物群系与连接纹理规则…",
+  "loading.assets_textures": "正在解码材质纹理图集…",
+  "loading.gpu_upload": "正在上传 GPU 纹理…",
+  "loading.chunks": "正在加载视口区块…",
+  "loading.reloading_assets": "正在热重载资产包…",
+  "loading.error_title": "存档加载失败"
 }

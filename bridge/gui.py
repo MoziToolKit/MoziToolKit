@@ -126,13 +126,18 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
         "axis_x": [0.96, 0.21, 0.32, 1.0],
         "axis_y": [0.44, 0.78, 0.18, 1.0],
         "axis_z": [0.18, 0.52, 0.96, 1.0],
-        "panel_bg": [0.188, 0.188, 0.188, 1.0],
-        "panel_header": [0.157, 0.157, 0.157, 1.0],
-        "topbar_bg": [0.157, 0.157, 0.157, 1.0],
-        "statusbar_bg": [0.118, 0.118, 0.118, 1.0],
-        "window_bg": [0.157, 0.157, 0.157, 1.0],
-        "input_bg": [0.157, 0.157, 0.157, 1.0],
-        "panel_outline": [0.239, 0.239, 0.239, 1.0],
+        "region_bg": [0.188, 0.188, 0.188, 1.0],
+        "panel_bg": [0.239, 0.239, 0.239, 1.0],
+        "panel_header": [0.239, 0.239, 0.239, 1.0],
+        "panel_sub_bg": [0.208, 0.208, 0.208, 1.0],
+        "topbar_bg": [0.188, 0.188, 0.188, 1.0],
+        "statusbar_bg": [0.114, 0.114, 0.114, 1.0],
+        "window_bg": [0.094, 0.094, 0.094, 1.0],
+        "menu_bg": [0.157, 0.157, 0.157, 1.0],
+        "input_bg": [0.329, 0.329, 0.329, 1.0],
+        "panel_outline": [0.290, 0.290, 0.290, 1.0],
+        "widget_emboss": [0.0, 0.0, 0.0, 0.15],
+        "editor_border": [0.086, 0.086, 0.086, 1.0],
         "widget_bg": [0.329, 0.329, 0.329, 1.0],
         "widget_bg_active": [0.278, 0.447, 0.702, 1.0],
         "widget_outline": [0.239, 0.239, 0.239, 1.0],
@@ -211,7 +216,8 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
                     )
 
                 # Blender 5.x unified panel chrome onto `themes[0].user_interface`
-                # (`panel_back`, `panel_header`, `panel_outline`, `panel_active`).
+                # (`panel_back`, `panel_header`, `panel_sub_back`, `panel_outline`, `editor_border`).
+                palette["region_bg"] = list(region_back)
                 if ui is not None:
                     raw_panel_back = getattr(ui, "panel_back", None)
                     if raw_panel_back is not None:
@@ -229,15 +235,32 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
                     else:
                         palette["panel_header"] = list(palette["panel_bg"])
 
+                    raw_panel_sub = getattr(ui, "panel_sub_back", None)
+                    if raw_panel_sub is not None:
+                        ps = _rgba(raw_panel_sub, tuple(palette["panel_sub_bg"]))
+                        palette["panel_sub_bg"] = (
+                            _blend_over(ps, palette["panel_bg"]) if ps[3] < 0.99 else _opaque(ps)
+                        )
+
+                    raw_editor_border = getattr(ui, "editor_border", None)
+                    if raw_editor_border is not None:
+                        palette["editor_border"] = _opaque(
+                            _rgba(raw_editor_border, tuple(palette["editor_border"]))
+                        )
+
+                    raw_emboss = getattr(ui, "widget_emboss", None)
+                    if raw_emboss is not None:
+                        palette["widget_emboss"] = _rgba(
+                            raw_emboss, tuple(palette["widget_emboss"])
+                        )
+
                     raw_panel_outline = getattr(ui, "panel_outline", None)
                     if raw_panel_outline is not None:
                         po = _rgba(raw_panel_outline, tuple(palette["panel_outline"]))
                         if po[3] > 0.02:
                             palette["panel_outline"] = _blend_over(po, palette["panel_bg"])
                         else:
-                            palette["panel_outline"] = _opaque(
-                                _rgba(getattr(ui, "editor_border", None), tuple(palette["panel_outline"]))
-                            )
+                            palette["panel_outline"] = list(palette["editor_border"])
 
                     palette["axis_x"] = _rgba(getattr(ui, "axis_x", None), tuple(palette["axis_x"]))
                     palette["axis_y"] = _rgba(getattr(ui, "axis_y", None), tuple(palette["axis_y"]))
@@ -280,9 +303,20 @@ def extract_blender_theme_snapshot(context: Any = None) -> Dict[str, Any]:
                     else:
                         palette["input_bg"] = list(palette["panel_header"])
 
-                    wmenu = getattr(ui, "wcol_menu_back", None)
+                    wmenu = getattr(ui, "wcol_menu", None)
                     if wmenu is not None:
-                        raw_menu = _rgba(getattr(wmenu, "inner", None), tuple(palette["panel_bg"]))
+                        raw_menu_btn = _rgba(getattr(wmenu, "inner", None), tuple(palette["menu_bg"]))
+                        palette["menu_bg"] = (
+                            _blend_over(raw_menu_btn, palette["panel_bg"])
+                            if raw_menu_btn[3] < 0.99
+                            else _opaque(raw_menu_btn)
+                        )
+
+                    wmenu_back = getattr(ui, "wcol_menu_back", None)
+                    if wmenu_back is not None:
+                        raw_menu = _rgba(
+                            getattr(wmenu_back, "inner", None), tuple(palette["panel_bg"])
+                        )
                         palette["window_bg"] = (
                             _blend_over(raw_menu, palette["panel_bg"])
                             if raw_menu[3] < 0.99

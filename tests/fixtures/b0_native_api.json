@@ -28,7 +28,7 @@
     ]
   },
   "libmtk_gui": {
-    "api_version": 1,
+    "api_version": 2,
     "symbols": [
       "SelectorSession",
       "api_version",

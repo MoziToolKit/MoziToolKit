@@ -642,3 +642,70 @@ def test_selector_anchor_preview_spawns_helper_and_commit_anchor_recenters(tmp_p
         cleanup_anchor_edit(context=bpy.context, restore_selection=False)
         remove_all_anchor_helpers()
         bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def test_launch_3d_selector_reuses_same_world_and_opens_second_world(tmp_path, monkeypatch):
+    from MoziToolKit.bridge import selector as sel_mod
+
+    world_a = tmp_path / "WorldA"
+    world_b = tmp_path / "WorldB"
+    world_a.mkdir()
+    world_b.mkdir()
+
+    starts = []
+    updates = []
+    closes = []
+
+    def _fake_start(self):
+        starts.append(self.world_dir)
+        self._native = type(
+            "_FakeNative",
+            (),
+            {
+                "is_running": lambda _s: True,
+                "update_session": lambda _s, **kw: updates.append((self.world_dir, kw)) or True,
+                "send_close": lambda _s: True,
+                "close": lambda _s: closes.append(self.world_dir),
+            },
+        )()
+
+    monkeypatch.setattr(sel_mod.SelectorSession, "start", _fake_start)
+    sel_mod._ACTIVE_SESSIONS.clear()
+
+    try:
+        s1 = sel_mod.launch_3d_selector(
+            world_dir=world_a,
+            cache_path=None,
+            dimension="overworld",
+            on_apply=lambda *a: "ok",
+        )
+        # Re-opening the same world must reuse & focus_and_update, NOT close/restart.
+        s1_again = sel_mod.launch_3d_selector(
+            world_dir=world_a,
+            cache_path=None,
+            dimension="the_nether",
+            on_apply=lambda *a: "ok2",
+        )
+        assert s1_again is s1
+        assert starts == [world_a.resolve()]
+        assert closes == []
+        assert len(updates) == 1
+        assert updates[0][0] == world_a.resolve()
+        assert updates[0][1]["dimension"] == "the_nether"
+        assert updates[0][1]["focus"] is True
+
+        # Opening a different world creates a second live session without closing World A.
+        s2 = sel_mod.launch_3d_selector(
+            world_dir=world_b,
+            cache_path=None,
+            dimension="overworld",
+            on_apply=lambda *a: "ok_b",
+        )
+        assert s2 is not s1
+        assert len(sel_mod._ACTIVE_SESSIONS) == 2
+        assert starts == [world_a.resolve(), world_b.resolve()]
+        assert closes == []
+    finally:
+        for s in list(sel_mod._ACTIVE_SESSIONS):
+            s.close()
+        sel_mod._ACTIVE_SESSIONS.clear()

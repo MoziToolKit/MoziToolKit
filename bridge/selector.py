@@ -164,10 +164,72 @@ class SelectorSession:
 
         self._last_targets = self._targets_provider()
         translation_file = resolve_gui_translation_file("selector", self._theme_snap["language"])
-        ipc_server = mtk.LocalIpcServer(prefix="mtk-gui")
+        native: gui.SelectorSession = gui.open_selector_session(
+            world_dir=self.world_dir,
+            cache_path=self.cache_path,
+            skin_cache_dir=skin_cache_dir,
+            dimension=self.dimension,
+            initial_selection=self.initial_selection,
+            window_title=self.window_title,
+            translation_file=translation_file,
+            ui_scale=self._theme_snap["ui_scale"],
+            theme=self._theme_snap["theme"],
+            meshing_options=self.meshing_options,
+            targets=self._last_targets,
+            active_target_id=self.active_target_id,
+            ipc_server_factory=lambda: mtk.LocalIpcServer(prefix="mtk-gui-host"),
+        )
+        self._native = native
+
+        import bpy
+
+        bpy.app.timers.register(self._poll_timer, first_interval=self._POLL_INTERVAL_S)
+
+    def focus_and_update(
+        self,
+        *,
+        cache_path: Optional[Path],
+        on_apply: ApplyCallback,
+        on_draft_updated: Optional[DraftUpdatedCallback] = None,
+        on_target_selected: Optional[TargetSelectedCallback] = None,
+        on_commit_anchor: Optional[CommitAnchorCallback] = None,
+        dimension: Optional[str] = None,
+        initial_selection: Optional[Tuple[Tuple[int, int, int], Tuple[int, int, int]]] = None,
+        window_title: Optional[str] = None,
+        meshing_options: Optional[Dict[str, Any]] = None,
+        active_target_id: Optional[str] = None,
+        targets_provider: Optional[TargetsProvider] = None,
+        context: Any = None,
+    ) -> None:
+        """Re-binds callbacks, refreshes theme/targets, and raises/hot-updates the open window."""
+        self.cache_path = Path(cache_path).resolve() if cache_path else None
+        self.on_apply = on_apply
+        self.on_draft_updated = on_draft_updated
+        self.on_target_selected = on_target_selected
+        self.on_commit_anchor = on_commit_anchor
+        self.dimension = dimension
+        self.initial_selection = initial_selection
+        self.window_title = window_title
+        self.meshing_options = dict(meshing_options) if meshing_options else None
+        self.active_target_id = str(active_target_id) if active_target_id else None
+        if targets_provider is not None:
+            self._targets_provider = targets_provider
+        self._theme_snap = extract_blender_theme_snapshot(context)
+        self._last_targets = self._targets_provider()
+
+        skin_cache_dir: Optional[Path] = None
         try:
-            native: gui.SelectorSession = gui.open_selector_session(
-                world_dir=self.world_dir,
+            from .assets import get_cache_dir
+
+            sc = get_cache_dir(None) / "skins"
+            if sc.is_dir():
+                skin_cache_dir = sc
+        except Exception:
+            skin_cache_dir = None
+
+        translation_file = resolve_gui_translation_file("selector", self._theme_snap["language"])
+        if self._native is not None:
+            self._native.update_session(
                 cache_path=self.cache_path,
                 skin_cache_dir=skin_cache_dir,
                 dimension=self.dimension,
@@ -179,19 +241,8 @@ class SelectorSession:
                 meshing_options=self.meshing_options,
                 targets=self._last_targets,
                 active_target_id=self.active_target_id,
-                ipc_server=ipc_server,
+                focus=True,
             )
-        except Exception:
-            try:
-                ipc_server.close()
-            except Exception:
-                pass
-            raise
-        self._native = native
-
-        import bpy
-
-        bpy.app.timers.register(self._poll_timer, first_interval=self._POLL_INTERVAL_S)
 
     def send_status(self, *, busy: bool, message: str) -> None:
         if self._native is not None:
@@ -319,6 +370,21 @@ class SelectorSession:
             elif mtype == "cancel":
                 self.close()
                 return None
+            elif mtype == "window_faulted":
+                logger.error(
+                    "mtk-gui selector window faulted for %s: %s",
+                    self.world_dir,
+                    event.get("error"),
+                )
+                self.close()
+                return None
+            elif mtype == "host_recovered":
+                logger.warning(
+                    "mtk-gui host crashed (code %s) and auto-recovered selector window for %s",
+                    event.get("exit_code"),
+                    self.world_dir,
+                )
+                self._sync_targets_to_selector(force=True)
 
         # Coalesce rapid drag/slider draft updates and apply only the newest frame without echo.
         if latest_draft is not None and not did_apply and not self._apply_in_flight:
@@ -413,14 +479,31 @@ def launch_3d_selector(
     targets_provider: Optional[TargetsProvider] = None,
     context: Any = None,
 ) -> SelectorSession:
-    """Starts a new `mtk-gui selector` window attached to this Blender session.
-
-    Closes any pre-existing selector window bound to the same `world_dir` first so two
-    windows can never fight over the same set of Blender save containers.
+    """Opens a `mtk-gui selector` window inside the shared host process, or raises and hot-updates
+    the existing live window for the same `world_dir` instead of tearing it down.
     """
     resolved_world = Path(world_dir).resolve()
     for existing in list(_ACTIVE_SESSIONS):
         if existing.world_dir == resolved_world:
+            if not existing._closed and existing._native is not None and existing._native.is_running():
+                bind_fn = getattr(on_apply, "bind_session", None)
+                if callable(bind_fn):
+                    bind_fn(existing)
+                existing.focus_and_update(
+                    cache_path=cache_path,
+                    on_apply=on_apply,
+                    on_draft_updated=on_draft_updated,
+                    on_target_selected=on_target_selected,
+                    on_commit_anchor=on_commit_anchor,
+                    dimension=dimension,
+                    initial_selection=initial_selection,
+                    window_title=window_title,
+                    meshing_options=meshing_options,
+                    active_target_id=active_target_id,
+                    targets_provider=targets_provider,
+                    context=context,
+                )
+                return existing
             existing.close()
 
     session = SelectorSession(

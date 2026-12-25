@@ -86,7 +86,7 @@ REQUIRED_DNA_API_VERSION = 2
 #     replaced `send_targets` with revisioned `send_state_sync`, and added bidirectional
 #     real-time `draft_updated`, `target_selected`, and per-container `anchor` sync events.
 # v8: added `commit_anchor` event for lightweight in-place world-anchor recentering from 3D Selector.
-REQUIRED_GUI_API_VERSION = 1
+REQUIRED_GUI_API_VERSION = 2
 
 BUILD_INFO_FILENAME = "build_info.json"
 _ADDON_ROOT = Path(__file__).resolve().parent.parent

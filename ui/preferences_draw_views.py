@@ -255,12 +255,12 @@ def draw_misc_tab(prefs: Any, layout: Any, context: Any) -> None:
     sel_desc = perf_box.column(align=True)
     sel_desc.scale_y = 0.85
     try:
-        from ..bridge.selector import is_selector_available
-        sel_avail = is_selector_available()
+        from ..bridge.gui import is_gui_available
+        gui_avail = is_gui_available()
     except Exception:
-        sel_avail = False
-    if sel_avail:
-        sel_desc.label(text=f"{tr('Status')}: {tr('Ready (mtk-selector)')}", icon="CHECKMARK")
+        gui_avail = False
+    if gui_avail:
+        sel_desc.label(text=f"{tr('Status')}: {tr('Ready (mtk-gui)')}", icon="CHECKMARK")
     else:
         sel_desc.label(text=f"{tr('Status')}: {tr('Binary Not Found (Manual Coordinates Fallback)')}", icon="INFO")
     sel_desc.label(text=tr("Open a lightweight native 3D viewport to pick save bounds visually. Uncheck to enter coordinates manually."))

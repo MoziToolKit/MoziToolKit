@@ -1,7 +1,7 @@
 """
 MoziToolKit Operator: Open 3D Save Selector for an existing Minecraft Save container.
 
-Launches `mtk-selector` pre-populated with the container's linked world folder,
+Launches `mtk-gui selector` pre-populated with the container's linked world folder,
 dimension, and 3D bounds, syncing active Blender theme colors. When the user clicks
 Apply or Apply & Close, updates the container's bounds and refreshes its mesh in-place.
 """

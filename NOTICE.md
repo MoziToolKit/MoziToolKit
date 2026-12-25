@@ -8,7 +8,7 @@ Copyright (c) 2020-2026 Mozi Arasaka (`mozi1924`). All rights reserved.
 
 ## Bundled & Linked Third-Party Components
 
-### 1. libmozitoolkit (`libmtk_py`, `libmtk_blender_dna` & `libmtk_selector`)
+### 1. libmozitoolkit (`libmtk_py`, `libmtk_blender_dna` & `libmtk_gui`)
 - **License**: GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`), with Section 7 Additional Terms (`ADDITIONAL_TERMS.md`)
 - **Description**: High-performance host-agnostic 3D voxel, texture/atlas stitching, Anvil save parsing, standalone 3D save selector, and WebSocket Live Sync kernel with Blender DNA memory acceleration.
 - **Copyright**: (c) 2024-2026 MoziToolKit Contributors.

@@ -1,7 +1,7 @@
 {
   "_meta": {
     "language": "en_US",
-    "description": "English (US) language pack & reference template for mtk-selector"
+    "description": "English (US) language pack & reference template for mtk-gui selector"
   },
   "top.dimension": "Dim",
   "top.view_3d": "3D Persp",

@@ -6,12 +6,12 @@
     "dna_generic_copy_surface": true,
     "forbidden_native_symbols_absent": true,
     "from_flat_polygons_present": true,
-    "required_native_symbols_present": true,
-    "selector_api_version": true,
-    "selector_canonical_surface": true
+    "gui_api_version": true,
+    "gui_canonical_surface": true,
+    "required_native_symbols_present": true
   },
   "forbidden_hits": [],
-  "generated_at": "2026-12-22T16:58:02.570203+00:00",
+  "generated_at": "2026-12-25T13:56:02.569354+00:00",
   "libmtk_blender_dna": {
     "api_version": 2,
     "functions": [
@@ -24,6 +24,18 @@
       "copy_i32",
       "copy_u32",
       "copy_u8",
+      "version"
+    ]
+  },
+  "libmtk_gui": {
+    "api_version": 1,
+    "symbols": [
+      "SelectorSession",
+      "api_version",
+      "binary_path",
+      "close_all_sessions",
+      "is_available",
+      "open_selector_session",
       "version"
     ]
   },
@@ -130,18 +142,6 @@
     ],
     "unstable": [
       "testing"
-    ]
-  },
-  "libmtk_selector": {
-    "api_version": 8,
-    "symbols": [
-      "SelectorSession",
-      "api_version",
-      "binary_path",
-      "close_all_sessions",
-      "is_available",
-      "open_session",
-      "version"
     ]
   },
   "missing_required": [],

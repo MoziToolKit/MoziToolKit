@@ -9,7 +9,7 @@
 | 版本 | 阶段定位 | 核心主题与边界 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **v2.0 基础发版** | **核心基石** | **核心世界资产与材质渲染基石 (Production Release)**<br>世界存档导入、Live Sync 实时同步、小三样核心工具、Biome 3D 染色、CTM 规则与静态/动态双图集端到端闭环。 | ✅ **完成交付 (2026-10-18)** |
-| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、原生 3D 存档选区器、世界坐标锚点与 3D 视口 Gizmo、版本化 Wheel 隔离与高级实体打通**<br>完成 B0–B7 架构清理与 PBR 预解码；接入原生 3D 存档选区器 (`libmtk_selector`) 与每容器网格设置；落地世界坐标锚点 (`mtk:anchor_world`)、3D 视口交互式 Gizmo 与「应用为中心」双模式提交；实现原生引擎生命周期状态机与 Windows 无锁轮子更新；打通铜像、艺术画、物品展示框、填充地图与多层旗帜端到端渲染。 | 🚧 **公测收口中** |
+| **v2.0 架构淬炼与公测演进** | **纯净化与原生工具链里程碑 (`v2.0.0-beta.2`)** | **B0–B7 架构收敛、预解码 PBR、统一原生 GUI (`libmtk_gui` / `mtk-gui`)、世界坐标锚点与 3D 视口 Gizmo、版本化 Wheel 隔离与高级实体打通**<br>完成 B0–B7 架构清理与 PBR 预解码；接入统一原生 GUI 套件 (`libmtk_gui`，当前含 `mtk-gui selector` 3D 存档选区器) 与每容器网格设置；落地世界坐标锚点 (`mtk:anchor_world`)、3D 视口交互式 Gizmo 与「应用为中心」双模式提交；实现原生引擎生命周期状态机与 Windows 无锁轮子更新；打通铜像、艺术画、物品展示框、填充地图与多层旗帜端到端渲染。 | 🚧 **公测收口中** |
 | **v2.1** | **次级大版本** | **Mine-imator 深度集成、通用动作重定向与剩余实体 (Animation Ecosystem)**<br>以 Mine-imator 2.0 官方源码为底座，重构 `mi2bl`；构建**临时参考骨骼 + 通用动作重定向引擎**（直通 Rig2 / Ice Cube / BPS / Thomas）；补齐告示牌文字、盔甲架与铰链分体装配（铜像/悬挂实体/旗帜/场景交换包已提前交付）。 | 📋 **部分提前完成，持续推进** |
 | **v2.2** | **高级生产力** | **从资产到代码：通用面部绑定系统与全能创作套件 (Universal Rigging & Tools)**<br>将 Blend shapes 映射解耦为通用代码规范（支持 Rig2 / Ice Cube / BPS / Thomas 等人模）；Rust 后端处理网络与滤波；交互式 2D 俯视微缩地图选区器；建筑蓝图 (`.litematic` / `.schematic`) 导入；GeckoLib 双向动画协同。 | 📋 **规划排期中** |
 | **v2.3+** | **万能工作流** | **创作者全能生态 (Universal Creator Suite)**<br>角色皮肤 3D 立体挤出与预设 Rig 库、Mine-imator HLSL 渲染特性 1:1 复刻、原版环境日夜天空盒与渲染预设。 | 🔮 **远景规划** |
@@ -66,7 +66,7 @@
 - [x] **自包含场景交换格式 (.mtkscene)**：打通轻量场景导出、Mini-Atlas 自动重映射、伴生体素点云挂载与无依赖独立渲染。
 
 ### 9. v2.0 公测演进：原生 3D 选区器接入与引擎可靠性加固 (`v2.0.0-beta.1 ~ beta.2` ✅ 全部完成)
-- [x] **原生 3D 存档选区器闭环 (`bridge/selector.py` / `operators/save/`)**：接入 `libmtk_selector` 独立原生窗口，支持多容器目标切换、Blender 5.x 实时主题同步、每容器独立网格选项与无缝回传刷新。
+- [x] **原生 3D 存档选区器闭环 (`bridge/gui.py` / `bridge/selector.py` / `operators/save/`)**：接入 `libmtk_gui` 统一原生程序 (`mtk-gui selector`)，支持多容器目标切换、Blender 5.x 实时主题同步、每容器独立网格选项与无缝回传刷新。
 - [x] **引擎生命周期状态机与无锁更新**：重构原生模块注册与重启安全状态机；实现版本化 Wheel 隔离目录，解决 Windows 动态库占用更新问题。
 - [x] **Beta 渠道发布与零遥测诊断**：接入 R2 CDN Beta 渠道分发与一键诊断报告导出。
 
@@ -202,7 +202,7 @@
 - [ ] GeckoLib 动画导入至 Blender 并重定向至主流骨骼。
 
 ### 3. 交互式 2D 俯视微型地图选区器 (Interactive 2D Minimap Selector) — ✅ 已被原生 3D 存档选区器替代
-- [x] 已由独立原生 3D 存档选区器 (`libmtk_selector` + `bridge/selector.py`) 超前替代并完成全流程接入。
+- [x] 已由统一原生 GUI 3D 存档选区器 (`libmtk_gui` + `bridge/gui.py` + `bridge/selector.py`) 超前替代并完成全流程接入。
 
 ### 4. 建筑投影与蓝图文件直接导入 (`.litematic` / `.schematic` / `.nbt`) (P1)
 - [ ] 直接解包 Litematica 区域并现场生成带完整材质、CTM 与 Biome 的建筑网格。

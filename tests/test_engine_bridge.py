@@ -28,8 +28,8 @@ class TestEngineBridge:
         assert info["dna_version"] != "Unknown"
         assert len(info["dna_version"]) > 0
         assert info["dna_api_version"] == engine.REQUIRED_DNA_API_VERSION
-        assert info["selector_version"] != "Unknown"
-        assert info["selector_api_version"] == engine.REQUIRED_SELECTOR_API_VERSION
+        assert info["gui_version"] != "Unknown"
+        assert info["gui_api_version"] == engine.REQUIRED_GUI_API_VERSION
 
     def test_dynamic_attributes_on_bridges(self):
         """Verifies PEP 562 dynamic attributes resolve correctly without static freeze."""
@@ -120,7 +120,7 @@ class TestEngineBridge:
         assert engine._validate_dna_api(Matching()) is True
         assert engine.get_dna_api_error() is None
 
-    def test_rejects_mismatched_selector_api(self):
+    def test_rejects_mismatched_gui_api(self):
         from MoziToolKit.bridge import engine
 
         class Missing:
@@ -131,19 +131,19 @@ class TestEngineBridge:
             def api_version():
                 return 99
 
-        assert engine._validate_selector_api(Missing()) is False
-        assert "api_version" in (engine.get_selector_api_error() or "")
+        assert engine._validate_gui_api(Missing()) is False
+        assert "api_version" in (engine.get_gui_api_error() or "")
 
-        assert engine._validate_selector_api(Mismatched()) is False
-        assert "incompatible" in (engine.get_selector_api_error() or "")
+        assert engine._validate_gui_api(Mismatched()) is False
+        assert "incompatible" in (engine.get_gui_api_error() or "")
 
         class Matching:
             @staticmethod
             def api_version():
-                return engine.REQUIRED_SELECTOR_API_VERSION
+                return engine.REQUIRED_GUI_API_VERSION
 
-        assert engine._validate_selector_api(Matching()) is True
-        assert engine.get_selector_api_error() is None
+        assert engine._validate_gui_api(Matching()) is True
+        assert engine.get_gui_api_error() is None
 
     def test_packaged_dev_channel_version_gate(self, tmp_path, monkeypatch):
         import json
@@ -161,7 +161,7 @@ class TestEngineBridge:
                     "addon_version": "2.0.0-dev.1796630500",
                     "libmtk_py_version": "2.0.0.dev1796630000",
                     "libmtk_blender_dna_version": "2.0.0.dev1796630000",
-                    "libmtk_selector_version": "2.0.0.dev1796630000",
+                    "libmtk_gui_version": "2.0.0.dev1796630000",
                 }
             ),
             encoding="utf-8",
@@ -195,10 +195,10 @@ class TestEngineBridge:
             def version():
                 return "2.0.0.dev1796600000"
 
-        class DevSelectorMatch:
+        class DevGuiMatch:
             @staticmethod
             def api_version():
-                return engine.REQUIRED_SELECTOR_API_VERSION
+                return engine.REQUIRED_GUI_API_VERSION
 
             @staticmethod
             def version():
@@ -208,8 +208,8 @@ class TestEngineBridge:
         assert engine.get_api_error() is None
         assert engine._validate_dna_api(DevDnaMatch()) is True
         assert engine.get_dna_api_error() is None
-        assert engine._validate_selector_api(DevSelectorMatch()) is True
-        assert engine.get_selector_api_error() is None
+        assert engine._validate_gui_api(DevGuiMatch()) is True
+        assert engine.get_gui_api_error() is None
 
         # Mismatched native version is rejected even when api_version matches.
         assert engine._validate_native_api(StaleNative()) is False
@@ -240,7 +240,7 @@ class TestEngineBridge:
                     "addon_version": "2.0.0",
                     "libmtk_py_version": "2.0.0",
                     "libmtk_blender_dna_version": "2.0.0",
-                    "libmtk_selector_version": "2.0.0",
+                    "libmtk_gui_version": "2.0.0",
                 }
             ),
             encoding="utf-8",
@@ -363,7 +363,7 @@ class TestEngineLifecycleStateMachine:
             "addon_version": addon_ver,
             "libmtk_py_version": wheel_ver,
             "libmtk_blender_dna_version": wheel_ver,
-            "libmtk_selector_version": wheel_ver,
+            "libmtk_gui_version": wheel_ver,
         }
         (tmp_path / "build_info.json").write_text(json.dumps(build_info), encoding="utf-8")
         if wheel_name:
@@ -655,7 +655,7 @@ class TestEngineLifecycleStateMachine:
         for dist, ver, expected in (
             ("libmtk_py", "2.0.0.dev1797699999", "_libmtk_py_2_0_0_dev1797699999"),
             ("libmtk_blender_dna", "2.0.0b3", "_libmtk_blender_dna_2_0_0b3"),
-            ("libmtk_selector", "2.0.0", "_libmtk_selector_2_0_0"),
+            ("libmtk_gui", "2.0.0", "_libmtk_gui_2_0_0"),
         ):
             assert engine_lifecycle.isolated_package_name(dist, ver) == expected
             assert mtk_build.isolated_package_name(dist, ver) == expected
@@ -716,26 +716,26 @@ class TestEngineLifecycleStateMachine:
         fresh_dna.api_version = lambda: engine.REQUIRED_DNA_API_VERSION
         fresh_dna.version = lambda: "2.0.0b3"
 
-        fresh_sel = types.ModuleType("_libmtk_selector_2_0_0b3")
-        fresh_sel.api_version = lambda: engine.REQUIRED_SELECTOR_API_VERSION
-        fresh_sel.version = lambda: "2.0.0b3"
-        fresh_sel.is_available = lambda: True
+        fresh_gui = types.ModuleType("_libmtk_gui_2_0_0b3")
+        fresh_gui.api_version = lambda: engine.REQUIRED_GUI_API_VERSION
+        fresh_gui.version = lambda: "2.0.0b3"
+        fresh_gui.is_available = lambda: True
 
         monkeypatch.setattr(engine, "_ADDON_ROOT", addon_root)
         monkeypatch.setattr(engine, "_libmtk", None)
         monkeypatch.setattr(engine, "_libmtk_dna", None)
-        monkeypatch.setattr(engine, "_libmtk_selector", None)
+        monkeypatch.setattr(engine, "_libmtk_gui", None)
         monkeypatch.setattr(engine, "_api_error", None)
         monkeypatch.setattr(engine, "_import_error", None)
         monkeypatch.setattr(engine, "_stale_in_memory", False)
         monkeypatch.setitem(sys.modules, "libmtk_py", stale_v2)
         monkeypatch.setitem(sys.modules, "_libmtk_py_2_0_0b3", fresh_v3)
         monkeypatch.setitem(sys.modules, "_libmtk_blender_dna_2_0_0b3", fresh_dna)
-        monkeypatch.setitem(sys.modules, "_libmtk_selector_2_0_0b3", fresh_sel)
+        monkeypatch.setitem(sys.modules, "_libmtk_gui_2_0_0b3", fresh_gui)
 
         assert engine.get_libmtk() is fresh_v3
         assert engine.get_libmtk_dna() is fresh_dna
-        assert engine.get_libmtk_selector() is fresh_sel
+        assert engine.get_libmtk_gui() is fresh_gui
         assert engine.get_engine_status()["state"] == engine.ENGINE_STATE_READY
 
     def test_bridge_and_biome_do_not_eagerly_bind_native_classes(self):

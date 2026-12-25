@@ -28,7 +28,7 @@ class TestBetaChannelVersioning:
                     "addon_version": "2.0.0-beta.2",
                     "libmtk_py_version": "2.0.0b2",
                     "libmtk_blender_dna_version": "2.0.0b2",
-                    "libmtk_selector_version": "2.0.0b2",
+                    "libmtk_gui_version": "2.0.0b2",
                 }
             ),
             encoding="utf-8",
@@ -71,10 +71,10 @@ class TestBetaChannelVersioning:
             def version():
                 return "2.0.0.dev1796630000"
 
-        class SelectorBetaMatch:
+        class GuiBetaMatch:
             @staticmethod
             def api_version():
-                return engine.REQUIRED_SELECTOR_API_VERSION
+                return engine.REQUIRED_GUI_API_VERSION
 
             @staticmethod
             def version():
@@ -84,8 +84,8 @@ class TestBetaChannelVersioning:
         assert engine.get_api_error() is None
         assert engine._validate_dna_api(DnaBetaMatch()) is True
         assert engine.get_dna_api_error() is None
-        assert engine._validate_selector_api(SelectorBetaMatch()) is True
-        assert engine.get_selector_api_error() is None
+        assert engine._validate_gui_api(GuiBetaMatch()) is True
+        assert engine.get_gui_api_error() is None
 
         assert engine._validate_native_api(WrongBeta()) is False
         assert "2.0.0b2" in (engine.get_api_error() or "")
@@ -129,7 +129,7 @@ class TestLocalDiagnosticsAndOperator(unittest.TestCase):
         report = collect_diagnostics_report(bpy.context)
         assert "MoziToolKit Diagnostic Report" in report
         assert "libmtk_py:" in report
-        assert "libmtk_selector:" in report
+        assert "libmtk_gui:" in report
         assert "Cache & Storage" in report
         assert "Diagnostic sentinel warning" in report
         assert "secretuser" not in report

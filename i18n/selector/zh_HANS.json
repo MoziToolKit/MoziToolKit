@@ -1,7 +1,7 @@
 {
   "_meta": {
     "language": "zh_HANS",
-    "description": "Simplified Chinese language pack for mtk-selector"
+    "description": "Simplified Chinese language pack for mtk-gui selector"
   },
   "top.dimension": "维度",
   "top.view_3d": "3D 透视",

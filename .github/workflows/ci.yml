@@ -53,7 +53,7 @@ jobs:
         run: bash .github/scripts/fetch_libmtk_wheel.sh wheel "${{ github.event.inputs.libmtk_ref }}" linux-x64
 
       - name: Install native wheels
-        run: python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
+        run: python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_gui
 
       - name: Run architectural guardrails & API surface checks
         run: |
@@ -88,7 +88,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --quiet pytest
-          python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
+          python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_gui
 
       - name: Set up bext
         uses: arasaka-ltd/bext-rs@v0
@@ -150,7 +150,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --quiet pytest
-          python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_selector
+          python -m pip install --quiet --no-index --find-links wheel libmtk_py libmtk_blender_dna libmtk_gui
 
       - name: Set up bext
         uses: arasaka-ltd/bext-rs@v0
@@ -210,7 +210,7 @@ jobs:
           bext fetch-wheels \
             --github-repo MoziToolKit/libmozitoolkit \
             --release ci-latest \
-            --dist libmtk_py,libmtk_blender_dna,libmtk_selector \
+            --dist libmtk_py,libmtk_blender_dna,libmtk_gui \
             --platforms manifest \
             --clean \
             --out-dir wheels

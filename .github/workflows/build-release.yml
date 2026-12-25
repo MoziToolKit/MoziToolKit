@@ -202,7 +202,7 @@ jobs:
           set -euo pipefail
           python3 -m venv .venv-test
           .venv-test/bin/pip install --quiet pytest
-          .venv-test/bin/pip install --quiet --no-index --find-links wheels libmtk_py libmtk_blender_dna libmtk_selector
+          .venv-test/bin/pip install --quiet --no-index --find-links wheels libmtk_py libmtk_blender_dna libmtk_gui
           echo "SITE_PACKAGES=$(.venv-test/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" >> "$GITHUB_ENV"
 
       - name: Run architectural guardrails & API surface checks
@@ -261,7 +261,7 @@ jobs:
           bext fetch-wheels \
             --github-repo MoziToolKit/libmozitoolkit \
             --release "$RELEASE_REF" \
-            --dist libmtk_py,libmtk_blender_dna,libmtk_selector \
+            --dist libmtk_py,libmtk_blender_dna,libmtk_gui \
             --platforms manifest \
             --clean \
             --out-dir wheels

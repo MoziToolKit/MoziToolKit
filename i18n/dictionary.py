@@ -1195,11 +1195,11 @@ translations_dict = {
         ('*', 'Session Initialized'): '会话已初始化',
         ('*', 'Tracks whether preferences were synced from ConfigManager in this Blender session'): '跟踪当前 Blender 会话是否已从 ConfigManager 同步偏好设置',
 
-        # --- 3D Save Selector UI (mtk-selector) ---
+        # --- 3D Save Selector UI (mtk-gui) ---
         ('*', 'Use 3D Selector UI'): '使用 3D 选区器 UI',
         ('*', 'Use 3D Selector UI for Save Import'): '导入存档时默认使用 3D 选区器 UI',
         ('*', 'Open 3D Selector'): '打开 3D 选区器',
-        ('*', 'Ready (mtk-selector)'): '就绪 (mtk-selector)',
+        ('*', 'Ready (mtk-gui)'): '就绪 (mtk-gui)',
         ('*', 'Binary Not Found (Manual Coordinates Fallback)'): '未找到二进制文件（已回退为手动输入坐标）',
         ('*', 'Launch the 3D Save Selector window to visually adjust dimension and selection bounds'): '启动原生 3D 存档选区器窗口，可视化调整维度与选区边界',
         ('*', 'Launch the native 3D Save Selector window to pick bounds visually. Uncheck to enter coordinates manually'): '启动原生 3D 存档选区器可视化框选导入范围；取消勾选可手动输入坐标',
@@ -1208,7 +1208,7 @@ translations_dict = {
         ('*', "Opens native 3D Selector at the player's last location."): '将自动在玩家上次所在位置打开原生 3D 选区器。',
         ('*', 'Selection bounds and meshing options are configured per container inside the 3D Selector.'): '选区范围与网格生成/着色选项将在 3D 选区器内按容器独立配置。',
         ('*', 'Uncheck to enter dimension, coordinates, and meshing options manually.'): '取消勾选即可展开手动维度、坐标与网格选项输入框。',
-        ('*', 'mtk-selector binary not found; uncheck for manual input'): '未找到 mtk-selector 二进制文件，请取消勾选以手动输入坐标',
+        ('*', 'mtk-gui binary not found; uncheck for manual input'): '未找到 mtk-gui 二进制文件，请取消勾选以手动输入坐标',
         ('*', 'Configure a Vanilla Client JAR in Preferences first.'): '请先在插件偏好设置中配置原版客户端 JAR。',
         ('*', 'Failed to precompile assets before launching 3D Selector.'): '启动 3D 选区器前预编译资产失败。',
         ('*', 'Local save folder not found; please relink the save folder.'): '未找到本地存档目录，请先重新关联存档文件夹。',

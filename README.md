@@ -12,7 +12,7 @@ All core features—including Anvil save (`.mca`) importing, resource/PBR pack c
 
 ### Open-Source Ecosystem & Source Repositories
 
-- **Core Native Engine (`libmozitoolkit`)** — Rust core library (`libmtk_py` / `libmtk_blender_dna` / `libmtk_selector`) handling meshing, face culling, atlas packing, biome palettes, and Anvil parsing under `AGPL-3.0-or-later`:
+- **Core Native Engine (`libmozitoolkit`)** — Rust core library (`libmtk_py` / `libmtk_blender_dna` / `libmtk_gui`) handling meshing, face culling, atlas packing, biome palettes, and Anvil parsing under `AGPL-3.0-or-later`:
   - GitHub: <https://github.com/MoziToolKit/libmozitoolkit>
 - **Live Sync Companion Mod (`yefira`, Optional)** — Open-source Minecraft mod (Fabric / Forge / NeoForge) that streams local worlds via local IPC (`ipc://`, zero network ports) or self-hosted worlds over WebSocket (`ws://127.0.0.1:21924` by default):
   - GitHub: <https://github.com/MoziToolKit/yefira>

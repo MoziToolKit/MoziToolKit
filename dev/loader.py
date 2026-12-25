@@ -14,7 +14,7 @@ DEV_LIB_DIR = DEV_DIR / "lib"
 DEV_BIN_DIR = DEV_DIR / "bin"
 TOOLKIT_ROOT = DEV_DIR.parent.resolve()
 RUST_ROOT = TOOLKIT_ROOT.parent / "libmozitoolkit"
-SELECTOR_PY_DIR = RUST_ROOT / "crates" / "mtk-selector" / "python"
+GUI_PY_DIR = RUST_ROOT / "gui" / "mtk-gui" / "python"
 
 
 def _ensure_module_binary(module_name: str) -> Path | None:
@@ -71,9 +71,9 @@ def ensure_dna_binary() -> Path | None:
     return _ensure_module_binary("libmtk_blender_dna")
 
 
-def ensure_selector_binary() -> Path | None:
-    """Locates or symlinks the standalone `mtk-selector` 3D Save Selector binary."""
-    exe_name = "mtk-selector.exe" if platform.system() == "Windows" else "mtk-selector"
+def ensure_gui_binary() -> Path | None:
+    """Locates or symlinks the unified `mtk-gui` native sidecar binary."""
+    exe_name = "mtk-gui.exe" if platform.system() == "Windows" else "mtk-gui"
     DEV_BIN_DIR.mkdir(parents=True, exist_ok=True)
     dest = DEV_BIN_DIR / exe_name
     if dest.exists():
@@ -160,19 +160,19 @@ def reload_dev_binary() -> bool:
 
 def setup_dev_environment() -> bool:
     """
-    Ensures dev/lib and dev selector Python sources are added to sys.path so
-    libmtk_py, libmtk_blender_dna, and libmtk_selector are importable.
+    Ensures dev/lib and dev GUI Python sources are added to sys.path so
+    libmtk_py, libmtk_blender_dna, and libmtk_gui are importable.
     Returns True if libmtk_py is successfully available.
     """
     dev_bin = ensure_dev_binary()
     ensure_dna_binary()
-    selector_bin = ensure_selector_binary()
+    gui_bin = ensure_gui_binary()
     if dev_bin and str(DEV_LIB_DIR) not in sys.path:
         sys.path.insert(0, str(DEV_LIB_DIR))
-    if SELECTOR_PY_DIR.is_dir() and str(SELECTOR_PY_DIR) not in sys.path:
-        sys.path.insert(0, str(SELECTOR_PY_DIR))
-    if selector_bin is not None:
-        os.environ.setdefault("MTK_SELECTOR_BIN", str(selector_bin))
+    if GUI_PY_DIR.is_dir() and str(GUI_PY_DIR) not in sys.path:
+        sys.path.insert(0, str(GUI_PY_DIR))
+    if gui_bin is not None:
+        os.environ.setdefault("MTK_GUI_BIN", str(gui_bin))
 
     try:
         import libmtk_py  # noqa: F401

@@ -315,11 +315,11 @@ class MOZI_OT_import_minecraft_save(bpy.types.Operator, ImportHelper, CommonMesh
             col_hint.label(text=tr("Selection bounds and meshing options are configured per container inside the 3D Selector."))
             col_hint.label(text=tr("Uncheck to enter dimension, coordinates, and meshing options manually."))
             try:
-                from ...bridge.selector import is_selector_available
-                if not is_selector_available():
+                from ...bridge.gui import is_gui_available
+                if not is_gui_available():
                     row_warn = box_sel_mode.row(align=True)
                     row_warn.alert = True
-                    row_warn.label(text=tr("mtk-selector binary not found; uncheck for manual input"), icon="ERROR")
+                    row_warn.label(text=tr("mtk-gui binary not found; uncheck for manual input"), icon="ERROR")
             except Exception:
                 pass
         else:

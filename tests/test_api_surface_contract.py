@@ -271,21 +271,21 @@ def test_standalone_dna_adapter_contract():
         assert not hasattr(dna, removed), f"removed DNA function {removed} leaked into libmtk_blender_dna"
 
 
-def test_standalone_selector_wheel_contract():
-    from MoziToolKit.bridge.engine import REQUIRED_SELECTOR_API_VERSION, get_libmtk_selector
+def test_unified_gui_wheel_contract():
+    from MoziToolKit.bridge.engine import REQUIRED_GUI_API_VERSION, get_libmtk_gui
 
-    sel = get_libmtk_selector()
-    assert sel is not None
-    assert sel.api_version() == REQUIRED_SELECTOR_API_VERSION
-    assert sel.version() == sel.__version__
-    assert len(sel.version()) > 0
+    gui = get_libmtk_gui()
+    assert gui is not None
+    assert gui.api_version() == REQUIRED_GUI_API_VERSION
+    assert gui.version() == gui.__version__
+    assert len(gui.version()) > 0
     for name in (
         "SelectorSession",
         "api_version",
         "binary_path",
         "close_all_sessions",
         "is_available",
-        "open_session",
+        "open_selector_session",
         "version",
     ):
-        assert hasattr(sel, name), f"libmtk_selector missing canonical symbol {name}"
+        assert hasattr(gui, name), f"libmtk_gui missing canonical symbol {name}"

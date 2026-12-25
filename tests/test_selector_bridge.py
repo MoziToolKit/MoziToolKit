@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import bpy
 
-from MoziToolKit.bridge.selector import (
+from MoziToolKit.bridge.gui import (
     extract_blender_theme_snapshot,
-    resolve_selector_binary,
-    resolve_selector_translation_file,
+    resolve_gui_binary,
+    resolve_gui_translation_file,
 )
 
 
@@ -60,28 +60,28 @@ def test_selector_operators_and_preference_registered():
     assert "use_3d_selector_ui" in MOZI_AddonPreferences.__annotations__
 
 
-def test_resolve_selector_binary_finds_built_binary():
-    from MoziToolKit.bridge.engine import REQUIRED_SELECTOR_API_VERSION, get_libmtk_selector
+def test_resolve_gui_binary_finds_built_binary():
+    from MoziToolKit.bridge.engine import REQUIRED_GUI_API_VERSION, get_libmtk_gui
 
-    sel = get_libmtk_selector()
-    assert sel is not None
-    assert sel.api_version() == REQUIRED_SELECTOR_API_VERSION
-    res = resolve_selector_binary()
+    gui = get_libmtk_gui()
+    assert gui is not None
+    assert gui.api_version() == REQUIRED_GUI_API_VERSION
+    res = resolve_gui_binary()
     assert res is not None
     assert res.is_file()
-    assert res.name.startswith("mtk-selector")
+    assert res.name.startswith("mtk-gui")
 
 
-def test_resolve_selector_translation_file_maps_blender_locales():
+def test_resolve_gui_translation_file_maps_blender_locales():
     import json
 
-    en_path = resolve_selector_translation_file("en_US")
-    zh_hans = resolve_selector_translation_file("zh_HANS")
-    zh_cn = resolve_selector_translation_file("zh_CN")
+    en_path = resolve_gui_translation_file("selector", "en_US")
+    zh_hans = resolve_gui_translation_file("selector", "zh_HANS")
+    zh_cn = resolve_gui_translation_file("selector", "zh_CN")
     assert en_path is not None and en_path.name == "en_US.json"
     assert zh_hans is not None and zh_hans.name == "zh_HANS.json"
     assert zh_cn == zh_hans
-    assert resolve_selector_translation_file("xx_UNKNOWN") is None
+    assert resolve_gui_translation_file("selector", "xx_UNKNOWN") is None
 
     en_data = json.loads(en_path.read_text(encoding="utf-8"))
     zh_data = json.loads(zh_hans.read_text(encoding="utf-8"))

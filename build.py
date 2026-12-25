@@ -4,7 +4,7 @@ MoziToolKit Multi-Platform Build & Packaging Coordinator Script.
 
 Coordinated features:
 1. Locates the standalone `bext` CLI (`arasaka-ltd/bext-rs`, 1:1 with Blender extension CLI).
-2. Version-isolates bundled native Rust wheels (`libmtk_py`, `libmtk_blender_dna`, `libmtk_selector`)
+2. Version-isolates bundled native Rust wheels (`libmtk_py`, `libmtk_blender_dna`, `libmtk_gui`)
    for lock-free in-place Windows/POSIX updates.
 3. Synchronizes `blender_manifest.toml` wheels list and writes `build_info.json`.
 4. Validates manifest via `bext validate`.
@@ -72,7 +72,7 @@ def read_wheel_package_version(wheel_path: Path) -> str:
 NATIVE_WHEEL_DISTRIBUTIONS = (
     "libmtk_py",
     "libmtk_blender_dna",
-    "libmtk_selector",
+    "libmtk_gui",
 )
 
 
@@ -207,7 +207,7 @@ def resolve_bundled_native_versions(wheels_dir: Path) -> dict[str, str]:
     versions_by_dist: dict[str, set[str]] = {
         "libmtk_py": set(),
         "libmtk_blender_dna": set(),
-        "libmtk_selector": set(),
+        "libmtk_gui": set(),
     }
     for whl in wheels:
         lower = whl.name.lower()
@@ -258,7 +258,7 @@ def write_build_info(
         "addon_version": addon_version,
         "libmtk_py_version": native_versions.get("libmtk_py", ""),
         "libmtk_blender_dna_version": native_versions.get("libmtk_blender_dna", ""),
-        "libmtk_selector_version": native_versions.get("libmtk_selector", ""),
+        "libmtk_gui_version": native_versions.get("libmtk_gui", ""),
     }
     out_path = project_dir / "build_info.json"
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -395,10 +395,10 @@ def validate_native_wheels(wheels_dir: Path, platforms: list[str]) -> list[str]:
 
     The extension needs the core (`libmtk_py`), the standalone Blender
     raw-memory adapter (`libmtk_blender_dna`), and the 3D Save Selector
-    (`libmtk_selector`) for each platform.
+    (`libmtk_gui`) for each platform.
     """
     wheels = sorted(wheels_dir.glob("*.whl")) if wheels_dir.exists() else []
-    distributions = ("libmtk_py", "libmtk_blender_dna", "libmtk_selector")
+    distributions = ("libmtk_py", "libmtk_blender_dna", "libmtk_gui")
     missing: list[str] = []
     for platform_id in platforms:
         for distribution in distributions:
@@ -716,7 +716,7 @@ def main():
                 f"🏷️  Build Channel: {channel} | Addon: {ext_version} | "
                 f"libmtk_py: {native_versions.get('libmtk_py', 'none')} | "
                 f"dna: {native_versions.get('libmtk_blender_dna', 'none')} | "
-                f"selector: {native_versions.get('libmtk_selector', 'none')}"
+                f"gui: {native_versions.get('libmtk_gui', 'none')}"
             )
         else:
             expected_build_info = None
@@ -736,7 +736,7 @@ def main():
                 else:
                     print(f"❌ {message}")
                     print(
-                        "   Put libmtk_py + libmtk_blender_dna + libmtk_selector wheels into MoziToolKit/wheels/ before packaging. "
+                        "   Put libmtk_py + libmtk_blender_dna + libmtk_gui wheels into MoziToolKit/wheels/ before packaging. "
                         "Use --build-libmtk for the host platform, or let the release workflow "
                         "download the cross-platform wheel artifacts."
                     )
